@@ -22,7 +22,11 @@ export function formatDate(str) {
   }
 }
 
-export const CATEGORIES_DEPENSES = ["Salaires", "Fournisseurs", "Logiciels", "Marketing", "Déplacements", "Charges diverses"];
+export const CATEGORIES_DEPENSES = [
+  "Cahiers de chantier", "Rokhas", "Taxes", "Google Workspace", "ChatGPT",
+  "Autres abonnements", "Déplacements", "Salaires", "Fournisseurs",
+  "Logiciels", "Marketing", "Charges diverses",
+];
 export const TYPES_PROJET = ["Architecture", "Urbanisme", "Architecture d'intérieur"];
 export const STATUTS_PROJET = ["En cours", "Terminé", "En pause", "Annulé"];
 export const STATUTS_DEVIS = ["En attente", "Accepté", "Refusé"];

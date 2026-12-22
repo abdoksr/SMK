@@ -17,13 +17,36 @@ const NAV = [
   { to: "/paiements", label: "Paiements", icon: CreditCard, testid: "paiements" },
   { to: "/depenses", label: "Dépenses", icon: Wallet, testid: "depenses" },
   { to: "/tresorerie", label: "Trésorerie", icon: TrendingUp, testid: "tresorerie" },
+  { to: "/rapports", label: "Bilan et rapports", icon: FileBarChart, testid: "rapports" },
+];
+const ADVANCED = [
   { to: "/comptabilite", label: "Comptabilité", icon: BookOpenCheck, testid: "comptabilite" },
   { to: "/fiscalite", label: "Fiscalité", icon: Landmark, testid: "fiscalite" },
   { to: "/investissements", label: "Investissements", icon: Package, testid: "investissements" },
   { to: "/creances-dettes", label: "Créances & Dettes", icon: Scale, testid: "creances-dettes" },
   { to: "/budget", label: "Budget prévisionnel", icon: CalendarRange, testid: "budget" },
-  { to: "/rapports", label: "Rapports", icon: FileBarChart, testid: "rapports" },
 ];
+
+function renderLink(item) {
+  return (
+    <NavLink
+      key={item.to}
+      to={item.to}
+      end={item.end}
+      data-testid={`sidebar-nav-${item.testid}`}
+      className={({ isActive }) =>
+        `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all ${
+          isActive
+            ? "bg-[#A57945] font-medium text-white"
+            : "text-white/75 hover:bg-white/10 hover:text-white"
+        }`
+      }
+    >
+      <item.icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+      {item.label}
+    </NavLink>
+  );
+}
 
 export function Layout({ children }) {
   const { user, logout } = useAuth();
@@ -50,24 +73,11 @@ export function Layout({ children }) {
           </div>
         </a>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
-          {NAV.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              data-testid={`sidebar-nav-${item.testid}`}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all ${
-                  isActive
-                    ? "bg-[#A57945] font-medium text-white"
-                    : "text-white/75 hover:bg-white/10 hover:text-white"
-                }`
-              }
-            >
-              <item.icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
-              {item.label}
-            </NavLink>
-          ))}
+          {NAV.map(renderLink)}
+          <details>
+            <summary className="cursor-pointer px-3 py-2.5 text-sm text-white/75">Gestion avancée</summary>
+            {ADVANCED.map(renderLink)}
+          </details>
         </nav>
         <div className="border-t border-white/10 px-3 py-4">
           <div className="mb-2 px-3 text-xs text-white/60 truncate">{user?.email}</div>

@@ -46,6 +46,8 @@ function App() {
                 <Route path="/tasks" element={<Protected><Tasks /></Protected>} />
                 <Route path="/planning" element={<Protected><Planning /></Protected>} />
                 <Route path="/contacts" element={<Protected><Contacts /></Protected>} />
+                <Route path="/contracts" element={<Protected><Documents key="contracts" contractsOnly /></Protected>} />
+                <Route path="/visits" element={<Protected><Meetings key="visits" visitsOnly /></Protected>} />
                 <Route path="/documents" element={<Protected><Documents /></Protected>} />
                 <Route path="/meetings" element={<Protected><Meetings /></Protected>} />
                 <Route path="/decisions" element={<Protected><Decisions /></Protected>} />

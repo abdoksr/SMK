@@ -5,7 +5,7 @@ import { useTheme } from "@/org/context/ThemeContext";
 import { useAuth } from "@/org/context/AuthContext";
 import {
   LayoutDashboard, FolderKanban, CheckSquare, CalendarRange,
-  FileText, Users, HardHat, StickyNote, Settings, CalendarClock, Gavel,
+  FileText, Users, HardHat, StickyNote, FileSignature, CalendarClock, Gavel,
   Sun, Moon, LogOut, Languages, Menu, X, ArrowLeft,
 } from "lucide-react";
 
@@ -16,14 +16,15 @@ const ACTIVE = [
   { key: "planning", to: "/planning", icon: CalendarRange },
   { key: "contacts", to: "/contacts", icon: Users },
   { key: "documents", to: "/documents", icon: FileText },
+  { key: "contracts", to: "/contracts", icon: FileSignature },
+  { key: "visits", to: "/visits", icon: HardHat },
+];
+const SECONDARY = [
   { key: "meetings", to: "/meetings", icon: CalendarClock },
   { key: "notes", to: "/notes", icon: StickyNote },
   { key: "decisions", to: "/decisions", icon: Gavel },
 ];
-const DISABLED = [
-  { key: "site", icon: HardHat },
-  { key: "settings", icon: Settings },
-];
+
 
 export function Layout({ children }) {
   const { t, lang, toggleLang } = useLang();
@@ -31,6 +32,23 @@ export function Layout({ children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+
+  const renderLink = ({ key, to, icon: Icon }) => (
+    <NavLink
+      key={key}
+      to={to}
+      data-testid={`nav-${key}`}
+      onClick={() => setOpen(false)}
+      className="flex items-center gap-3 rounded-[8px] px-3 py-2.5 text-sm font-medium transition-colors"
+      style={({ isActive }) => ({
+        backgroundColor: isActive ? "var(--org-accent)" : "transparent",
+        color: isActive ? "#fff" : "var(--ink)",
+      })}
+    >
+      <Icon size={18} strokeWidth={1.75} />
+      {t(key)}
+    </NavLink>
+  );
 
   const Sidebar = (
     <aside
@@ -55,44 +73,13 @@ export function Layout({ children }) {
       {/* Nav — the only part that scrolls, so the header and footer always stay visible */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <nav className="flex flex-col gap-1">
-          {ACTIVE.map(({ key, to, icon: Icon }) => (
-            <NavLink
-              key={key}
-              to={to}
-              data-testid={`nav-${key}`}
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-3 rounded-[8px] px-3 py-2.5 text-sm font-medium transition-colors"
-              style={({ isActive }) => ({
-                backgroundColor: isActive ? "var(--org-accent)" : "transparent",
-                color: isActive ? "#fff" : "var(--ink)",
-              })}
-            >
-              <Icon size={18} strokeWidth={1.75} />
-              {t(key)}
-            </NavLink>
-          ))}
+          {ACTIVE.map(renderLink)}
         </nav>
 
-        <div className="mt-6 mb-2 px-3 text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-muted)" }}>
-          {t("coming_soon")}
-        </div>
-        <nav className="flex flex-col gap-1">
-          {DISABLED.map(({ key, icon: Icon }) => (
-            <div
-              key={key}
-              data-testid={`nav-disabled-${key}`}
-              title={t("coming_soon")}
-              className="flex cursor-not-allowed items-center gap-3 rounded-[8px] px-3 py-2.5 text-sm font-medium opacity-40"
-              style={{ color: "var(--ink)" }}
-            >
-              <Icon size={18} strokeWidth={1.75} />
-              <span className="flex-1">{t(key)}</span>
-              <span className="rounded-full px-1.5 py-0.5 text-[9px] uppercase" style={{ backgroundColor: "var(--bg)", color: "var(--ink-muted)" }}>
-                {lang === "fr" ? "bientôt" : "soon"}
-              </span>
-            </div>
-          ))}
-        </nav>
+        <details className="mt-4">
+          <summary className="cursor-pointer px-3 py-2 text-sm" style={{ color: "var(--ink-muted)" }}>{t("more")}</summary>
+          <nav className="flex flex-col gap-1">{SECONDARY.map(renderLink)}</nav>
+        </details>
       </div>
 
       {/* Footer — pinned */}

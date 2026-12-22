@@ -692,10 +692,14 @@ async def list_documents(project_id: Optional[str] = None, category: Optional[st
 
 @org_router.post("/documents")
 async def create_document(body: DocumentBody, user: dict = Depends(get_current_user)):
-    # obsolescence rule: any existing doc with same title + project_id becomes obsolete
-    if body.project_id:
+    if body.category in {"contrat_initial", "contrat_legalise", "contrat_vise"}:
+        if not body.project_id or not await db.projects.find_one({"id": body.project_id, "owner_id": user["id"]}):
+            raise HTTPException(status_code=422, detail="Projet requis pour ce contrat")
+    # Track separate versions of each document category, including signed and endorsed copies.
+    if body.project_id and body.status not in {"archive", "obsolete"}:
         await db.documents.update_many(
-            {"owner_id": user["id"], "title": body.title, "project_id": body.project_id},
+            {"owner_id": user["id"], "title": body.title, "project_id": body.project_id,
+             "category": body.category, "status": {"$nin": ["archive", "obsolete"]}},
             {"$set": {"status": "obsolete", "updated_at": now_iso()}},
         )
     doc = {
@@ -766,6 +770,13 @@ async def list_meetings(project_id: Optional[str] = None, type: Optional[str] = 
 
 @org_router.post("/meetings")
 async def create_meeting(body: MeetingBody, user: dict = Depends(get_current_user)):
+    if body.type == "visite_chantier":
+        if not body.project_id or not await db.projects.find_one({"id": body.project_id, "owner_id": user["id"]}):
+            raise HTTPException(status_code=422, detail="Projet requis pour cette visite")
+        try:
+            date.fromisoformat(body.date or "")
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Date de visite invalide")
     doc = {
         "id": new_id(), "owner_id": user["id"], **body.model_dump(),
         "actions": body.actions or [], "document_ids": body.document_ids or [],

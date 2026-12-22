@@ -10,45 +10,46 @@ import { MEETING_TYPES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 import { Plus, CalendarClock, CheckSquare, Gavel, Trash2, FileText } from "lucide-react";
 
-export default function Meetings({ embeddedProjectId }) {
+export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
   const { t, label } = useLang();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [detailId, setDetailId] = useState(null);
 
   const { data: projects = [] } = useQuery({ queryKey: ["projects-min"], queryFn: async () => (await api.get("/projects")).data });
-  const { data: meetings = [], isLoading } = useQuery({
+  const { data: records = [], isLoading } = useQuery({
     queryKey: ["meetings", embeddedProjectId || ""],
     queryFn: async () => (await api.get("/meetings", { params: embeddedProjectId ? { project_id: embeddedProjectId } : {} })).data,
   });
+  const meetings = visitsOnly ? records.filter((m) => m.type === "visite_chantier") : records;
   const projectName = (id) => projects.find((p) => p.id === id)?.name;
   const refetch = () => qc.invalidateQueries({ queryKey: ["meetings"] });
 
   return (
     <div className={embeddedProjectId ? "" : "mx-auto max-w-4xl"}>
       <div className={`mb-6 flex flex-wrap items-center ${embeddedProjectId ? "justify-end" : "justify-between"} gap-3`}>
-        {!embeddedProjectId && <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("meetings")}</h1>}
-        <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t("new_meeting")}</PrimaryBtn>
+        {!embeddedProjectId && <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t(visitsOnly ? "visits" : "meetings")}</h1>}
+        <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(visitsOnly ? "new_visit" : "new_meeting")}</PrimaryBtn>
       </div>
 
       {isLoading ? <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
-        : meetings.length === 0 ? <EmptyState icon={CalendarClock} title={t("no_meetings")} description={t("no_meetings_desc")} />
+        : meetings.length === 0 ? <EmptyState icon={CalendarClock} title={t(visitsOnly ? "no_visits" : "no_meetings")} description={visitsOnly ? "" : t("no_meetings_desc")} />
         : (
           <div className="flex flex-col gap-3">
             {meetings.map((m) => <MeetingCard key={m.id} meeting={m} projectName={projectName(m.project_id)} onClick={() => setDetailId(m.id)} />)}
           </div>
         )}
 
-      {open && <MeetingDialog projects={projects} defaultProject={embeddedProjectId} onClose={() => setOpen(false)}
+      {open && <MeetingDialog visitsOnly={visitsOnly} projects={projects} defaultProject={embeddedProjectId} onClose={() => setOpen(false)}
         onCreated={() => { refetch(); setOpen(false); }} />}
       {detailId && <MeetingDetail id={detailId} projectName={projectName} onClose={() => setDetailId(null)} onChanged={refetch} />}
     </div>
   );
 }
 
-function MeetingDialog({ projects, defaultProject, onClose, onCreated }) {
+function MeetingDialog({ visitsOnly, projects, defaultProject, onClose, onCreated }) {
   const { t, label } = useLang();
-  const [form, setForm] = useState({ title: "", project_id: defaultProject || "", type: "reunion_client", date: "", time: "", location: "" });
+  const [form, setForm] = useState({ title: "", project_id: defaultProject || "", type: visitsOnly ? "visite_chantier" : "reunion_client", date: "", time: "", location: "" });
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const mut = useMutation({
     mutationFn: () => api.post("/meetings", { ...form, project_id: form.project_id || null }),
@@ -56,12 +57,12 @@ function MeetingDialog({ projects, defaultProject, onClose, onCreated }) {
     onError: (e) => toast.error(apiError(e.response?.data?.detail)),
   });
   return (
-    <Modal open onClose={onClose} title={t("new_meeting")} testId="meeting-dialog"
+    <Modal open onClose={onClose} title={t(visitsOnly ? "new_visit" : "new_meeting")} testId="meeting-dialog"
       footer={<><GhostBtn testId="cancel-meeting" onClick={onClose}>{t("cancel")}</GhostBtn>
-        <PrimaryBtn testId="submit-meeting" disabled={!form.title.trim() || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
+        <PrimaryBtn testId="submit-meeting" disabled={!form.title.trim() || (form.type === "visite_chantier" && (!form.project_id || !form.date)) || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
       <Field label={t("title")} testId="meeting-title-input" value={form.title} onChange={set("title")} autoFocus />
       <SelectField label={t("type")} testId="meeting-type-select" value={form.type} onChange={set("type")}
-        options={MEETING_TYPES.map((c) => ({ value: c, label: label(c) }))} />
+        options={(visitsOnly ? ["visite_chantier"] : MEETING_TYPES).map((c) => ({ value: c, label: label(c) }))} />
       <SelectField label={t("project")} testId="meeting-project-select" value={form.project_id} onChange={set("project_id")}
         options={[{ value: "", label: t("unassigned") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
       <div className="grid grid-cols-2 gap-3">

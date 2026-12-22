@@ -6,11 +6,12 @@ import { DocumentCard } from "@/org/components/DocumentCard";
 import { EmptyState } from "@/org/components/EmptyState";
 import { PrimaryBtn } from "@/org/components/kit";
 import { DocumentDialog } from "@/org/components/DocumentDialog";
-import { DOCUMENT_CATEGORIES } from "@/org/lib/i18n";
+import { CONTRACT_CATEGORIES, DOCUMENT_CATEGORIES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 import { Plus, FileText } from "lucide-react";
 
-export default function Documents({ embeddedProjectId }) {
+export default function Documents({ embeddedProjectId, contractsOnly = false }) {
+  const categories = contractsOnly ? CONTRACT_CATEGORIES : DOCUMENT_CATEGORIES;
   const { t, label } = useLang();
   const qc = useQueryClient();
   const [category, setCategory] = useState("");
@@ -20,7 +21,7 @@ export default function Documents({ embeddedProjectId }) {
   const effProject = embeddedProjectId || projectId;
 
   const { data: projects = [] } = useQuery({ queryKey: ["projects-min"], queryFn: async () => (await api.get("/projects")).data });
-  const { data: docs = [], isLoading } = useQuery({
+  const { data: records, isLoading } = useQuery({
     queryKey: ["documents", effProject, category],
     queryFn: async () => {
       const q = {};
@@ -30,13 +31,15 @@ export default function Documents({ embeddedProjectId }) {
     },
   });
 
-  const projectName = (id) => projects.find((p) => p.id === id)?.name;
+  const docs = useMemo(() => contractsOnly
+    ? (records || []).filter((d) => CONTRACT_CATEGORIES.includes(d.category))
+    : records || [], [records, contractsOnly]);
 
   // Per (title, project) couple, only the most recent non-obsolete doc is the "latest version".
   const latestIds = useMemo(() => {
     const groups = {};
     docs.forEach((d) => {
-      const key = `${d.title}||${d.project_id || ""}`;
+      const key = JSON.stringify([d.title, d.project_id, d.category]);
       (groups[key] = groups[key] || []).push(d);
     });
     const ids = new Set();
@@ -59,12 +62,12 @@ export default function Documents({ embeddedProjectId }) {
     <div className={embeddedProjectId ? "" : "mx-auto max-w-5xl"}>
       {!embeddedProjectId && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("documents")}</h1>
-          <PrimaryBtn testId="new-document-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t("new_document")}</PrimaryBtn>
+          <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t(contractsOnly ? "contracts" : "documents")}</h1>
+          <PrimaryBtn testId="new-document-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(contractsOnly ? "new_contract" : "new_document")}</PrimaryBtn>
         </div>
       )}
       {embeddedProjectId && (
-        <div className="mb-4 flex justify-end"><PrimaryBtn testId="new-document-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t("new_document")}</PrimaryBtn></div>
+        <div className="mb-4 flex justify-end"><PrimaryBtn testId="new-document-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(contractsOnly ? "new_contract" : "new_document")}</PrimaryBtn></div>
       )}
 
       <div className="mb-6 flex flex-wrap gap-3">
@@ -77,20 +80,21 @@ export default function Documents({ embeddedProjectId }) {
         )}
         <select data-testid="filter-doc-category" value={category} onChange={(e) => setCategory(e.target.value)}
           className="rounded-[8px] border px-3 py-2 text-sm outline-none" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}>
-          <option value="">{t("all_categories")}</option>
-          {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
+          <option value="">{t(contractsOnly ? "all_contracts" : "all_categories")}</option>
+          {categories.map((c) => <option key={c} value={c}>{label(c)}</option>)}
         </select>
       </div>
 
       {isLoading ? <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
-        : docs.length === 0 ? <EmptyState icon={FileText} title={t("no_documents")} description={t("no_documents_desc")} />
+        : docs.length === 0 ? <EmptyState icon={FileText} title={t(contractsOnly ? "no_contracts" : "no_documents")} description={contractsOnly ? "" : t("no_documents_desc")} />
         : (
           <div className="flex flex-col gap-3">
             {docs.map((d) => <DocumentCard key={d.id} doc={d} isLatest={latestIds.has(d.id)} onDelete={del.mutate} />)}
           </div>
         )}
 
-      {open && <DocumentDialog defaultProject={effProject} onClose={() => setOpen(false)}
+      {open && <DocumentDialog categories={categories} contractsOnly={contractsOnly}
+        defaultCategory={category || (contractsOnly ? CONTRACT_CATEGORIES[0] : "plan")} defaultProject={effProject} onClose={() => setOpen(false)}
         onCreated={() => { qc.invalidateQueries({ queryKey: ["documents"] }); setOpen(false); }} />}
     </div>
   );

@@ -242,7 +242,9 @@ export const CONTACT_STATUSES = [
   "nouveau", "a_contacter", "contacte", "rdv_prevu", "besoin_analyse",
   "decision_attente", "projet_confirme", "non_retenu", "archive",
 ];
+export const CONTRACT_CATEGORIES = ["contrat_initial", "contrat_legalise", "contrat_vise"];
 export const DOCUMENT_CATEGORIES = [
+  ...CONTRACT_CATEGORIES, "plan_cadastral", "titre_foncier", "cin", "pv_chantier",
   "brief", "programme", "plan", "coupe", "facade", "detail", "rendu_3d",
   "presentation", "autorisation", "permis", "courrier", "compte_rendu",
   "rapport", "photographie", "document_chantier", "document_client",
@@ -253,7 +255,7 @@ export const DOCUMENT_STATUSES = [
 ];
 export const MEETING_TYPES = [
   "rdv_prospect", "reunion_client", "reunion_technique", "reunion_administration",
-  "reunion_chantier", "reunion_entreprise", "appel", "visio",
+  "visite_chantier", "reunion_chantier", "reunion_entreprise", "appel", "visio",
 ];
 export const NOTE_CATEGORIES = [
   "idee", "rappel", "note_projet", "note_client", "note_chantier",
@@ -366,4 +368,25 @@ Object.assign(translations.en, {
   quick_add_note: "Quick note then Enter…", create: "Create", details: "Details",
   add_document: "Add a document", linked_documents: "Linked documents",
   obsolete_warning: "Obsolete version — a newer version exists",
+});
+
+Object.assign(translations.fr, {
+  contacts: "Clients et intervenants", contracts: "Contrats d’architecte", visits: "Visites de chantier",
+  new_visit: "Nouvelle visite", no_visits: "Aucune visite de chantier", new_contract: "Ajouter un contrat",
+  no_contracts: "Aucun contrat", all_contracts: "Tous les exemplaires", more: "Autres outils",
+});
+Object.assign(translations.en, {
+  contacts: "Clients and partners", contracts: "Architect agreements", visits: "Site visits",
+  new_visit: "New site visit", no_visits: "No site visits", new_contract: "Add agreement",
+  no_contracts: "No agreements", all_contracts: "All copies", more: "More tools",
+});
+Object.assign(ENUM_LABELS.fr, {
+  contrat_initial: "Contrat initial", contrat_legalise: "Contrat signé et légalisé",
+  contrat_vise: "Contrat visé par l’Ordre des architectes", visite_chantier: "Visite de chantier",
+  plan_cadastral: "Plan cadastral", titre_foncier: "Titre foncier", cin: "Carte nationale", pv_chantier: "PV de chantier",
+});
+Object.assign(ENUM_LABELS.en, {
+  contrat_initial: "Initial agreement", contrat_legalise: "Signed and legalized agreement",
+  contrat_vise: "Agreement endorsed by the Order of Architects", visite_chantier: "Site visit",
+  plan_cadastral: "Cadastral plan", titre_foncier: "Land title", cin: "National ID", pv_chantier: "Site report",
 });

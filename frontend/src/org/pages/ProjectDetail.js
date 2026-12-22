@@ -17,8 +17,7 @@ import { PROJECT_STATUSES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, ListChecks, Archive, MapPin, User } from "lucide-react";
 
-const ACTIVE_TABS = ["overview", "steps", "tasks", "documents", "meetings", "decisions", "notes"];
-const GREY_TABS = ["site", "activity"];
+const ACTIVE_TABS = ["overview", "steps", "tasks", "contracts", "documents", "visits", "meetings", "decisions", "notes"];
 
 export default function ProjectDetail() {
   const { id } = useParams();
@@ -128,12 +127,6 @@ export default function ProjectDetail() {
             {t(tb)}
           </button>
         ))}
-        {GREY_TABS.map((tb) => (
-          <span key={tb} data-testid={`tab-disabled-${tb}`} title={t("coming_soon")}
-            className="cursor-not-allowed px-4 py-2.5 text-sm font-medium opacity-40" style={{ color: "var(--ink)" }}>
-            {t(tb)}
-          </span>
-        ))}
       </div>
 
       {tab === "overview" && (
@@ -186,6 +179,8 @@ export default function ProjectDetail() {
         </div>
       )}
 
+      {tab === "contracts" && <Documents contractsOnly embeddedProjectId={id} />}
+      {tab === "visits" && <Meetings visitsOnly embeddedProjectId={id} />}
       {tab === "documents" && <Documents embeddedProjectId={id} />}
       {tab === "meetings" && <Meetings embeddedProjectId={id} />}
       {tab === "decisions" && <Decisions embeddedProjectId={id} />}

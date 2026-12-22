@@ -3,18 +3,18 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
 import { Modal, Field, TextArea, SelectField, PrimaryBtn, GhostBtn } from "@/org/components/kit";
-import { DOCUMENT_CATEGORIES, DOCUMENT_STATUSES } from "@/org/lib/i18n";
+import { CONTRACT_CATEGORIES, DOCUMENT_CATEGORIES, DOCUMENT_STATUSES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 
 // Reusable document creation form — used by the Documents page and the Meeting detail.
-export function DocumentDialog({ defaultProject, onClose, onCreated }) {
+export function DocumentDialog({ defaultProject, onClose, onCreated, categories = DOCUMENT_CATEGORIES, defaultCategory = "plan", contractsOnly = false }) {
   const { t, label } = useLang();
   const { data: projects = [] } = useQuery({
     queryKey: ["projects-min"],
     queryFn: async () => (await api.get("/projects")).data,
   });
   const [form, setForm] = useState({
-    title: "", project_id: defaultProject || "", category: "plan",
+    title: "", project_id: defaultProject || "", category: defaultCategory,
     version: "", status: "brouillon", external_link: "", comment: "",
   });
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
@@ -26,14 +26,14 @@ export function DocumentDialog({ defaultProject, onClose, onCreated }) {
   });
 
   return (
-    <Modal open onClose={onClose} title={t("new_document")} testId="document-dialog"
+    <Modal open onClose={onClose} title={t(contractsOnly ? "new_contract" : "new_document")} testId="document-dialog"
       footer={<><GhostBtn testId="cancel-document" onClick={onClose}>{t("cancel")}</GhostBtn>
-        <PrimaryBtn testId="submit-document" disabled={!form.title.trim() || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
+        <PrimaryBtn testId="submit-document" disabled={!form.title.trim() || (CONTRACT_CATEGORIES.includes(form.category) && !form.project_id) || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
       <Field label={t("title")} testId="document-title-input" value={form.title} onChange={set("title")} autoFocus />
       <SelectField label={t("project")} testId="document-project-select" value={form.project_id} onChange={set("project_id")}
         options={[{ value: "", label: t("unassigned") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
       <SelectField label={t("category")} testId="document-category-select" value={form.category} onChange={set("category")}
-        options={DOCUMENT_CATEGORIES.map((c) => ({ value: c, label: label(c) }))} />
+        options={categories.map((c) => ({ value: c, label: label(c) }))} />
       <div className="grid grid-cols-2 gap-3">
         <Field label={t("version")} testId="document-version-input" value={form.version} onChange={set("version")} placeholder="V01" />
         <SelectField label={t("status")} testId="document-status-select" value={form.status} onChange={set("status")}
