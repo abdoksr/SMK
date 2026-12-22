@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { TaskEditor } from "@/org/components/TaskEditor";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
@@ -6,6 +8,7 @@ import { toast } from "sonner";
 
 export default function Planning() {
   const { t } = useLang();
+  const [edit, setEdit] = useState(null);
   const qc = useQueryClient();
 
   const { data: tasks = [], isLoading } = useQuery({
@@ -23,18 +26,19 @@ export default function Planning() {
     },
     onError: (e, _v, ctx) => { if (ctx) qc.setQueryData(["planning-tasks"], ctx.prev); toast.error(apiError(e.response?.data?.detail)); },
     onSuccess: () => toast.success(t("saved")),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["planning-tasks"] }),
+    onSettled: () => qc.invalidateQueries(),
   });
 
   const dated = tasks.filter((tk) => tk.due_date && !["annulee"].includes(tk.status));
 
   return (
     <div className="mx-auto max-w-6xl">
+      {edit && <TaskEditor task={edit} close={() => setEdit(null)} />}
       <h1 className="mb-6 text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("planning")}</h1>
       {isLoading ? (
         <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
       ) : (
-        <MonthCalendar tasks={dated} onChangeDate={(id, due_date) => changeDate.mutate({ id, due_date })} />
+        <MonthCalendar onTaskClick={setEdit} tasks={dated} onChangeDate={(id, due_date) => changeDate.mutate({ id, due_date })} />
       )}
     </div>
   );

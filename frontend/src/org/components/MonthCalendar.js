@@ -28,7 +28,7 @@ export function MonthCalendar({ tasks, onChangeDate, onTaskClick }) {
   const days = eachDayOfInterval({ start, end });
 
   const tasksForDay = (day) =>
-    tasks.filter((tk) => tk.due_date && isSameDay(new Date(tk.due_date), day));
+    tasks.filter((tk) => tk.due_date && tk.due_date.slice(0, 10) === format(day, "yyyy-MM-dd"));
 
   const prev = () => setCursor(mode === "month" ? subMonths(cursor, 1) : subWeeks(cursor, 1));
   const next = () => setCursor(mode === "month" ? addMonths(cursor, 1) : addWeeks(cursor, 1));
@@ -113,6 +113,7 @@ export function MonthCalendar({ tasks, onChangeDate, onTaskClick }) {
                               }}
                             >
                               <span className="line-clamp-2">{tk.title}</span>
+                              <span className="block truncate font-normal">{tk.responsible_name || (lang === "fr" ? "Sans responsable" : "Unassigned")}</span>
                             </div>
                           )}
                         </Draggable>

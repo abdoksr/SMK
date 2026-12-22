@@ -10,20 +10,25 @@ import { MonthCalendar } from "@/org/components/MonthCalendar";
 import { EmptyState } from "@/org/components/EmptyState";
 import { TASK_STATUSES, PRIORITIES } from "@/org/lib/i18n";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { TaskEditor, usePeople } from "@/org/components/TaskEditor";
 import { CheckSquare } from "lucide-react";
 
 const VIEWS = ["list", "kanban", "calendar", "today", "week", "overdue"];
 const KANBAN_COLS = TASK_STATUSES.map((s) => ({ id: s }));
 
 export default function Tasks() {
-  const { t, label } = useLang();
+  const { t, label, lang } = useLang();
+  const [edit, setEdit] = useState(null);
+  const { people, none } = usePeople();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const view = params.get("view") || (params.get("priority") ? "list" : "list");
   const priority = params.get("priority") || "";
   const projectId = params.get("project_id") || "";
 
+  const person = params.get("responsible_id") || "";
+  const defaults = { project_id: projectId, priority: priority || "normale",
+    responsible_id: person === "unassigned" ? null : person || undefined };
   const setParam = (k, v) => {
     const next = new URLSearchParams(params);
     v ? next.set(k, v) : next.delete(k);
@@ -45,20 +50,21 @@ export default function Tasks() {
   const projectName = (id) => projects.find((p) => p.id === id)?.name;
 
   const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["tasks", serverView, priority, projectId],
+    queryKey: ["tasks", serverView, priority, projectId, person],
     queryFn: async () => {
       const q = {};
       if (serverView) q.view = serverView;
       if (priority) q.priority = priority;
+      if (person) q.responsible_id = person;
       if (projectId) q.project_id = projectId;
       return (await api.get("/tasks", { params: q })).data;
     },
   });
 
-  const refetch = () => qc.invalidateQueries({ queryKey: ["tasks"] });
+  const refetch = () => qc.invalidateQueries();
 
   const createTask = async (title) => {
-    await api.post("/tasks", { title, project_id: projectId || null });
+    await api.post("/tasks", { ...defaults, title, project_id: projectId || null });
     refetch();
     toast.success(t("created"));
   };
@@ -66,7 +72,7 @@ export default function Tasks() {
   const moveStatus = useMutation({
     mutationFn: ({ id, status }) => api.put(`/tasks/${id}`, { status }),
     onMutate: async ({ id, status }) => {
-      const keys = ["tasks", serverView, priority, projectId];
+      const keys = ["tasks", serverView, priority, projectId, person];
       await qc.cancelQueries({ queryKey: keys });
       const prev = qc.getQueryData(keys);
       qc.setQueryData(keys, (old = []) => old.map((tk) => (tk.id === id ? { ...tk, status } : tk)));
@@ -84,7 +90,14 @@ export default function Tasks() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <h1 className="mb-6 text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("tasks")}</h1>
+      {edit && <TaskEditor task={edit} close={() => setEdit(null)} />}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <h1 className=" text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("tasks")}</h1>
+      <button data-testid="new-task" className="rounded-[8px] px-4 py-2 text-sm font-medium text-white"
+        style={{ backgroundColor: "var(--org-accent)" }} onClick={() => setEdit(defaults)}>
+        + {lang === "fr" ? "Nouvelle tâche" : "New task"}
+      </button>
+      </div>
 
       <div className="mb-5">
         <QuickCreateInput testId="task-quick-create" placeholder={t("quick_add_task")} onCreate={createTask} />
@@ -112,6 +125,12 @@ export default function Tasks() {
           <option value="">{t("all_projects")}</option>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
+        <select data-testid="filter-task-responsible" value={person} onChange={(e) => setParam("responsible_id", e.target.value)}
+          className="max-w-full rounded-[8px] border px-3 py-2 text-sm" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}>
+          <option value="">{lang === "fr" ? "Tous les responsables" : "All assignees"}</option>
+          <option value="unassigned">{none}</option>
+          {people.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+        </select>
         <select data-testid="filter-task-priority" value={priority} onChange={(e) => setParam("priority", e.target.value)}
           className="rounded-[8px] border px-3 py-2 text-sm outline-none" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}>
           <option value="">{t("all_priorities")}</option>
@@ -127,15 +146,15 @@ export default function Tasks() {
           items={tasks}
           getColumn={(tk) => tk.status}
           onMove={(id, status) => moveStatus.mutate({ id, status })}
-          renderCard={(tk) => <TaskCard task={tk} projectName={projectName(tk.project_id)} compact showStatus={false} />}
+          renderCard={(tk) => <TaskCard task={tk} onClick={() => setEdit(tk)} projectName={projectName(tk.project_id)} compact showStatus={false} />}
         />
       ) : view === "calendar" ? (
-        <MonthCalendar tasks={tasks} onChangeDate={(id, due_date) => changeDate.mutate({ id, due_date })} />
+        <MonthCalendar onTaskClick={setEdit} tasks={tasks} onChangeDate={(id, due_date) => changeDate.mutate({ id, due_date })} />
       ) : tasks.length === 0 ? (
         <EmptyState icon={CheckSquare} title={t("no_tasks")} description={t("no_tasks_desc")} />
       ) : (
         <div className="flex flex-col gap-2.5">
-          {tasks.map((tk) => <TaskCard key={tk.id} task={tk} projectName={projectName(tk.project_id)} />)}
+          {tasks.map((tk) => <TaskCard key={tk.id} task={tk} onClick={() => setEdit(tk)} projectName={projectName(tk.project_id)} />)}
         </div>
       )}
     </div>

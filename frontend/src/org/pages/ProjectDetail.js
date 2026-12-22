@@ -1,3 +1,4 @@
+import { TaskEditor } from "@/org/components/TaskEditor";
 import { ProjectEditor, Delivery } from "@/org/components/ProjectEditor";
 import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -27,6 +28,7 @@ export default function ProjectDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [tab, setTab] = useState("overview");
+  const [editTask, setEditTask] = useState(null);
   const [editing, setEditing] = useState(false);
   const [newStep, setNewStep] = useState(false);
 
@@ -78,7 +80,7 @@ export default function ProjectDetail() {
   };
   const addTask = async (title) => {
     await api.post("/tasks", { title, project_id: id });
-    qc.invalidateQueries({ queryKey: ["project-tasks", id] });
+    qc.invalidateQueries();
     toast.success(t("created"));
   };
   const archive = async () => {
@@ -202,14 +204,19 @@ export default function ProjectDetail() {
 
       {tab === "tasks" && (
         <div>
+          {editTask && <TaskEditor task={editTask} close={() => setEditTask(null)} />}
           <div className="mb-4">
+            <button data-testid="project-new-task" className="mb-3 rounded-[8px] px-4 py-2 text-sm font-medium text-white"
+              style={{ backgroundColor: "var(--org-accent)" }} onClick={() => setEditTask({ project_id: id })}>
+              + {fr ? "Nouvelle tâche" : "New task"}
+            </button>
             <QuickCreateInput testId="project-task-quick-create" placeholder={t("quick_add_task")} onCreate={addTask} />
           </div>
           {tasks.length === 0 ? (
             <EmptyState icon={ListChecks} title={t("no_tasks")} description={t("no_tasks_desc")} />
           ) : (
             <div className="flex flex-col gap-2.5">
-              {tasks.map((tk) => <TaskCard key={tk.id} task={tk} />)}
+              {tasks.map((tk) => <TaskCard key={tk.id} task={tk} onClick={() => setEditTask(tk)} />)}
             </div>
           )}
         </div>

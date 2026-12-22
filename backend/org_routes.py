@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta, date
+from zoneinfo import ZoneInfo
 import uuid
 import os
 import logging
@@ -187,6 +188,7 @@ class SubItem(BaseModel):
 
 
 class TaskBody(BaseModel):
+    responsible_id: Optional[str] = None
     title: str
     description: Optional[str] = None
     project_id: Optional[str] = None
@@ -203,6 +205,7 @@ class TaskBody(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    responsible_id: Optional[str] = None
     title: Optional[str] = None
     description: Optional[str] = None
     project_id: Optional[str] = None
@@ -514,12 +517,75 @@ async def delete_step(sid: str, user: dict = Depends(get_current_user)):
 
 
 # ------------------------------------------------------------------ tasks
+def studio_today():
+    return datetime.now(ZoneInfo("Africa/Casablanca")).date()
+
+
+async def validate_task(changes, user, existing=None):
+    existing = existing or {}
+    owner = user["id"]
+    if "title" in changes:
+        changes["title"] = (changes["title"] or "").strip()
+        if not changes["title"]:
+            raise HTTPException(422, "Titre requis")
+    if "status" in changes and changes["status"] not in {
+        "a_faire", "en_cours", "en_attente", "bloquee", "a_verifier", "terminee", "annulee"
+    }:
+        raise HTTPException(422, "Statut inconnu")
+    if "priority" in changes and changes["priority"] not in {"normale", "importante", "urgente"}:
+        raise HTTPException(422, "Priorité inconnue")
+    if "responsible_id" in changes:
+        rid = changes["responsible_id"] or None
+        if rid and rid != owner and not await db.contacts.find_one({"id": rid, "owner_id": owner}):
+            raise HTTPException(422, "Responsable introuvable")
+        changes["responsible_id"] = rid
+    if "project_id" in changes:
+        pid = changes["project_id"] or None
+        if pid and not await db.projects.find_one({"id": pid, "owner_id": owner}):
+            raise HTTPException(422, "Projet introuvable")
+        changes["project_id"] = pid
+        if pid != existing.get("project_id"):
+            changes.setdefault("step_id", None)
+    if changes.get("step_id") and not await db.project_steps.find_one({
+        "id": changes["step_id"], "project_id": changes.get("project_id", existing.get("project_id")),
+        "owner_id": owner
+    }):
+        raise HTTPException(422, "Étape étrangère au projet")
+    if {"start_date", "due_date"} & changes.keys():
+        for key in ("start_date", "due_date"):
+            if key in changes:
+                value = changes[key]
+                try:
+                    changes[key] = date.fromisoformat(value).isoformat() if value else None
+                except ValueError:
+                    raise HTTPException(422, "Date invalide")
+        task = {**existing, **changes}
+        if task.get("start_date") and task.get("due_date") and task["start_date"][:10] > task["due_date"][:10]:
+            raise HTTPException(422, "Échéance antérieure au début")
+
+
+async def with_responsibles(tasks, user):
+    ids = {task.get("responsible_id") for task in tasks} - {None, "", user["id"]}
+    names = {user["id"]: user.get("name") or user.get("email")}
+    if ids:
+        people = await db.contacts.find({"owner_id": user["id"], "id": {"$in": list(ids)}},
+                                        {"id": 1, "name": 1}).to_list(len(ids))
+        names.update({person["id"]: person["name"] for person in people})
+    today = studio_today().isoformat()
+    for task in tasks:
+        task["responsible_name"] = names.get(task.get("responsible_id"))
+        task["overdue"] = bool(task.get("due_date") and task["due_date"][:10] < today
+                               and task["status"] not in {"terminee", "annulee"})
+    return tasks
+
+
 @org_router.get("/tasks")
 async def list_tasks(
     project_id: Optional[str] = None,
     status: Optional[str] = None,
     priority: Optional[str] = None,
     view: Optional[str] = None,
+    responsible_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
     q = {"owner_id": user["id"]}
@@ -530,11 +596,13 @@ async def list_tasks(
     if priority:
         q["priority"] = priority
 
+    if responsible_id:
+        q["responsible_id"] = None if responsible_id == "unassigned" else responsible_id
     tasks = await db.tasks.find(q, {"_id": 0}).sort("created_at", -1).to_list(1000)
 
     if view:
-        today = date.today().isoformat()
-        week_end = (date.today() + timedelta(days=7)).isoformat()
+        today = studio_today().isoformat()
+        week_end = (studio_today() + timedelta(days=7)).isoformat()
         open_statuses = {"a_faire", "en_cours", "en_attente", "bloquee", "a_verifier"}
 
         def due(t):
@@ -552,7 +620,7 @@ async def list_tasks(
                 t for t in tasks
                 if due(t) and due(t) < today and t["status"] in open_statuses
             ]
-    return tasks
+    return await with_responsibles(tasks, user)
 
 
 @org_router.post("/tasks")
@@ -579,8 +647,11 @@ async def create_task(body: TaskBody, user: dict = Depends(get_current_user)):
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    if "responsible_id" in body.model_fields_set:
+        doc["responsible_id"] = body.responsible_id
+    await validate_task(doc, user)
     await db.tasks.insert_one(doc)
-    return clean(doc)
+    return (await with_responsibles([clean(doc)], user))[0]
 
 
 @org_router.get("/tasks/{tid}")
@@ -588,12 +659,15 @@ async def get_task(tid: str, user: dict = Depends(get_current_user)):
     t = await db.tasks.find_one({"id": tid, "owner_id": user["id"]}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="Tâche introuvable")
-    return t
+    return (await with_responsibles([t], user))[0]
 
 
 @org_router.put("/tasks/{tid}")
 async def update_task(tid: str, body: TaskUpdate, user: dict = Depends(get_current_user)):
-    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    existing = await get_task(tid, user)
+    clearable = {"responsible_id", "project_id", "step_id", "due_date", "start_date"}
+    updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
+    await validate_task(updates, user, existing)
     if not updates:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
     updates["updated_at"] = now_iso()
@@ -602,7 +676,7 @@ async def update_task(tid: str, body: TaskUpdate, user: dict = Depends(get_curre
     )
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Tâche introuvable")
-    return await db.tasks.find_one({"id": tid}, {"_id": 0})
+    return await get_task(tid, user)
 
 
 @org_router.delete("/tasks/{tid}")
@@ -617,7 +691,7 @@ async def delete_task(tid: str, user: dict = Depends(get_current_user)):
 @org_router.get("/dashboard")
 async def dashboard(user: dict = Depends(get_current_user)):
     oid = user["id"]
-    today = date.today().isoformat()
+    today = studio_today().isoformat()
     open_statuses = {"a_faire", "en_cours", "en_attente", "bloquee", "a_verifier"}
     tasks = await db.tasks.find({"owner_id": oid}, {"_id": 0}).to_list(2000)
 
@@ -649,7 +723,7 @@ async def dashboard(user: dict = Depends(get_current_user)):
         and c.get("status") != "archive"
     ])
 
-    week_end = (date.today() + timedelta(days=7)).isoformat()
+    week_end = (studio_today() + timedelta(days=7)).isoformat()
     meetings = await db.meetings.find({"owner_id": oid}, {"_id": 0}).to_list(3000)
     prochains_rendez_vous = len([
         m for m in meetings
@@ -754,6 +828,8 @@ async def delete_contact(cid: str, user: dict = Depends(get_current_user)):
     res = await db.contacts.delete_one({"id": cid, "owner_id": user["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact introuvable")
+    await db.tasks.update_many({"owner_id": user["id"], "responsible_id": cid},
+                               {"$set": {"responsible_id": None, "updated_at": now_iso()}})
     return {"ok": True}
 
 
