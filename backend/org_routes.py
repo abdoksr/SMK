@@ -1,5 +1,7 @@
 from fastapi import BackgroundTasks, APIRouter, HTTPException, Depends, Request
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, field_validator
+from decimal import Decimal
+import re
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta, date
 import uuid
@@ -80,7 +82,44 @@ class LoginBody(BaseModel):
     password: str
 
 
-class ProjectBody(BaseModel):
+class ProjectDetails(BaseModel):
+    mission_lead: Optional[str] = Field(None, max_length=150)
+    client_address: Optional[str] = Field(None, max_length=500)
+    land_title: Optional[str] = Field(None, max_length=150)
+    land_area: Optional[str] = None
+    fees_mad: Optional[str] = None
+
+    @field_validator("land_area", "fees_mad")
+    @classmethod
+    def decimal_text(cls, value, info):
+        if not value:
+            return value
+        value = value.strip().replace(",", ".")
+        if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", value):
+            raise ValueError("Valeur décimale invalide")
+        if info.field_name == "land_area" and Decimal(value) == 0:
+            raise ValueError("Surface nulle")
+        return format(Decimal(value), ".2f")
+
+    @field_validator("name", check_fields=False)
+    @classmethod
+    def valid_name(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Nom du projet requis")
+        return value.strip() if value is not None else None
+
+
+def check_dates(project):
+    try:
+        start, target = [date.fromisoformat(project[k]) if project.get(k) else None
+                         for k in ("start_date", "target_date")]
+    except ValueError:
+        raise HTTPException(422, "Date invalide")
+    if start and target and start > target:
+        raise HTTPException(422, "Livraison antérieure au début du projet")
+
+
+class ProjectBody(ProjectDetails):
     drive_category: Optional[str] = None
     name: str
     reference: Optional[str] = None
@@ -101,7 +140,7 @@ class ProjectBody(BaseModel):
     template_id: Optional[str] = None
 
 
-class ProjectUpdate(BaseModel):
+class ProjectUpdate(ProjectDetails):
     name: Optional[str] = None
     reference: Optional[str] = None
     type: Optional[str] = None
@@ -269,6 +308,8 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    doc.update(body.model_dump(include=set(ProjectDetails.model_fields)))
+    check_dates(doc)
     doc["drive_category"] = body.drive_category
     if project_sync.enabled(user):
         doc.update(finance_revision=1, finance_pending=True)
@@ -394,6 +435,8 @@ async def update_project(pid: str, body: ProjectUpdate, user: dict = Depends(get
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
+    if {"start_date", "target_date"} & updates.keys():
+        check_dates({**await get_project(pid, user), **updates})
     updates["updated_at"] = now_iso()
     return await save_project_changes(pid, updates, user)
 

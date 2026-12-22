@@ -1,3 +1,4 @@
+import { Delivery } from "@/org/components/ProjectEditor";
 import { motion } from "framer-motion";
 import { StatusBadge } from "@/org/components/StatusBadge";
 import { PriorityBadge } from "@/org/components/PriorityBadge";
@@ -41,6 +42,7 @@ export function ProjectCard({ project, onClick, delay = 0 }) {
         )}
       </div>
 
+      <Delivery project={project} />
       <div className="mt-4 flex items-center gap-2">
         <StatusBadge status={project.status} />
         <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>{label(project.type)}</span>

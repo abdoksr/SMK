@@ -1,3 +1,4 @@
+import { ProjectEditor, Delivery } from "@/org/components/ProjectEditor";
 import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +27,7 @@ export default function ProjectDetail() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [tab, setTab] = useState("overview");
+  const [editing, setEditing] = useState(false);
   const [newStep, setNewStep] = useState(false);
 
   const { data: project, isLoading } = useQuery({
@@ -103,8 +105,13 @@ export default function ProjectDetail() {
             {project.city && <span className="inline-flex items-center gap-1"><MapPin size={14} strokeWidth={1.5} />{project.city}</span>}
             <span>{label(project.type)}</span>
           </div>
+          <Delivery project={project} />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button data-testid="edit-project" onClick={() => setEditing(true)}
+            className="rounded-[8px] border px-3 py-1.5 text-sm" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
+            {fr ? "Modifier" : "Edit"}
+          </button>
           <PriorityBadge priority={project.priority} />
           <select data-testid="project-status-select" value={project.status} onChange={(e) => updateStatus.mutate(e.target.value)}
             className="rounded-[8px] border px-3 py-1.5 text-sm outline-none"
@@ -118,6 +125,7 @@ export default function ProjectDetail() {
         </div>
       </div>
 
+      {editing && <ProjectEditor key={id} project={project} close={() => setEditing(false)} />}
       {/* progress */}
       <div className="mb-6 rounded-[10px] border p-5 shadow-sm" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)" }}>
         <div className="mb-1.5 flex items-center justify-between text-sm" style={{ color: "var(--ink-muted)" }}>
@@ -156,6 +164,12 @@ export default function ProjectDetail() {
           <Info label={t("reference")} value={project.reference} />
           <Info label={t("filter_type")} value={label(project.type)} />
           <Info label={t("client")} value={project.client_name} />
+          <Info label={fr ? "Adresse du client" : "Client address"} value={project.client_address} />
+          <Info label={fr ? "Adresse du terrain" : "Site address"} value={project.address} />
+          <Info label={fr ? "Titre foncier" : "Land title"} value={project.land_title} />
+          <Info label={fr ? "Terrain" : "Land area"} value={project.land_area && project.land_area + " m²"} />
+          <Info label={fr ? "Honoraires convenus" : "Agreed fees"} value={project.fees_mad && project.fees_mad + " MAD"} />
+          <Info label={fr ? "Date de début" : "Start date"} value={project.start_date?.split("-").reverse().join("/")} />
           <Info label={t("city")} value={project.city} />
           <Info label={t("surface")} value={project.surface} />
           <Info label={t("next_step")} value={project.next_step_text} />
