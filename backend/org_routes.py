@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import BackgroundTasks, APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta, date
@@ -10,6 +10,7 @@ import jwt
 
 from db import client, db as finance_db
 import project_sync
+import drive_sync
 
 # ------------------------------------------------------------------ DB (org uses its own database on the same Atlas cluster)
 db = client[os.environ.get("DB_NAME_ORG", "smk_org")]
@@ -80,6 +81,7 @@ class LoginBody(BaseModel):
 
 
 class ProjectBody(BaseModel):
+    drive_category: Optional[str] = None
     name: str
     reference: Optional[str] = None
     type: Optional[str] = "architecture"
@@ -239,7 +241,9 @@ async def list_projects(
 
 
 @org_router.post("/projects")
-async def create_project(body: ProjectBody, user: dict = Depends(get_current_user)):
+async def create_project(body: ProjectBody, user: dict = Depends(get_current_user), background_tasks: BackgroundTasks = None):
+    if body.drive_category and body.drive_category not in drive_sync.CATEGORIES:
+        raise HTTPException(422, "Catégorie Drive inconnue")
     pid = new_id()
     doc = {
         "id": pid,
@@ -265,6 +269,7 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    doc["drive_category"] = body.drive_category
     if project_sync.enabled(user):
         doc.update(finance_revision=1, finance_pending=True)
     await db.projects.insert_one(doc)
@@ -317,7 +322,35 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
                 })
     doc = await db.projects.find_one({"id": pid}, {"_id": 0})
     await project_sync.publish(db, finance_db, doc, user)
+    if background_tasks is not None:
+        try:
+            await drive_sync.enqueue(db, user, doc, background_tasks)
+        except Exception as exc:
+            logger.warning("Drive scheduling failed (%s)", type(exc).__name__)
     return doc
+
+
+@org_router.get("/drive/callback")
+async def drive_callback(state: str, code: str = ""):
+    return await drive_sync.callback(db, state, code)
+
+
+@org_router.post("/projects/{pid}/drive/connect")
+async def drive_connect(pid: str, user: dict = Depends(get_current_user)):
+    await get_project(pid, user)
+    return await drive_sync.authorize(db, user, pid)
+
+
+@org_router.get("/projects/{pid}/drive")
+async def drive_state(pid: str, user: dict = Depends(get_current_user)):
+    return await drive_sync.status(db, user, await get_project(pid, user))
+
+
+@org_router.post("/projects/{pid}/drive")
+async def drive_create(pid: str, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    project = await get_project(pid, user)
+    await drive_sync.enqueue(db, user, project, background_tasks)
+    return await drive_sync.status(db, user, project)
 
 
 @org_router.post("/projects/{pid}/sync-finance")
@@ -1153,6 +1186,7 @@ async def seed():
 
 
 async def init_org():
+    await db.drive_states.create_index("expires", expireAfterSeconds=0)
     await db.users.create_index("email", unique=True)
     await db.projects.create_index("owner_id")
     await finance_db.projects.create_index("org_project_key", unique=True, sparse=True)

@@ -101,10 +101,11 @@ export default function Projects() {
 }
 
 function NewProjectDialog({ onClose, onCreated }) {
-  const { t, label } = useLang();
+  const { t, label, lang } = useLang();
   const [name, setName] = useState("");
   const [client, setClient] = useState("");
   const [type, setType] = useState("architecture");
+  const [category, setCategory] = useState("");
   const [templateId, setTemplateId] = useState("");
 
   const { data: templates = [] } = useQuery({
@@ -114,7 +115,7 @@ function NewProjectDialog({ onClose, onCreated }) {
 
   const mutation = useMutation({
     mutationFn: async () => (await api.post("/projects", {
-      name, client_name: client || null, type,
+      name, client_name: client || null, type, drive_category: category || null,
       template_id: templateId || null,
     })).data,
     onSuccess: (data) => { toast.success(t("created")); onCreated(data.id); },
@@ -124,7 +125,7 @@ function NewProjectDialog({ onClose, onCreated }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md rounded-[10px] border p-6 shadow-lg"
+      <div className="relative z-10 max-h-[90vh] overflow-y-auto w-full max-w-md rounded-[10px] border p-6 shadow-lg"
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)" }}>
         <div className="mb-5 flex items-center justify-between">
           <h2 className="text-lg font-semibold" style={{ color: "var(--ink)" }}>{t("new_project")}</h2>
@@ -152,6 +153,20 @@ function NewProjectDialog({ onClose, onCreated }) {
               {PROJECT_TYPES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
             </select>
           </div>
+          <label className="text-sm" style={{ color: "var(--ink-muted)" }}>
+            {lang === "fr" ? "Classement Google Drive" : "Google Drive category"}
+            <select value={category} onChange={(e) => setCategory(e.target.value)} data-testid="drive-category"
+              className="mt-1 block w-full rounded-[8px] border px-3 py-2 text-sm"
+              style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}>
+              <option value="">{lang === "fr" ? "Automatique selon le type" : "Automatic by type"}</option>
+              {[
+                ["r2", "Logement R+2", "Three-storey housing"], ["interieur", "Aménagement intérieur", "Interior design"],
+                ["villa", "Villa", "Villa"], ["consultation", "Consultation", "Consultation"],
+                ["prive", "Marché privé", "Private contract"], ["sport", "Salle de sport", "Gym"],
+                ["urbanisme", "Urbanisme", "Urban planning"], ["autre", "Autres projets", "Other projects"],
+              ].map(([key, fr, en]) => <option key={key} value={key}>{lang === "fr" ? fr : en}</option>)}
+            </select>
+          </label>
           <div>
             <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide" style={{ color: "var(--ink-muted)" }}>{t("from_template")}</label>
             <select data-testid="project-template-select" value={templateId} onChange={(e) => setTemplateId(e.target.value)}
