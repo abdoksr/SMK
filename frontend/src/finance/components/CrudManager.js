@@ -46,7 +46,7 @@ function SelectField({ field, testid, value, onChange }) {
   );
 }
 
-export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, initialValues = {} }) {
+export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, initialValues = {}, editFields, canDelete = () => true }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -102,6 +102,7 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
     setOpen(true);
   };
 
+  const visibleFields = editing && editFields ? editFields(editing, fields) : fields;
   const submit = (e) => {
     e.preventDefault();
     const payload = {};
@@ -171,9 +172,9 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
                         <Button data-testid={`${testid}-edit-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
                           <Pencil className="h-4 w-4 text-slate-500" />
                         </Button>
-                        <Button data-testid={`${testid}-delete-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDeleteId(row.id)}>
+                        {canDelete(row) && <Button data-testid={`${testid}-delete-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDeleteId(row.id)}>
                           <Trash2 className="h-4 w-4 text-red-500" />
-                        </Button>
+                        </Button>}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -190,7 +191,7 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
             <DialogTitle className="text-[#451119]">{editing ? "Modifier" : "Ajouter"} — {title}</DialogTitle>
           </DialogHeader>
           <form onSubmit={submit} className="grid grid-cols-2 gap-4 py-2">
-            {fields.map((f) => (
+            {visibleFields.map((f) => (
               <div key={f.name} className={f.colSpan === 1 ? "col-span-1" : "col-span-2"}>
                 <Label className="text-xs font-medium text-slate-600">{f.label}</Label>
                 {f.type === "select" ? (

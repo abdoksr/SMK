@@ -21,7 +21,7 @@ const ACTIVE_TABS = ["overview", "steps", "tasks", "contracts", "documents", "vi
 
 export default function ProjectDetail() {
   const { id } = useParams();
-  const { t, label } = useLang();
+  const { t, label, lang } = useLang();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [tab, setTab] = useState("overview");
@@ -42,6 +42,14 @@ export default function ProjectDetail() {
 
   const refetchSteps = () => qc.invalidateQueries({ queryKey: ["steps", id] });
   const refetchProject = () => qc.invalidateQueries({ queryKey: ["project", id] });
+
+  const fr = lang === "fr";
+  const pendingMessage = fr ? "Projet enregistré, synchronisation Finance en attente" : "Project saved, Finance sync pending";
+  const retryFinance = useMutation({
+    mutationFn: () => api.post(`/projects/${id}/sync-finance`),
+    onSuccess: () => { refetchProject(); toast.success(t("saved")); },
+    onError: () => toast.error(pendingMessage),
+  });
 
   const updateStatus = useMutation({
     mutationFn: (status) => api.put(`/projects/${id}`, { status }),
@@ -71,7 +79,8 @@ export default function ProjectDetail() {
     toast.success(t("created"));
   };
   const archive = async () => {
-    await api.delete(`/projects/${id}`);
+    const { data } = await api.delete(`/projects/${id}`);
+    if (data.finance_pending) toast.warning(pendingMessage);
     toast.success(t("saved"));
     navigate("/projects");
   };
@@ -131,6 +140,17 @@ export default function ProjectDetail() {
 
       {tab === "overview" && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2 text-sm" data-testid="finance-sync">
+            {!project.finance_enabled
+              ? (fr ? "Liaison Finance non configurée pour ce compte" : "Finance link not configured for this account")
+              : !project.finance_revision
+                ? (fr ? "Projet existant non lié à Finance" : "Existing project not linked to Finance")
+                : project.finance_pending
+                  ? <>{pendingMessage} <button className="underline" disabled={retryFinance.isPending}
+                      onClick={() => retryFinance.mutate()}>{fr ? "Réessayer" : "Retry"}</button></>
+                  : (fr ? "Projet synchronisé avec Finance · Client de facturation à gérer dans Finance → Projets"
+                        : "Project synced · Manage the billing client in Finance → Projects")}
+          </div>
           <Info label={t("reference")} value={project.reference} />
           <Info label={t("filter_type")} value={label(project.type)} />
           <Info label={t("client")} value={project.client_name} />

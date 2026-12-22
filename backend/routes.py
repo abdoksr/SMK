@@ -82,6 +82,8 @@ async def update_client(cid: str, data: ClientIn, user=protect):
 
 @router.delete("/clients/{cid}")
 async def delete_client(cid: str, user=protect):
+    if await db.projects.find_one({"client_id": cid, "org_project_key": {"$exists": True}}):
+        raise HTTPException(status_code=409, detail="Client lié à un projet Organisation")
     await db.clients.delete_one({"_id": oid(cid)})
     return {"ok": True}
 
@@ -144,17 +146,54 @@ async def create_project(data: ProjectIn, user=protect):
 
 @router.put("/projects/{pid}")
 async def update_project(pid: str, data: ProjectIn, user=protect):
-    await db.projects.update_one({"_id": oid(pid)}, {"$set": data.model_dump()})
+    query = {"_id": oid(pid)}
+    project = await db.projects.find_one(query)
+    if not project:
+        raise HTTPException(status_code=404, detail="Projet introuvable")
+    updates = data.model_dump()
+    if project.get("org_project_key"):
+        if data.client_id == "new_from_org":
+            name = (project.get("org_client_name") or "").strip()
+            if not name or project.get("client_id"):
+                raise HTTPException(status_code=409, detail="Rechargez le projet avant de choisir le client")
+            # The user explicitly requested a new record. Retrying reuses that record.
+            source = {"source_org_project": project["org_project_key"]}
+            client_doc = ClientIn(raison_sociale=name).model_dump()
+            client_doc["date_creation"] = datetime.now(timezone.utc).isoformat()
+            await db.clients.update_one(source, {"$setOnInsert": client_doc}, upsert=True)
+            created = await db.clients.find_one(source)
+            data.client_id = str(created["_id"])
+        if data.client_id and (not ObjectId.is_valid(data.client_id) or
+                               not await db.clients.find_one({"_id": oid(data.client_id)})):
+            raise HTTPException(status_code=422, detail="Client introuvable")
+        if project.get("client_id") != data.client_id:
+            if await db.factures.find_one({"project_id": pid}) or await db.devis.find_one({"project_id": pid}):
+                raise HTTPException(status_code=409, detail="Un devis ou une facture est déjà lié au projet")
+        updates = {"client_id": data.client_id, "budget_previsionnel": data.budget_previsionnel}
+        query["client_id"] = project.get("client_id")
+    result = await db.projects.update_one(query, {"$set": updates})
+    if not result.matched_count:
+        raise HTTPException(status_code=409, detail="Projet modifié, actualisez la liste")
     return serialize(await db.projects.find_one({"_id": oid(pid)}))
 
 
 @router.delete("/projects/{pid}")
 async def delete_project(pid: str, user=protect):
+    if await db.projects.find_one({"_id": oid(pid), "org_project_key": {"$exists": True}}):
+        raise HTTPException(status_code=409, detail="Archivez ce projet dans Organisation")
     await db.projects.delete_one({"_id": oid(pid)})
     return {"ok": True}
 
 
 # ----------------------------- Devis -----------------------------
+async def check_project_client(data):
+    if not data.project_id or not ObjectId.is_valid(data.project_id):
+        return
+    project = await db.projects.find_one({"_id": oid(data.project_id), "org_project_key": {"$exists": True}})
+    if project and (not project.get("client_id") or project["client_id"] != data.client_id):
+        raise HTTPException(status_code=409, detail="Vérifiez le client de facturation dans Finance → Projets")
+
+
 class DevisIn(BaseModel):
     date: str
     client_id: str
@@ -186,6 +225,7 @@ async def list_devis(user=protect):
 
 @router.post("/devis")
 async def create_devis(data: DevisIn, user=protect):
+    await check_project_client(data)
     doc = data.model_dump()
     doc["numero"] = await next_numero("DEV", db.devis)
     res = await db.devis.insert_one(doc)
@@ -194,6 +234,7 @@ async def create_devis(data: DevisIn, user=protect):
 
 @router.put("/devis/{did}")
 async def update_devis(did: str, data: DevisIn, user=protect):
+    await check_project_client(data)
     await db.devis.update_one({"_id": oid(did)}, {"$set": data.model_dump()})
     return serialize(await db.devis.find_one({"_id": oid(did)}))
 
@@ -259,6 +300,7 @@ async def list_factures(user=protect):
 
 @router.post("/factures")
 async def create_facture(data: FactureIn, user=protect):
+    await check_project_client(data)
     doc = data.model_dump()
     doc["numero"] = await next_numero("FA", db.factures)
     res = await db.factures.insert_one(doc)
@@ -267,6 +309,7 @@ async def create_facture(data: FactureIn, user=protect):
 
 @router.put("/factures/{fid}")
 async def update_facture(fid: str, data: FactureIn, user=protect):
+    await check_project_client(data)
     await db.factures.update_one({"_id": oid(fid)}, {"$set": data.model_dump()})
     return serialize(await db.factures.find_one({"_id": oid(fid)}))
 

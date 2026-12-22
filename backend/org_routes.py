@@ -8,7 +8,8 @@ import logging
 import bcrypt
 import jwt
 
-from db import client
+from db import client, db as finance_db
+import project_sync
 
 # ------------------------------------------------------------------ DB (org uses its own database on the same Atlas cluster)
 db = client[os.environ.get("DB_NAME_ORG", "smk_org")]
@@ -264,6 +265,8 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
+    if project_sync.enabled(user):
+        doc.update(finance_revision=1, finance_pending=True)
     await db.projects.insert_one(doc)
 
     if body.template_id:
@@ -313,7 +316,19 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
                     "updated_at": now_iso(),
                 })
     doc = await db.projects.find_one({"id": pid}, {"_id": 0})
+    await project_sync.publish(db, finance_db, doc, user)
     return doc
+
+
+@org_router.post("/projects/{pid}/sync-finance")
+async def retry_project_sync(pid: str, user: dict = Depends(get_current_user)):
+    project = await get_project(pid, user)
+    if not project_sync.enabled(user) or not project.get("finance_revision"):
+        raise HTTPException(status_code=409, detail="Projet non lié à Finance")
+    await project_sync.publish(db, finance_db, project, user)
+    if project.get("finance_pending"):
+        raise HTTPException(status_code=503, detail="Synchronisation en attente")
+    return {"ok": True}
 
 
 @org_router.get("/projects/{pid}")
@@ -321,7 +336,24 @@ async def get_project(pid: str, user: dict = Depends(get_current_user)):
     p = await db.projects.find_one({"id": pid, "owner_id": user["id"]}, {"_id": 0})
     if not p:
         raise HTTPException(status_code=404, detail="Projet introuvable")
+    p["finance_enabled"] = project_sync.enabled(user)
     return p
+
+
+async def save_project_changes(pid, updates, user):
+    query = {"id": pid, "owner_id": user["id"]}
+    # Pre-existing projects stay independent until their identities are reconciled.
+    linked = await db.projects.find_one({**query, "finance_revision": {"$exists": True}}, {"_id": 1})
+    change = {"$set": updates}
+    if linked:
+        change["$inc"] = {"finance_revision": 1}
+        updates["finance_pending"] = True
+    result = await db.projects.update_one(query, change)
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Projet introuvable")
+    project = await get_project(pid, user)
+    await project_sync.publish(db, finance_db, project, user)
+    return project
 
 
 @org_router.put("/projects/{pid}")
@@ -330,23 +362,13 @@ async def update_project(pid: str, body: ProjectUpdate, user: dict = Depends(get
     if not updates:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
     updates["updated_at"] = now_iso()
-    res = await db.projects.update_one(
-        {"id": pid, "owner_id": user["id"]}, {"$set": updates}
-    )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Projet introuvable")
-    return await db.projects.find_one({"id": pid}, {"_id": 0})
+    return await save_project_changes(pid, updates, user)
 
 
 @org_router.delete("/projects/{pid}")
 async def delete_project(pid: str, user: dict = Depends(get_current_user)):
-    res = await db.projects.update_one(
-        {"id": pid, "owner_id": user["id"]},
-        {"$set": {"status": "archive", "updated_at": now_iso()}},
-    )
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Projet introuvable")
-    return {"ok": True, "status": "archive"}
+    project = await save_project_changes(pid, {"status": "archive", "updated_at": now_iso()}, user)
+    return {"ok": True, "status": "archive", "finance_pending": project.get("finance_pending", False)}
 
 
 # ------------------------------------------------------------------ steps
@@ -1133,6 +1155,8 @@ async def seed():
 async def init_org():
     await db.users.create_index("email", unique=True)
     await db.projects.create_index("owner_id")
+    await finance_db.projects.create_index("org_project_key", unique=True, sparse=True)
+    await finance_db.clients.create_index("source_org_project", unique=True, sparse=True)
     await db.tasks.create_index("owner_id")
     await db.project_steps.create_index([("project_id", 1), ("order", 1)])
     await seed()
