@@ -1,7 +1,7 @@
 import { useLang } from "@/org/context/LangContext";
 import { Pin, PinOff, CheckSquare, Gavel, Trash2 } from "lucide-react";
 
-export function NoteCard({ note, onTogglePin, onConvertTask, onConvertDecision, onDelete }) {
+export function NoteCard({ note, busy = [], onTogglePin, onConvertTask, onConvertDecision, onDelete }) {
   const { t, label } = useLang();
   return (
     <div data-testid={`note-card-${note.id}`}
@@ -22,12 +22,12 @@ export function NoteCard({ note, onTogglePin, onConvertTask, onConvertDecision, 
         </div>
       )}
       <div className="mt-3 flex items-center gap-1.5 border-t pt-3" style={{ borderColor: "var(--org-border)" }}>
-        <button data-testid={`note-to-task-${note.id}`} onClick={() => onConvertTask(note)}
-          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg)]" style={{ color: "var(--ink)" }}>
+        <button data-testid={`note-to-task-${note.id}`} disabled={busy.includes(`task-${note.id}`)} onClick={() => onConvertTask(note)}
+          className="disabled:opacity-50 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg)]" style={{ color: "var(--ink)" }}>
           <CheckSquare size={13} strokeWidth={1.5} /> {t("convert_to_task")}
         </button>
-        <button data-testid={`note-to-decision-${note.id}`} onClick={() => onConvertDecision(note)}
-          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg)]" style={{ color: "var(--ink)" }}>
+        <button data-testid={`note-to-decision-${note.id}`} disabled={busy.includes(`decision-${note.id}`)} onClick={() => onConvertDecision(note)}
+          className="disabled:opacity-50 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium hover:bg-[var(--bg)]" style={{ color: "var(--ink)" }}>
           <Gavel size={13} strokeWidth={1.5} /> {t("convert_to_decision")}
         </button>
         <button data-testid={`note-delete-${note.id}`} onClick={() => onDelete(note.id)} className="ml-auto rounded-md p-1 hover:bg-[var(--bg)]" aria-label="delete">
