@@ -1051,28 +1051,58 @@ async def site_pdf(mid: str, user: dict = Depends(get_current_user)):
 @org_router.put("/meetings/{mid}")
 async def update_meeting(mid: str, body: MeetingUpdate, user: dict = Depends(get_current_user)):
     updates = strip_none(body)
-    original = await get_meeting(mid, user)
-    if original["type"] == "visite_chantier" or updates.get("type") == "visite_chantier":
-        if original.get("site", {}).get("final") or any(
-            key in updates and updates[key] != original.get(key) for key in ("project_id", "date", "type")
-        ):
-            raise HTTPException(409, "Visite verrouillée")
+    for _ in range(5):
+        original = await get_meeting(mid, user)
+        if original["type"] == "visite_chantier" or updates.get("type") == "visite_chantier":
+            if original.get("site", {}).get("final") or any(
+                key in updates and updates[key] != original.get(key) for key in ("project_id", "date", "type")
+            ):
+                raise HTTPException(409, "Visite verrouillée")
+        change = dict(updates, updated_at=now_iso())
+        query = {"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}
+        if "actions" in updates:
+            change["actions"] = keep_conversions(updates["actions"], original.get("actions") or [])
+            # Write only over the list just read; a concurrent conversion or addition forces a re-read.
+            query["actions"] = original.get("actions")
+        res = await db.meetings.update_one(query, {"$set": change})
+        if res.matched_count:
+            return await get_meeting(mid, user)
+        if "actions" not in updates:
+            break
     if "actions" in updates:
-        updates["actions"] = keep_conversions(updates["actions"], original.get("actions") or [])
-    updates["updated_at"] = now_iso()
-    res = await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": updates})
-    if res.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Réunion introuvable")
-    return await get_meeting(mid, user)
+        raise HTTPException(409, "Actions modifiées simultanément, rechargez la réunion")
+    raise HTTPException(status_code=404, detail="Réunion introuvable")
 
 
 def keep_conversions(actions, previous):
-    # A stale client list must not erase a task link already recorded on the server.
-    for i, action in enumerate(actions):
-        old = previous[i] if i < len(previous) else {}
-        if old.get("converted_to_task_id") and old.get("text") == action.get("text"):
-            action["converted_to_task_id"] = old["converted_to_task_id"]
+    # Recorded actions are append-only through PUT and keep their task link.
+    actions = [dict(a) for a in actions]
+    if len(actions) < len(previous) or any(
+            actions[i].get("text") != old.get("text") for i, old in enumerate(previous)):
+        raise HTTPException(409, "Actions modifiées entre-temps, rechargez la réunion")
+    for i, old in enumerate(previous):
+        actions[i]["converted_to_task_id"] = old.get("converted_to_task_id")
+    for action in actions[len(previous):]:
+        action["converted_to_task_id"] = None
     return actions
+
+
+class ActionBody(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@org_router.post("/meetings/{mid}/actions")
+async def add_meeting_action(mid: str, body: ActionBody, user: dict = Depends(get_current_user)):
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, "Action vide")
+    await get_meeting(mid, user)
+    res = await db.meetings.update_one(
+        {"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}},
+        {"$push": {"actions": {"text": text, "converted_to_task_id": None}}, "$set": {"updated_at": now_iso()}})
+    if not res.matched_count:
+        raise HTTPException(409, "Visite verrouillée")
+    return await get_meeting(mid, user)
 
 
 @org_router.delete("/meetings/{mid}")
@@ -1112,10 +1142,22 @@ async def meeting_action_to_task(mid: str, action_index: int, user: dict = Depen
         "reminder_at": None, "notes": f"Issue de la réunion: {m.get('title')}",
         "responsible_id": user["id"], "created_at": now_iso(), "updated_at": now_iso(),
     })
-    await db.meetings.update_one(
-        {"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}, f"actions.{action_index}.text": action.get("text")},
-        {"$set": {f"actions.{action_index}.converted_to_task_id": task["id"], "updated_at": now_iso()}})
-    return {"ok": True, "task_id": task["id"], "already_converted": again, "meeting": await get_meeting(mid, user)}
+    slot = f"actions.{action_index}"
+    meeting_key = {"id": mid, "owner_id": user["id"]}
+    linked = await db.meetings.update_one(
+        {**meeting_key, "site.final": {"$ne": True}, f"{slot}.text": action.get("text"),
+         f"{slot}.converted_to_task_id": {"$in": [None, task["id"]]}},
+        {"$set": {f"{slot}.converted_to_task_id": task["id"], "updated_at": now_iso()}})
+    meeting = await db.meetings.find_one(meeting_key, {"_id": 0, "site.photos": 0})
+    current = ((meeting or {}).get("actions") or [])[action_index:action_index + 1]
+    if not current or current[0].get("converted_to_task_id") != task["id"]:
+        # Clean up only the new task from a failed link, even if the meeting was deleted.
+        if not again and not linked.matched_count:
+            await db.tasks.delete_one({"id": task["id"], "owner_id": user["id"], "source_key": task["source_key"]})
+        if meeting is None:
+            raise HTTPException(404, "Réunion introuvable")
+        raise HTTPException(409, "Action modifiée ou visite verrouillée pendant la conversion")
+    return {"ok": True, "task_id": task["id"], "already_converted": again, "meeting": meeting}
 
 
 @org_router.post("/meetings/{mid}/convert-decision")

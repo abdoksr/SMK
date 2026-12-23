@@ -9,7 +9,14 @@ const fieldStyle = { backgroundColor: "var(--surface)", borderColor: "var(--org-
 export function useAutoSave(value, save, onStatus, onText) {
   const [text, setText] = useState(value || "");
   const [status, setStatus] = useState("idle");
-  const st = useRef({ saved: value || "", latest: value || "", busy: false, timer: null, focused: false });
+  const st = useRef({
+    saved: value || "", latest: value || "", busy: false,
+    failed: false, composing: false, timer: null, focused: false,
+  });
+  const clean = () => {
+    const s = st.current;
+    return s.latest === s.saved && !s.busy && !s.failed && !s.composing;
+  };
 
   const report = (next) => { setStatus(next); onStatus?.(next); };
 
@@ -17,15 +24,22 @@ export function useAutoSave(value, save, onStatus, onText) {
     const s = st.current;
     s.busy = true;
     try {
-      while (s.latest !== s.saved) {
+      // A failed request may have reached the server. Re-send the latest text even after a revert.
+      while (!s.composing && (s.latest !== s.saved || s.failed)) {
         const sent = s.latest;
         report("saving");
         await save(sent);
         s.saved = sent;
+        s.failed = false;
+      }
+      if (s.composing) {
+        report("dirty");
+        return false;
       }
       report("saved");
       return true;
     } catch {
+      s.failed = true;
       report("error");
       return false;
     } finally {
@@ -37,8 +51,9 @@ export function useAutoSave(value, save, onStatus, onText) {
   const flush = () => {
     const s = st.current;
     clearTimeout(s.timer);
+    if (s.composing) return Promise.resolve(false);
     if (!s.busy) {
-      if (s.latest === s.saved) return Promise.resolve(true);
+      if (clean()) return Promise.resolve(true);
       s.inflight = run();
     }
     return s.inflight;
@@ -46,37 +61,58 @@ export function useAutoSave(value, save, onStatus, onText) {
 
   useEffect(() => {
     const s = st.current;
-    if (!s.focused && s.latest === s.saved && !s.busy) {
+    if (!s.focused && clean()) {
       s.saved = s.latest = value || "";
       setText(value || "");
       onText?.(value || "");
     }
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!["dirty", "saving", "error"].includes(status)) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [status]);
+
   useEffect(() => () => { clearTimeout(st.current.timer); flush(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const change = (next) => {
     const s = st.current;
+    setText(next);
+    if (s.composing) return;
     onText?.(next);
     s.latest = next;
-    setText(next);
-    report(next === s.saved ? "saved" : "dirty");
+    report(s.failed ? "error" : s.busy ? "saving" : clean() ? "saved" : "dirty");
     clearTimeout(s.timer);
-    s.timer = setTimeout(flush, DELAY);
+    if (!clean()) s.timer = setTimeout(flush, DELAY);
+  };
+  const startComposition = () => {
+    const s = st.current;
+    s.composing = true;
+    clearTimeout(s.timer);
+    report(s.failed ? "error" : "dirty");
+  };
+  const endComposition = (next) => {
+    st.current.composing = false;
+    change(next);
+    if (!st.current.focused) flush();
   };
   const focus = () => { st.current.focused = true; };
   const blur = () => { st.current.focused = false; flush(); };
-  return { text, status, change, focus, blur, retry: flush };
+  return { text, status, change, focus, blur, retry: flush, clean, startComposition, endComposition };
 }
 
 export function AutoSaveText({ label, value, save, testId, rows = 3, onStatus, onText, handle }) {
   const { t } = useLang();
-  const { text, status, change, focus, blur, retry } = useAutoSave(value, save, onStatus, onText);
-  if (handle) handle.current = { flush: retry };
+  const { text, status, change, focus, blur, retry, clean, startComposition, endComposition } =
+    useAutoSave(value, save, onStatus, onText);
+  if (handle) handle.current = { flush: retry, clean };
   return (
     <div>
       {label && <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide" style={{ color: "var(--ink-muted)" }}>{label}</label>}
       <textarea data-testid={testId} rows={rows} value={text} onChange={(e) => change(e.target.value)} onFocus={focus} onBlur={blur}
+        onCompositionStart={startComposition} onCompositionEnd={(e) => endComposition(e.currentTarget.value)}
         className="w-full rounded-[8px] border px-3 py-2 text-sm outline-none transition-colors focus:border-[var(--org-accent)]" style={fieldStyle} />
       <div className="mt-1 flex min-h-[20px] items-center gap-2 text-[11px]" data-testid={`${testId}-status`} data-status={status} style={{ color: status === "error" ? "var(--danger)" : "var(--ink-muted)" }}>
         {status === "saving" && t("saving")}

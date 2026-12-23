@@ -81,7 +81,7 @@ function MeetingDialog({ visitsOnly, projects, defaultProject, onClose, onCreate
   );
 }
 
-function MeetingDetail({ id, projectName, onClose, onChanged }) {
+export function MeetingDetail({ id, projectName, onClose, onChanged }) {
   const { t, label } = useLang();
   const qc = useQueryClient();
   const [newAction, setNewAction] = useState("");
@@ -101,20 +101,55 @@ function MeetingDetail({ id, projectName, onClose, onChanged }) {
   };
 
   const decisions = useRef(null);
+  const agenda = useRef(null);
+  const notes = useRef(null);
+  const closingRef = useRef(false);
+  const [closing, setClosing] = useState(false);
+  // Every close control waits for pending text; on failure the window stays open with the draft and Retry.
+  const requestClose = async () => {
+    if (closingRef.current) return;
+    closingRef.current = true; setClosing(true);
+    try {
+      const fields = [agenda, notes, decisions].map((h) => h.current).filter(Boolean);
+      for (let round = 0; round < 5; round++) {
+        if (!(await Promise.all(fields.map((f) => f.flush()))).every(Boolean)) {
+          toast.error(t("close_blocked"));
+          return;
+        }
+        if (fields.every((f) => f.clean())) { onClose(); return; }
+      }
+    } finally {
+      closingRef.current = false; setClosing(false);
+    }
+  };
   const converting = useRef(new Set());
   const [decText, setDecText] = useState("");
-  const saveField = (field) => async (value) => { await api.put(`/meetings/${id}`, { [field]: value }); refetch(); };
+  const saveField = (field) => async (value) => {
+    await api.put(`/meetings/${id}`, { [field]: value });
+    qc.setQueryData(["meeting", id], (m) => (m ? { ...m, [field]: value } : m));
+    refetch();
+  };
   // One request per conversion at a time; the server also returns the existing item on repeat.
   const once = (key, fn) => async (...args) => {
     if (converting.current.has(key)) return;
     converting.current.add(key);
     try { await fn(...args); } finally { converting.current.delete(key); }
   };
+  const adding = useRef(false);
+  const actionComposing = useRef(false);
   const addAction = async () => {
-    if (!newAction.trim()) return;
-    const actions = [...(meeting.actions || []), { text: newAction.trim(), converted_to_task_id: null }];
-    await api.put(`/meetings/${id}`, { actions });
-    setNewAction(""); refetch();
+    const submitted = newAction;
+    if (!submitted.trim() || adding.current || actionComposing.current) return;
+    adding.current = true;
+    try {
+      await api.post(`/meetings/${id}/actions`, { text: submitted.trim() });
+      setNewAction((current) => current === submitted ? "" : current);
+    } catch (e) {
+      toast.error(apiError(e.response?.data?.detail));
+    } finally {
+      adding.current = false;
+    }
+    refetch();
   };
   const toTask = useMutation({
     mutationFn: (index) => api.post(`/meetings/${id}/actions/${index}/convert-to-task`),
@@ -143,15 +178,15 @@ function MeetingDetail({ id, projectName, onClose, onChanged }) {
 
   if (!meeting) return null;
   return (
-    <Modal open onClose={onClose} title={meeting.title} testId="meeting-detail"
-      footer={<GhostBtn testId="close-meeting-detail" onClick={onClose}>{t("close")}</GhostBtn>}>
+    <Modal open onClose={requestClose} title={meeting.title} testId="meeting-detail"
+      footer={<GhostBtn testId="close-meeting-detail" onClick={requestClose}>{closing ? t("saving") : t("close")}</GhostBtn>}>
       <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--ink-muted)" }}>
         <span>{label(meeting.type)}</span>{meeting.date && <span>· {meeting.date} {meeting.time}</span>}
         {projectName(meeting.project_id) && <span>· {projectName(meeting.project_id)}</span>}
       </div>
 
-      <AutoSaveText label={t("agenda")} testId="meeting-agenda" value={meeting.agenda} save={saveField("agenda")} />
-      <AutoSaveText label={t("notes")} testId="meeting-notes" value={meeting.notes} save={saveField("notes")} />
+      <AutoSaveText label={t("agenda")} testId="meeting-agenda" value={meeting.agenda} save={saveField("agenda")} handle={agenda} />
+      <AutoSaveText label={t("notes")} testId="meeting-notes" value={meeting.notes} save={saveField("notes")} handle={notes} />
 
       <div>
         <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide" style={{ color: "var(--ink-muted)" }}>{t("decisions_field")}</label>
@@ -198,7 +233,11 @@ function MeetingDetail({ id, projectName, onClose, onChanged }) {
         </div>
         <div className="mt-2 flex gap-2">
           <input data-testid="meeting-new-action" value={newAction} onChange={(e) => setNewAction(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && addAction()} placeholder={t("add_action")}
+            onCompositionStart={() => { actionComposing.current = true; }}
+            onCompositionEnd={() => { actionComposing.current = false; }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) addAction();
+            }} placeholder={t("add_action")}
             className="flex-1 rounded-[8px] border px-3 py-2 text-sm outline-none" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }} />
           <GhostBtn testId="add-action-btn" onClick={addAction}><Plus size={14} /></GhostBtn>
         </div>
