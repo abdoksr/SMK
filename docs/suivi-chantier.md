@@ -6,7 +6,7 @@
 2. Dans **Contrôles par phase**, cocher un ou plusieurs lots. Les 11 listes comportent chacune cinq points en français et en anglais. Elles complètent les 12 contrôles communs. Toute nouvelle version est un **brouillon à valider par Khaoula**.
 3. Renseigner les résultats avant, pendant et après la visite. Décrire chaque écart ou contrôle non vérifié. Indiquer le responsable et la date de reprise de chaque réserve.
 4. Sous le contrôle ou la réserve, choisir **Prendre une photo** ou **Importer**. Ajouter un cadre, un cercle ou un trait par glissement, puis la légende. Le tracé est annulable. Renseigner aussi l’observation du point photographié.
-5. Enregistrer avant de quitter la fiche. Vérifier le PDF français et son annexe numérotée. Le PDF de travail porte une mention de brouillon sur chaque page. La validation interne verrouille définitivement la visite. Les visas restent à recueillir.
+5. Utiliser **Aller au premier** en bas de fiche pour ouvrir le premier contrôle incomplet. Enregistrer avant de quitter la fiche. Une alerte de fermeture dépend du navigateur et ne sauvegarde pas les réponses. Vérifier le PDF français et son annexe numérotée. Le PDF de travail porte une mention de brouillon sur chaque page. Le serveur vérifie la génération du PDF avec ses annexes avant le verrouillage définitif. En cas d’échec, le brouillon enregistré reste modifiable. Les visas restent à recueillir.
 6. À la visite suivante, documenter chaque réserve ouverte du même projet. Joindre les photos de reprise et cocher la levée si elle est constatée. Les pièces déjà saisies dans un brouillon sont conservées si une autre visite clôt la réserve.
 
 ## Habilitation de Khaoula

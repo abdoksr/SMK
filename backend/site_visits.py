@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 from bson import BSON
+import site_pdf
 import site_photos
 import site_catalog
 from pydantic import BaseModel, Field, ConfigDict
@@ -160,6 +161,15 @@ async def save(db, visit, body, user):
              "site.revision": body.revision if body.revision else {"$exists": False}}
     if len(BSON.encode({**visit, "site": report})) > 15_000_000:
         raise HTTPException(413, "Volume maximal de la visite dépassé")
+    # Render the exact candidate before locking it. The revision check below
+    # still rejects edits racing with this potentially expensive operation.
+    if body.finalize:
+        try:
+            await run_in_threadpool(site_pdf.render, visit["id"], report)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(422, "PDF non généré. Le PV reste modifiable. Vérifiez les photos et le texte.") from exc
     result = await db.meetings.update_one(query, {"$set": {"site": report, "updated_at": stamp}})
     if not result.matched_count:
         raise HTTPException(409, "Visite modifiée simultanément")

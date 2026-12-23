@@ -1,6 +1,6 @@
 import SitePhotos from "@/org/components/SitePhotos";
 import SitePhases from "@/org/components/SitePhases";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import api from "@/org/lib/api";
@@ -26,6 +26,16 @@ function Form({ initial, id, path, close, changed, fr }) {
   const [busy, lock] = useState(false);
   const [dirty, mark] = useState(false);
   const [error, warn] = useState("");
+  const fields = useRef(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const warnBeforeLeaving = (event) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [dirty]);
   const change = (patch) => { set({ ...form, ...patch }); mark(true); warn(""); };
   const bind = (key) => ({ value: form[key], testId: "site-" + key, onChange: (v) => change({ [key]: v }) });
   const patchItem = (group, key, patch) => change({
@@ -36,6 +46,31 @@ function Form({ initial, id, path, close, changed, fr }) {
   const evidence = (target) => <SitePhotos {...{ target, photos, lock }} readOnly={form.final}
     update={(next) => change({ photos: next })} />;
   const h = form.header;
+  const missing = [];
+  const required = (key, value) => { if (!value?.trim()) missing.push(key); };
+  required("site-phase", form.phase);
+  required("site-participants", form.participants);
+  Object.entries(form.follow).forEach(([key, item]) => required("follow-" + key, item.note));
+  const photographed = new Set(photos.map((photo) => photo.target));
+  for (const [, key] of form.points) {
+    const item = form.checks[key];
+    required("check-" + key, item.result);
+    if (item.result === "issue" || item.result === "unverified" || photographed.has(key)) {
+      required("note-" + key, item.note);
+    }
+    if (item.result === "issue") {
+      required("owner-" + key, item.assignee);
+      required("due-" + key, item.due);
+    }
+  }
+  function showMissing() {
+    const input = Array.from(fields.current.elements).find((el) => el.dataset.testid === missing[0]);
+    if (!input) return;
+    const section = input.closest("details");
+    if (section) section.open = true;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: "center" });
+  }
   const rows = Object.values(form.checks);
   const completed = rows.filter((c) => c.result).length;
   const issues = rows.filter((c) => c.result === "issue").length + Object.values(form.follow).filter((f) => !f.closed).length;
@@ -78,7 +113,7 @@ function Form({ initial, id, path, close, changed, fr }) {
       <p>{h.project} · {h.date} {h.time} {h.location}</p>
       <p className="mt-2 font-semibold">{form.final ? tr("PV validé", "Final minutes") : tr("Brouillon", "Draft")} · {completed}/{rows.length} {tr("renseignés", "recorded")} · {issues} {tr("réserve(s) ouverte(s)", "open issue(s)")}</p>
     </div>
-    <fieldset disabled={busy || form.final} className="flex min-w-0 flex-col gap-3">
+    <fieldset ref={fields} disabled={busy || form.final} className="flex min-w-0 flex-col gap-3">
       <SitePhases {...{ form, change, lock, tr }} />
       {pending && <p className="text-sm" style={{ color: "var(--danger)" }}>
         {tr("Brouillon à valider par Khaoula · Validation du PV bloquée", "Khaoula must approve the checklist before finalization.")}
@@ -89,7 +124,7 @@ function Form({ initial, id, path, close, changed, fr }) {
       {Object.entries(form.prior).map(([key, item]) => <div key={key} className="rounded-lg border p-3 text-sm" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
         <strong>{tr("Réserve du", "Issue from")} {item.date} · {tr(item.label, item.english)}</strong>
         <p>{item.note}</p><p>{item.assignee} · {item.due}</p>
-        <TextArea label={tr("Vérification et suites", "Verification and follow-up")} rows={2} value={form.follow[key].note}
+        <TextArea testId={"follow-" + key} label={tr("Vérification et suites", "Verification and follow-up")} rows={2} value={form.follow[key].note}
           onChange={(note) => patchItem("follow", key, { note })} />
         {evidence(key)}
         <label><input type="checkbox" disabled={!!item.closed_elsewhere} checked={form.follow[key].closed}
@@ -122,11 +157,15 @@ function Form({ initial, id, path, close, changed, fr }) {
     </fieldset>
     {(h.notes || h.decisions || h.actions.length > 0) && <div className="whitespace-pre-wrap text-sm" style={{ color: "var(--ink)" }}>
       {[h.notes, h.decisions, ...h.actions].filter(Boolean).join("\n")}</div>}
+    {!form.final && missing.length > 0 && <button type="button" disabled={busy} onClick={showMissing}
+      data-testid="site-missing" className="text-left text-sm font-semibold underline" style={{ color: "var(--org-accent)" }}>
+      {missing.length} {tr("champ(s) à compléter · Aller au premier", "missing field(s) · Go to first")}
+    </button>}
     {error && <p role="alert" className="text-sm" style={{ color: "var(--danger)" }}>{error}</p>}
     <div className="flex flex-wrap gap-2">
       {!form.final && <>
         <PrimaryBtn testId="site-save" disabled={busy} onClick={() => save(false)}>{tr("Enregistrer", "Save")}</PrimaryBtn>
-        <PrimaryBtn testId="site-final" disabled={pending || busy || dirty || !form.revision} onClick={() => save(true)}>{tr("Valider le PV", "Finalize")}</PrimaryBtn>
+        <PrimaryBtn testId="site-final" disabled={missing.length > 0 || pending || busy || dirty || !form.revision} onClick={() => save(true)}>{tr("Valider le PV", "Finalize")}</PrimaryBtn>
       </>}
       <PrimaryBtn testId="site-pdf" disabled={busy || dirty || !form.revision} onClick={download}>PDF · FR</PrimaryBtn>
       <GhostBtn onClick={cancel}>{tr("Fermer", "Close")}</GhostBtn>

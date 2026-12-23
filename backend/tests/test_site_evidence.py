@@ -153,6 +153,26 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.c.put(self.path, json=dict(body, photos=[photo])).status_code, 200)
         self.assertEqual(self.c.put(self.path, json=dict(body, revision=1)).status_code, 409)
 
+    def test_pdf_failure_leaves_saved_draft_editable(self):
+        body = dict(self.form(), photos=[picture()])
+        draft = self.c.put(self.path, json=body).json()
+        body.update(revision=1, finalize=True, photos=[dict(draft["photos"][0], image="")])
+        with patch("site_pdf.render", side_effect=ValueError("layout")):
+            self.assertEqual(self.c.put(self.path, json=body).status_code, 422)
+        self.assertEqual(self.c.get(self.path).json(), draft)
+        self.assertTrue(self.c.put(self.path, json=body).json()["final"])
+
+    def test_damaged_photo_prevents_locking(self):
+        import asyncio
+        draft = self.c.put(self.path, json=dict(self.form(), photos=[picture()])).json()
+        body = dict(self.form(), finalize=True, photos=[dict(draft["photos"][0], image="")])
+        asyncio.run(org.db.meetings.update_one(
+            {"id": self.path.split("/")[1]}, {"$set": {"site.photos.0.image": "QUJD"}}))
+        self.assertEqual(self.c.put(self.path, json=body).status_code, 409)
+        self.assertFalse(self.c.get(self.path).json()["final"])
+        body["photos"] = [picture()]
+        self.assertEqual(self.c.put(self.path, json=body).status_code, 200)
+
     def test_legacy_final_unchanged(self):
         import asyncio
         old = self.c.get(self.path).json()
