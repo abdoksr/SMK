@@ -1,5 +1,8 @@
 """Private studio folder provisioning. No sharing, deletion or content uploads."""
 import logging
+import re
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -17,7 +20,7 @@ API = "https://www.googleapis.com/drive/v3"
 TOKEN = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 FOLDER = "application/vnd.google-apps.folder"
-FIELDS = "id,parents,trashed,mimeType,shared,appProperties"
+FIELDS = "id,parents,trashed,mimeType,shared,appProperties,ownedByMe,driveId"
 CATEGORIES = {
     "r2": "Logement R+2", "interieur": "Aménagement intérieur", "villa": "Villa",
     "consultation": "Consultation", "prive": "Marché privé", "sport": "Salle de sport",
@@ -43,6 +46,54 @@ TREE = [
     ("photos", "site", "Photos"),
     ("finance", "project", "07 – Facturation"),
 ]
+
+
+# httpx logs URLs at INFO, and httpcore can log response headers (Location)
+# at DEBUG. Limit suppression to calls made by this Drive client.
+_drive_request = ContextVar("drive_request", default=False)
+
+
+def _public_record(_record):
+    return not _drive_request.get()
+
+
+for _channel in ("httpx", "httpcore.http11", "httpcore.http2", "httpcore.connection", "httpcore.proxy"):
+    logging.getLogger(_channel).addFilter(_public_record)
+
+
+@asynccontextmanager
+async def private_http(timeout=12):
+    marker = _drive_request.set(True)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as http:
+            yield http
+    finally:
+        _drive_request.reset(marker)
+
+
+def file_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", value):
+        raise ValueError("Invalid Drive identifier")
+    return value
+
+
+def category_for(project):
+    return project.get("drive_category") or {"architecture_interieure": "interieur",
+           "urbanisme": "urbanisme"}.get(project.get("type"), "autre")
+
+
+async def refresh_access(http, token):
+    expected = os.environ["SMK_DRIVE_EMAIL"].strip().lower()
+    if not token or token.get("email") != expected:
+        raise ValueError("Unexpected Google account")
+    refresh = cipher().decrypt(token["token"].encode()).decode()
+    result = (await http.post(TOKEN, data=dict(**oauth(), grant_type="refresh_token",
+                              refresh_token=refresh))).raise_for_status().json()
+    if result.get("scope") and SCOPE not in result["scope"].split():
+        raise ValueError("Missing Drive scope")
+    if await account(http, result["access_token"]) != expected:
+        raise ValueError("Unexpected Google account")
+    return result
 
 
 def now():
@@ -89,7 +140,7 @@ async def callback(db, state, code):
     outcome = "error"
     if code:
         try:
-            async with httpx.AsyncClient(timeout=12) as http:
+            async with private_http() as http:
                 result = (await http.post(TOKEN, data=dict(**oauth(), code=code,
                           grant_type="authorization_code", redirect_uri=os.environ["SMK_DRIVE_REDIRECT_URI"]))).raise_for_status().json()
                 email = await account(http, result["access_token"])
@@ -122,7 +173,7 @@ async def ensure_folder(db, http, ids, key, name, parent):
                 upsert=True, return_document=ReturnDocument.AFTER)
         except DuplicateKeyError:
             saved = await db.drive_folders.find_one({"_id": key})
-    fid = saved["fid"]
+    fid = file_id(saved["fid"])
     if saved["parent"] != parent:
         raise ValueError("Folder parent changed")
     path = API + "/files/" + fid
@@ -138,8 +189,9 @@ async def ensure_folder(db, http, ids, key, name, parent):
         response = await http.get(path, params=params)
     data = response.raise_for_status().json()
     if (data["id"] != fid or data.get("trashed") or data.get("shared") or data["mimeType"] != FOLDER
+            or data.get("driveId") or data.get("ownedByMe") is False
             or data.get("appProperties", {}).get("smk") != key
-            or (parent and parent not in data.get("parents", []))):
+            or (parent and [parent] != data.get("parents"))):
         raise ValueError("Check Drive location or permissions")
     if not saved.get("created"):
         await db.drive_folders.update_one({"_id": key}, {"$set": {"created": True}})
@@ -148,16 +200,11 @@ async def ensure_folder(db, http, ids, key, name, parent):
 
 async def build(db, project, token):
     uid, pid = project["owner_id"], project["id"]
-    async with httpx.AsyncClient(timeout=12) as http:
-        refresh = cipher().decrypt(token["token"].encode()).decode()
-        access = (await http.post(TOKEN, data=dict(**oauth(), grant_type="refresh_token",
-                                                  refresh_token=refresh))).raise_for_status().json()["access_token"]
-        if await account(http, access) != os.environ["SMK_DRIVE_EMAIL"].strip().lower():
-            raise ValueError("Unexpected Google account")
+    async with private_http() as http:
+        await refresh_access(http, token)
         ids = (await http.get(API + "/files/generateIds",
                               params={"count": len(TREE) + 3})).raise_for_status().json()["ids"]
-        category = project.get("drive_category") or {"architecture_interieure": "interieur",
-                    "urbanisme": "urbanisme"}.get(project.get("type"), "autre")
+        category = category_for(project)
         root = await ensure_folder(db, http, ids, uid + ":root", "SMK – Projets", None)
         group = await ensure_folder(db, http, ids, uid + ":cat:" + category, CATEGORIES[category], root)
         prefix = uid + ":" + pid + ":"
@@ -169,7 +216,7 @@ async def build(db, project, token):
 
 
 async def status(db, user, project):
-    if not owner(user) or not configured():
+    if not owner(user) or not configured() or project["owner_id"] != user["id"]:
         return {"state": "disabled"}
     if not await db.drive_tokens.find_one({"_id": user["id"], "email": os.environ["SMK_DRIVE_EMAIL"].strip().lower()}, {"_id": 1}):
         return {"state": "connect"}
@@ -177,7 +224,10 @@ async def status(db, user, project):
     if not item:
         return {"state": "idle"}
     if item["state"] == "ready":
-        return {"state": "ready", "url": "https://drive.google.com/drive/folders/" + item["fid"]}
+        try:
+            return {"state": "ready", "url": "https://drive.google.com/drive/folders/" + file_id(item["fid"])}
+        except ValueError:
+            return {"state": "retry"}
     if item["state"] == "running" and item["until"].replace(tzinfo=timezone.utc) > now():
         return {"state": "running"}
     return {"state": item["state"] if item["state"] == "reconnect" else "retry"}

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+from zipfile import ZipFile
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from finance_expenses_browser import exercise_expenses
 from site_browser import exercise_site_mobile
+from contracts_browser import exercise_contract_preview
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = "http://127.0.0.1:3121"
@@ -201,8 +203,7 @@ def exercise(page, org_pw, finance_pw, team_pw):
     tags = ["client", "adresse_client", "titre_foncier", "superficie_terrain", "superficie_projet", "honoraires"]
     doc.add_paragraph("EXERCICE FICTIF " + " | ".join("{{" + tag + "}}" for tag in tags))
     doc.save(buf)
-    find("contract-template").set_input_files(dict(name="test.docx", mimeType="application/octet-stream", buffer=buf.getvalue()))
-    find("generate-contract").click()
+    exercise_contract_preview(page, download, screenshot, 1, buf.getvalue())
     word = Document(BytesIO(download(find("contract-1-docx"))))
     assert word.paragraphs[0].text == "EXERCICE FICTIF Client fictif | Adresse fictive | TF-ESSAI | 200.00 | RDC 90 m² | 5000.00"
     pdf = download(find("contract-1-pdf"))
@@ -217,7 +218,7 @@ def exercise(page, org_pw, finance_pw, team_pw):
     find("submit-document").click()
     file = page.locator('[data-testid^="document-download-"]')
     assert download(file.first) == pdf
-    find("generate-contract").click()
+    exercise_contract_preview(page, download, screenshot, 2)
     find("contract-version-2").wait_for()
     print("OK · task, project settings, DOCX, PDF, two versions, states and attachment", flush=True)
 
@@ -313,6 +314,24 @@ def exercise(page, org_pw, finance_pw, team_pw):
     find("modal-close").click()
     print("OK · generated documents and read-only PV", flush=True)
     exercise_site_mobile(page, download, screenshot, check_mobile)
+
+    page.goto(project.split("?")[0])
+    find("project-files-open").click()
+    expect(find("project-files-zip")).to_be_disabled()
+    expect(find("project-files-auto")).to_have_count(0)
+    expect(find("project-files-copy")).to_have_count(0)
+    find("project-files-all").check()
+    check_mobile(page, find("project-files-open").locator(".."))
+    screenshot("mobile-archive")
+    with ZipFile(BytesIO(download(find("project-files-zip")))) as archive:
+        assert archive.testzip() is None
+        files = archive.namelist()
+        assert len([x for x in files if x.endswith(".docx")]) == 2, files
+        assert len([x for x in files if "/SMK-PV-" in x]) == 4, files
+        assert all(archive.read(x).startswith(b"%PDF-") for x in files if x.endswith(".pdf"))
+        assert [archive.read(x) for x in files if x.endswith(".dwg") and "Exécution" in x] == [data]
+        assert pdf in [archive.read(x) for x in files if "Visé" in x]
+    print("OK · mobile ZIP, contract versions and filed DWG, 4 locked reports, no draft or Drive required", flush=True)
     page.set_viewport_size(dict(width=1380, height=980))
     find("tab-finance").click()
     page.locator('a[href^="/finance/devis?project="]').click()

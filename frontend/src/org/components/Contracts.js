@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
 import { CONTRACT_CATEGORIES } from "@/org/lib/i18n";
+import ContractReview, { encodedSource } from "./ContractReview";
 import { DocumentDialog } from "./DocumentDialog";
 import { PrimaryBtn, GhostBtn } from "./kit";
 
@@ -59,12 +60,16 @@ export default function Contracts({ id, project, onEdit }) {
   const qc = useQueryClient();
   const file = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(null);
   const [selected, select] = useState(false);
   const [attachment, attach] = useState(null);
   const [failure, setFailure] = useState("");
   const path = "/projects/" + id + "/contracts";
   const { data, error, refetch } = useQuery({ queryKey: ["contracts", id],
     queryFn: async () => (await api.get(path)).data, retry: false, gcTime: 0 });
+  const snapshot = JSON.stringify([id, project?.updated_at, data?.versions[0]?.version, data?.template,
+    ...Object.values(mergeFields).map(([field]) => project?.[field])]);
+  const preview = review?.snapshot === snapshot ? review : null;
   const states = { signed: tr("Signé", "Signed"), legalized: tr("Légalisé", "Legalized"),
     endorsed: tr("Visé par l’Ordre", "Endorsed by the Order") };
 
@@ -74,7 +79,16 @@ export default function Contracts({ id, project, onEdit }) {
     try { await action(); }
     catch (e) {
       const detail = e.response?.data?.detail;
-      setFailure(detail ? apiError(detail) : tr("Opération impossible. Vérifiez la connexion et actualisez les versions.", "Check your connection and refresh versions."));
+      const status = e.response?.status;
+      if (status === 409) setReview(null);
+      const english = {
+        409: "The preview expired or the files, project or template changed. Refresh versions and prepare a new preview.",
+        422: "Check the Word template. Remove external links, dynamic fields and tracked changes.",
+        413: "The template or generated documents exceed the size limit.",
+        503: "PDF conversion is unavailable. Check LibreOffice and the Word template.",
+      };
+      setFailure(lang === "fr" && detail ? apiError(detail) :
+        tr("Opération impossible. Vérifiez la connexion et actualisez les versions.", english[status] || "Check your connection and refresh versions."));
     }
     finally { setBusy(false); }
   }
@@ -84,18 +98,31 @@ export default function Contracts({ id, project, onEdit }) {
     qc.invalidateQueries({ queryKey: ["direction"] });
   }
 
-  function create() {
+  function prepare() {
+    setReview(null);
     const upload = file.current.files[0];
     if (upload && (!/\.docx$/i.test(upload.name) || !upload.size || upload.size > 5000000)) {
       setFailure(tr("Choisissez un fichier Word .docx non vide de 5 Mo maximum.", "Choose a non-empty Word .docx file up to 5 MB."));
       return;
     }
-    if (upload && data.template && !window.confirm(tr("Remplacer le gabarit du studio pour les prochaines versions de tous les projets ?", "Replace the studio template for all projects going forward?"))) return;
     execute(async () => {
-      const { data: version } = await api.post(path, upload || null, { headers: { "Content-Type": "application/octet-stream" } });
+      const { data: report } = await api.post(path + "/preview", upload || null, { headers: { "Content-Type": "application/octet-stream" } });
+      setReview({ ...report, upload, snapshot });
+    });
+  }
+
+  function confirmVersion() {
+    if (!preview?.ready || busy) return;
+    execute(async () => {
+      const { version, ticket, docx, pdf, upload } = preview;
+      const source = await encodedSource(upload);
+      const { data: record } = await api.post(path + "/confirm", {
+        confirmed: true, version, ticket, docx, pdf, source,
+      });
+      setReview(null);
       if (file.current) file.current.value = "";
       select(false);
-      toast.success(tr("Contrat généré", "Agreement generated") + " · V" + version.version);
+      toast.success(tr("Contrat généré", "Agreement generated") + " · V" + record.version);
       await refresh();
     });
   }
@@ -132,7 +159,7 @@ export default function Contracts({ id, project, onEdit }) {
       style={{ ...border, color: "var(--ink)", backgroundColor: "var(--surface)" }}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-semibold">{tr("Contrat d’architecte", "Architect agreement")}</h3>
-        <GhostBtn testId="edit-contract-data" onClick={onEdit}>{tr("Modifier les données", "Edit project details")}</GhostBtn>
+        <GhostBtn testId="edit-contract-data" onClick={() => { setReview(null); onEdit(); }}>{tr("Modifier les données", "Edit project details")}</GhostBtn>
       </div>
       <details className="rounded-lg border p-3" style={border} open={!data.template}>
         <summary className="cursor-pointer font-medium">{tr("Données du projet et balises Word", "Project data and Word tags")}
@@ -150,16 +177,20 @@ export default function Contracts({ id, project, onEdit }) {
         <span className="font-medium">{data.template ? tr("Gabarit du studio enregistré · Remplacement facultatif", "Saved studio template · Optional replacement") :
           tr("Importer le gabarit du studio", "Upload the studio template")} · .docx · {tr("5 Mo max.", "5 MB max.")}</span>
         <input className="block w-full text-sm" type="file" data-testid="contract-template" accept=".docx" ref={file}
-          onChange={e => { select(!!e.target.files.length); setFailure(""); }} />
+          onChange={e => { setReview(null); select(!!e.target.files.length); setFailure(""); }} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={create}>
-          {tr("Générer une nouvelle version", "Generate a new version")} · Word &amp; PDF
+        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={prepare}>
+          {tr("Analyser et prévisualiser", "Analyze and preview")} · Word &amp; PDF
         </PrimaryBtn>
-        {selected && <GhostBtn onClick={() => { file.current.value = ""; select(false); setFailure(""); }}>
+        {selected && <GhostBtn onClick={() => { file.current.value = ""; setReview(null); select(false); setFailure(""); }}>
           {tr("Retirer la sélection", "Clear selection")}
         </GhostBtn>}
       </div>
+      {busy && <p role="status">{tr("Traitement en cours…", "Processing…")}</p>}
+      {preview && <ContractReview {...{ preview, tr, busy }} onConfirm={confirmVersion} onCancel={() => setReview(null)}>
+        <MergeValues values={preview.values} tr={tr} />
+      </ContractReview>}
       {failure && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
         <p>{failure}</p>
         <GhostBtn onClick={() => refetch()}>{tr("Actualiser les versions", "Refresh versions")}</GhostBtn>

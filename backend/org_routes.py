@@ -28,6 +28,9 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from site_pdf import render as render_site_pdf
 import drive_sync
+import drive_transfers
+import project_files
+from pydantic import UUID4
 import document_folders
 
 # ------------------------------------------------------------------ DB (org uses its own database on the same Atlas cluster)
@@ -405,6 +408,42 @@ async def drive_create(pid: str, background_tasks: BackgroundTasks, user: dict =
     project = await get_project(pid, user)
     await drive_sync.enqueue(db, user, project, background_tasks)
     return await drive_sync.status(db, user, project)
+
+
+@org_router.get("/projects/{pid}/drive/uploads")
+async def pending_uploads(pid: str, user: dict = Depends(get_current_user)):
+    return await drive_transfers.pending(db, user, await get_project(pid, user))
+
+
+@org_router.post("/projects/{pid}/drive/uploads")
+async def start_upload(pid: str, body: drive_transfers.Upload, user: dict = Depends(get_current_user)):
+    return await drive_transfers.start(db, user, await get_project(pid, user), body)
+
+
+@org_router.put("/projects/{pid}/drive/uploads/{transfer_id}")
+async def upload_block(pid: str, transfer_id: UUID4, request: Request, offset: int = Query(ge=0),
+                       user: dict = Depends(get_current_user)):
+    return await drive_transfers.push(db, user, await get_project(pid, user), transfer_id, offset, request)
+
+
+@org_router.get("/projects/{pid}/drive/files")
+async def drive_inventory(pid: str, user: dict = Depends(get_current_user)):
+    return await project_files.inventory(db, user, await get_project(pid, user))
+
+
+@org_router.post("/projects/{pid}/drive/files/{key}")
+async def drive_copy(pid: str, key: str, user: dict = Depends(get_current_user)):
+    return await project_files.copy_one(db, user, await get_project(pid, user), key)
+
+
+@org_router.put("/projects/{pid}/drive/automatic")
+async def drive_automatic(pid: str, body: project_files.Automatic, user: dict = Depends(get_current_user)):
+    return await project_files.preference(db, user, await get_project(pid, user), body.enabled)
+
+
+@org_router.post("/projects/{pid}/drive/archive")
+async def project_archive(pid: str, body: project_files.Selection, user: dict = Depends(get_current_user)):
+    return await project_files.archive(db, user, await get_project(pid, user), body)
 
 
 @org_router.post("/projects/{pid}/sync-finance")
@@ -1009,9 +1048,13 @@ async def delete_document(did: str, user: dict = Depends(get_current_user)):
 
 
 @org_router.put("/documents/{did}/file")
-async def attach_document(did: str, request: Request, user: dict = Depends(get_current_user)):
+async def attach_document(did: str, request: Request, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     metadata = await document_files.upload(db, {"id": did, "owner_id": user["id"]}, request, now_iso())
     await complete_document_upload(did, user)
+    if drive_sync.configured() and drive_sync.owner(user):
+        doc = await db.documents.find_one({"id": did, "owner_id": user["id"]}, {"project_id": 1})
+        if doc:
+            background_tasks.add_task(project_files.after_save, db, user, doc.get("project_id"), "document", did)
     return metadata
 
 
@@ -1116,7 +1159,7 @@ async def site_detail(mid: str, response: Response, user: dict = Depends(get_cur
 
 
 @org_router.put("/meetings/{mid}/site")
-async def save_site(mid: str, request: Request, response: Response, user: dict = Depends(get_current_user),
+async def save_site(mid: str, request: Request, response: Response, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user),
                     compact: bool = False):
     response.headers["Cache-Control"] = "private, no-store"
     visit = await owned_meeting(mid, user)
@@ -1130,6 +1173,8 @@ async def save_site(mid: str, request: Request, response: Response, user: dict =
     except ValidationError:
         raise HTTPException(422, "Contenu de visite invalide")
     saved = await site_visits.save(db, visit, body, user)
+    if saved["final"]:
+        background_tasks.add_task(project_files.after_save, db, user, visit.get("project_id"), "pv", mid)
     if compact:
         # Only omit bytes the client already has. Keep the immutable DB copy intact.
         saved = {**saved, "photos": [photo if source.image else {**photo, "image": ""}
@@ -1551,6 +1596,7 @@ async def seed():
 
 async def init_org():
     await security.indexes(db)
+    await drive_transfers.indexes(db)
     await db.drive_states.create_index("expires", expireAfterSeconds=0)
     await db.users.create_index("email", unique=True)
     await db.projects.create_index("owner_id")
@@ -1575,21 +1621,47 @@ async def org_root():
 async def contract_list(pid: str, user: dict = Depends(get_current_user)):
     q = contracts.scope(user, pid)
     await get_project(pid, user)
-    rows = db.contracts.find(q, {"_id": 0, "pdf": 0, "docx": 0}).sort("version", -1)
+    rows = db.contracts.find(q, {"_id": 0, "project_id": 1, "version": 1, "created": 1, "values": 1, "events.state": 1, "events.at": 1}).sort("version", -1)
     return {"versions": await rows.to_list(None), "fields": list(contracts.FIELDS),
             "template": bool(await db.contract_templates.find_one({"_id": user["id"]}, {"_id": 1}))}
 
 
-@org_router.post("/projects/{pid}/contracts")
-async def contract_create(pid: str, request: Request, user: dict = Depends(get_current_user)):
-    contracts.scope(user, pid)
-    project = await get_project(pid, user)
+async def contract_body(request, limit=5_000_000):
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > 5_000_000:
-            raise HTTPException(413, "Gabarit limité à 5 Mo")
+        if len(data) + len(chunk) > limit:
+            raise HTTPException(413, "Gabarit limité à 5 Mo" if limit == 5_000_000 else "Confirmation trop volumineuse")
         data.extend(chunk)
-    return await contracts.generate(db, project, user, bytes(data))
+    return bytes(data)
+
+
+@org_router.post("/projects/{pid}/contracts/preview")
+async def contract_preview(pid: str, request: Request, response: Response, user: dict = Depends(get_current_user)):
+    contracts.scope(user, pid)
+    project = await get_project(pid, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await contracts.preview(db, project, user, await contract_body(request), JWT_SECRET_ORG)
+
+
+@org_router.post("/projects/{pid}/contracts/confirm")
+async def contract_confirm(pid: str, request: Request, background_tasks: BackgroundTasks, response: Response, user: dict = Depends(get_current_user)):
+    contracts.scope(user, pid)
+    # Base64 of up to 5 MB of source + 14 MB of rendered documents + ticket.
+    raw = await contract_body(request, 25_400_000)
+    project = await get_project(pid, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    record = await contracts.confirm(db, project, user, raw, JWT_SECRET_ORG)
+    background_tasks.add_task(project_files.after_save, db, user, pid, "contract", record["version"])
+    return record
+
+
+@org_router.post("/projects/{pid}/contracts")
+async def contract_create(pid: str, request: Request, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
+    contracts.scope(user, pid)
+    project = await get_project(pid, user)
+    record = await contracts.generate(db, project, user, await contract_body(request))
+    background_tasks.add_task(project_files.after_save, db, user, pid, "contract", record["version"])
+    return record
 
 
 @org_router.get("/projects/{pid}/contracts/{version}/{fmt}")

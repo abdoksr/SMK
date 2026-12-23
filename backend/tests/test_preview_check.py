@@ -37,6 +37,8 @@ class Preview(unittest.TestCase):
         # Avoid sharing any of the application's process-global Motor clients with other tests.
         subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                        env=env, check=True, timeout=45)
+        self.assertEqual(client[env["DB_NAME_ORG"]].contracts.count_documents({}), 0)
+        self.assertEqual(client[env["DB_NAME_ORG"]].contract_templates.count_documents({}), 0)
         self.assertEqual(client[env["DB_NAME_ORG"]].site_approvals.count_documents({}), 0)
         for name in ("DB_NAME", "DB_NAME_ORG"):
             self.assertEqual(client[env[name]].auth_sessions.count_documents({}), 0)
@@ -52,8 +54,16 @@ async def main():
     org = client[os.environ["DB_NAME_ORG"]]
     owner = await org.users.find_one({}, {"id":1})
     os.environ["SMK_KHAOULA_USER_ID"] = owner["id"]
-    await org.projects.insert_one({"id":str(uuid4()),"owner_id":owner["id"],"name":"Fiction",
+    pid = str(uuid4())
+    await org.projects.insert_one({"id":pid,"owner_id":owner["id"],"name":"Villa Atlas — Recette Khaoula",
+                                   "reference":"SMK-REC-E17E73",
                                    "status":"en_cours","updated_at":"2026-12-23"})
+    header = dict(reference="SMK-REC-E17E73", project="Villa Atlas", title="Fiction", date="2026-12-23",
+                  time="", location="", lead="", notes="", decisions="", actions=[])
+    site = dict(final=True, revision=2, saved_at="2026-12-23T10:00:00", header=header, phase="Essai",
+                author="Test", participants="Test", summary="", prior={}, points=[], next_date="")
+    await org.meetings.insert_one(dict(owner_id=owner["id"], id=str(uuid4()), project_id=pid, site=site,
+                                       type="visite_chantier", title="Fiction", date="2026-12-23"))
     await client[os.environ["DB_NAME"]].projects.insert_one({"nom":"Fiction"})
     try:
         await preview_check.verify(server.app)

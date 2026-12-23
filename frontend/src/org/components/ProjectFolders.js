@@ -1,9 +1,10 @@
 import { Folder, ChevronRight, ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import DriveUpload from "./DriveUpload";
 import { FOLDERS } from "@/org/lib/documentFolders";
 import { useLang } from "@/org/context/LangContext";
 
-export function ProjectFolders({ records, selected, onSelect, direction, generated }) {
+export function ProjectFolders({ projectId, records, selected, onSelect, direction, generated }) {
   const { t, lang } = useLang();
   const fr = lang === "fr";
   const title = fr ? "Dossiers du projet" : "Project folders";
@@ -25,6 +26,8 @@ export function ProjectFolders({ records, selected, onSelect, direction, generat
           <ChevronRight size={15} /><h3 className="font-semibold">{active[lang]}</h3>
         </div> : <h3 className="font-semibold">{title}</h3>}
         <nav className="flex flex-wrap gap-x-4 gap-y-2">
+          {direction && projectId && <DriveUpload key={projectId} projectId={projectId}
+            defaultFolder={selected} onUploaded={onSelect} />}
           {direction && selected === "contracts" && <Shortcut tab="contracts">{fr ? "Ouvrir le générateur" : "Open generator"}</Shortcut>}
           {selected === "site" && <Shortcut tab="visits">{fr ? "Visites et PV" : t("visits")}</Shortcut>}
         </nav>

@@ -8,7 +8,7 @@ from bson import BSON
 from cryptography.fernet import Fernet
 from pymongo import MongoClient
 
-TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards", "mail_leases"}
+TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards", "mail_leases", "contract_writers"}
 
 
 def inventory(sources):
@@ -29,7 +29,9 @@ def records(sources, session=None):
     for entry in catalog:
         yield entry
         coll = sources[entry["portal"]][entry["name"]]
-        for item in coll.find({}, session=session).batch_size(50):
+        # A restored transfer must open a fresh Google lease and confirm the remote offset.
+        projection = {"session": 0, "lease": 0, "until": 0} if entry["name"] == "drive_transfers" else None
+        for item in coll.find({}, projection, session=session).batch_size(50):
             yield dict(kind="document", data=item)
     if session is not None and inventory(sources) != catalog:
         raise RuntimeError("Collections or indexes changed during snapshot")

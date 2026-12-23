@@ -85,10 +85,25 @@ test("les balises, champs absents et valeurs figées sont distingués, le scan e
 
 test("un gabarit existant est réutilisable même si une balise facultative est vide", async () => {
   fixture["/projects/villa/contracts"].template = true;
-  api.post.mockResolvedValueOnce({ data: { version: 2 } });
+  api.post.mockResolvedValueOnce({ data: { version: 2, ready: true, used: ["client"], unused: ["titre_foncier"],
+    values: { client: "Client A" }, docx: "YQ==", pdf: "Yg==", ticket: "preview", expires: Date.now() / 1000 + 900 } });
+  const original = window.URL;
+  window.URL = class extends original {
+    static createObjectURL() { return "blob:fixture"; }
+    static revokeObjectURL() {}
+  };
   await mount(<Contracts id="villa" project={project} onEdit={jest.fn()} />);
   await click("generate-contract");
-  expect(api.post).toHaveBeenCalledWith("/projects/villa/contracts", null, expect.any(Object));
+  expect(api.post).toHaveBeenCalledWith("/projects/villa/contracts/preview", null, expect.any(Object));
+  expect(find("confirm-contract").disabled).toBe(true);
+  expect(find("contract-preview-pdf").download).toEqual("SMK-APERCU-V2.pdf");
+  await click("accept-contract");
+  api.post.mockResolvedValueOnce({ data: { version: 2 } });
+  await click("confirm-contract");
+  expect(api.post).toHaveBeenLastCalledWith("/projects/villa/contracts/confirm",
+    { version: 2, ticket: "preview", confirmed: true, docx: "YQ==", pdf: "Yg==", source: "" });
+  expect(find("contract-review")).toBeNull();
+  window.URL = original;
 });
 
 test("un refus du serveur masque les valeurs de fusion et les actions", async () => {

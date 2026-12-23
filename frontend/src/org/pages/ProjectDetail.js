@@ -16,6 +16,7 @@ import { QuickCreateInput } from "@/org/components/QuickCreateInput";
 import { TaskCard } from "@/org/components/TaskCard";
 import { EmptyState } from "@/org/components/EmptyState";
 import DriveFolder from "@/org/components/DriveFolder";
+import ProjectFiles from "@/org/components/ProjectFiles";
 import Documents from "@/org/pages/Documents";
 import Meetings from "@/org/pages/Meetings";
 import Decisions from "@/org/pages/Decisions";
@@ -166,6 +167,7 @@ export default function ProjectDetail() {
       {tab === "overview" && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <DriveFolder key={id} id={id} />
+          <ProjectFiles key={"files-" + id} id={id} />
           <div className="sm:col-span-2 text-sm" data-testid="finance-sync">
             {!project.finance_enabled
               ? (fr ? "Liaison Finance non configurée pour ce compte" : "Finance link not configured for this account")

@@ -26,7 +26,11 @@ class TeamAssignments(unittest.IsolatedAsyncioTestCase):
             mongo = AsyncMongoMockClient()
         self.addCleanup(mongo.close)
         self.db = mongo["smk_team_test_" + uuid4().hex]
-        self.addAsyncCleanup(mongo.drop_database, self.db.name)
+
+        async def cleanup():
+            await mongo.drop_database(self.db.name)
+
+        self.addAsyncCleanup(cleanup)
         secret = secrets.token_urlsafe(42)
         for ctx in (patch.object(org, "db", self.db), patch.object(org, "JWT_SECRET_ORG", secret),
                     patch.dict(os.environ, FOUNDER_EMAIL="direction@example.org", ADMIN_EMAIL="",

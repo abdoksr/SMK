@@ -9,9 +9,9 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Image, KeepTogether
 
 
-def render(mid, report):
+def render(mid, report, *, invariant=None):
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, title="SMK | PV de chantier", author="Studio Madaji Khaoula",
+    doc = SimpleDocTemplate(buf, pagesize=A4, invariant=invariant, title="SMK | PV de chantier", author="Studio Madaji Khaoula",
                             leftMargin=40, rightMargin=40, topMargin=72, bottomMargin=62)
     story = []
     wine, gold, ink = "#451119", "#94632F", "#332D2C"

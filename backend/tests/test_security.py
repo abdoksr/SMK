@@ -25,6 +25,9 @@ class Security(unittest.TestCase):
         dest = {"org": client.fresh_org, "finance": client.fresh_fin}
         client.studio.contracts.create_index("version", unique=True)
         client.studio.contracts.insert_one(dict(version=1, pdf=b"private-bytes"))
+        client.studio.drive_transfers.insert_one(dict(id="file", fid="remote", offset=1024,
+                                                      session="sealed", lease="active", until=200))
+        client.studio.contract_writers.insert_one(dict(ticket="locked"))
         client.studio.auth_sessions.insert_one(dict(uid="user"))
         client.studio.meetings.insert_one(dict(site={"final": True, "photos": [{"image": "private"}]}))
         client.finance.depenses.insert_one(dict(montant_ht=12.34))
@@ -42,7 +45,10 @@ class Security(unittest.TestCase):
             with self.assertRaises(InvalidToken):
                 backup.restore(dest, path, Fernet.generate_key())
             self.assertFalse(client.fresh_fin.list_collection_names())
-            self.assertEqual(backup.restore(dest, path, key), 3)
+            self.assertEqual(backup.restore(dest, path, key), 4)
+            self.assertIsNone(client.fresh_org.contract_writers.find_one())
+            self.assertEqual(client.fresh_org.drive_transfers.find_one({}, {"_id": 0}),
+                             {"id": "file", "fid": "remote", "offset": 1024})
             self.assertEqual(client.fresh_org.meetings.find_one(), client.studio.meetings.find_one())
             self.assertEqual(client.fresh_org.contracts.find_one(), client.studio.contracts.find_one())
             self.assertEqual(client.fresh_fin.depenses.find_one(), client.finance.depenses.find_one())

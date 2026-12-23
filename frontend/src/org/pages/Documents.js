@@ -103,7 +103,7 @@ export default function Documents({ embeddedProjectId, contractsOnly = false }) 
           </div>
         </div>
       </>}
-      {showFolders && !isLoading && !isError && <ProjectFolders records={records} selected={folder}
+      {showFolders && !isLoading && !isError && <ProjectFolders projectId={embeddedProjectId} records={records} selected={folder}
         onSelect={selectFolder} direction={direction} generated={generated} />}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <select data-testid="filter-doc-category" aria-label={t("category")} value={category}
