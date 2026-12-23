@@ -1,14 +1,15 @@
 import os
-import jwt
+import studio_security as security
+from starlette.concurrency import run_in_threadpool
 import bcrypt
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import APIRouter, Request, Response, HTTPException, Depends
 from pydantic import BaseModel, EmailStr
 
 from db import db, serialize
 
-JWT_ALGORITHM = "HS256"
+
 
 
 def get_jwt_secret() -> str:
@@ -20,41 +21,17 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
-
-
-def create_access_token(user_id: str, email: str) -> str:
-    payload = {
-        "sub": user_id,
-        "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=12),
-        "type": "access",
-    }
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except (TypeError, ValueError):
+        return False
 
 
 async def get_current_user(request: Request) -> dict:
-    token = request.cookies.get("access_token")
-    if not token:
-        auth_header = request.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:]
-    if not token:
-        raise HTTPException(status_code=401, detail="Non authentifié")
-    try:
-        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
-        if payload.get("type") != "access":
-            raise HTTPException(status_code=401, detail="Type de jeton invalide")
-        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
-        if not user:
-            raise HTTPException(status_code=401, detail="Utilisateur introuvable")
-        user = serialize(user)
-        user.pop("password_hash", None)
-        return user
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Jeton expiré")
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Jeton invalide")
+    uid = await security.identity(db, request, "finance", get_jwt_secret())
+    user = await db.users.find_one({"_id": ObjectId(uid)}, {"password_hash": 0})
+    security.role(user, "finance", request.method)
+    return serialize(user)
 
 
 class LoginInput(BaseModel):
@@ -65,33 +42,24 @@ class LoginInput(BaseModel):
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def _set_cookie(response: Response, token: str):
-    response.set_cookie(
-        key="access_token",
-        value=token,
-        httponly=True,
-        secure=True,
-        samesite="none",
-        max_age=43200,
-        path="/",
-    )
-
-
 @auth_router.post("/login")
-async def login(payload: LoginInput, response: Response):
+async def login(payload: LoginInput, request: Request):
     email = payload.email.lower().strip()
+    await security.throttle(db, email, request)
     user = await db.users.find_one({"email": email})
-    if not user or not verify_password(payload.password, user["password_hash"]):
+    if not user or len(payload.password.encode()) > 72 or not await run_in_threadpool(verify_password, payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect")
-    token = create_access_token(str(user["_id"]), email)
-    _set_cookie(response, token)
+    security.role(user, "finance", "GET")
+    token = await security.issue(db, str(user["_id"]), "finance", get_jwt_secret())
     out = serialize(user)
     out.pop("password_hash", None)
     return {"user": out, "access_token": token}
 
 
 @auth_router.post("/logout")
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    await security.identity(db, request, "finance", get_jwt_secret())
+    await db.auth_sessions.delete_one(request.state.session)
     response.delete_cookie("access_token", path="/")
     return {"ok": True}
 
@@ -102,8 +70,9 @@ async def me(user: dict = Depends(get_current_user)):
 
 
 async def seed_admin():
+    await security.indexes(db)
     await db.users.create_index("email", unique=True)
-    admin_email = os.environ["ADMIN_EMAIL"].lower()
+    admin_email = os.environ["ADMIN_EMAIL"].strip().lower()
     admin_password = os.environ["ADMIN_PASSWORD"]
     existing = await db.users.find_one({"email": admin_email})
     if existing is None:
@@ -119,3 +88,4 @@ async def seed_admin():
             {"email": admin_email},
             {"$set": {"password_hash": hash_password(admin_password)}},
         )
+        await db.auth_sessions.delete_many({"uid": str(existing["_id"])})

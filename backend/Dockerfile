@@ -1,0 +1,10 @@
+FROM python:3.12-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LANG=C.UTF-8
+RUN apt-get update && apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation2 fonts-dejavu-core fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 smk
+WORKDIR /app
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+COPY *.py ./
+USER smk
+CMD ["sh", "-c", "exec uvicorn server:app --no-access-log --host 0.0.0.0 --port ${PORT:-8000}"]

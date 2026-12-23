@@ -5,9 +5,12 @@ import os
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from starlette.middleware.cors import CORSMiddleware
 import logging
+from studio_security import validate_config
+import shutil
+from db import client
 
 # --- Finance module (routes stay at /api/..., unchanged from the original Finance-SMK app) ---
 from auth import auth_router, seed_admin
@@ -33,8 +36,8 @@ app.include_router(org_router)       # /api/org/*
 frontend_urls = os.environ.get("FRONTEND_URL", "http://localhost:3000").split(",")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[u.strip() for u in frontend_urls] + ["http://localhost:3000"],
-    allow_credentials=True,
+    allow_origins=[u.strip() for u in frontend_urls],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -45,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 @app.on_event("startup")
 async def startup():
+    validate_config()
     await seed_admin()
     logger.info("Finance admin seeded")
     await init_org()
@@ -54,3 +58,19 @@ async def startup():
 @app.get("/api/")
 async def root():
     return {"message": f"{COMPANY_NAME} API — Finance (/api) + Organisation (/api/org)"}
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+@app.get("/api/health")
+async def health():
+    if not shutil.which("soffice"):
+        raise HTTPException(503, "Document service unavailable")
+    await client.admin.command("ping")
+    return {"ok": True}

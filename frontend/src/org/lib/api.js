@@ -6,7 +6,7 @@ export const API = `${BACKEND_URL}/api/org`;
 const api = axios.create({ baseURL: API });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("smk_org_token");
+  const token = sessionStorage.getItem("smk_org_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -15,7 +15,7 @@ api.interceptors.response.use(
   (r) => r,
   (err) => {
     if (err.response?.status === 401 && !window.location.pathname.includes("/login")) {
-      localStorage.removeItem("smk_org_token");
+      sessionStorage.removeItem("smk_org_token");
       window.location.href = "/org/login";
     }
     return Promise.reject(err);

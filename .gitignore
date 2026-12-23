@@ -56,3 +56,12 @@ Thumbs.db
 # ============================================================
 *.log
 .cache/
+
+# Studio deployment and encrypted snapshots
+.env.*
+!.env.example
+*.smkbackup
+*.partial
+*.pem
+*.key
+*.p12

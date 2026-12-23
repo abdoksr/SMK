@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { api, formatApiErrorDetail } from "@/finance/lib/api";
 
+localStorage.removeItem("smk_finance_token");
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -8,7 +9,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem("smk_finance_token");
+    const token = sessionStorage.getItem("smk_finance_token");
     if (!token) {
       setUser(false);
       setLoading(false);
@@ -18,7 +19,7 @@ export function AuthProvider({ children }) {
       .get("/auth/me")
       .then((res) => setUser(res.data))
       .catch(() => {
-        localStorage.removeItem("smk_finance_token");
+        sessionStorage.removeItem("smk_finance_token");
         setUser(false);
       })
       .finally(() => setLoading(false));
@@ -26,7 +27,7 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const { data } = await api.post("/auth/login", { email, password });
-    localStorage.setItem("smk_finance_token", data.access_token);
+    sessionStorage.setItem("smk_finance_token", data.access_token);
     setUser(data.user);
     return data.user;
   };
@@ -35,8 +36,9 @@ export function AuthProvider({ children }) {
     try {
       await api.post("/auth/logout");
     } catch {}
-    localStorage.removeItem("smk_finance_token");
+    sessionStorage.removeItem("smk_finance_token");
     setUser(false);
+    window.location.replace("/finance/login");
   };
 
   return (

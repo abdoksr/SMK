@@ -1,5 +1,5 @@
 import "@/finance/App.css";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/finance/context/AuthContext";
 import { Toaster } from "@/shared/components/ui/sonner";
 import { Layout } from "@/finance/components/Layout";
@@ -21,11 +21,12 @@ import Budget from "@/finance/pages/Budget";
 import Rapports from "@/finance/pages/Rapports";
 
 function Protected({ children }) {
+  const location = useLocation();
   const { user, loading } = useAuth();
   if (loading || user === null) {
     return <div className="flex h-screen items-center justify-center text-slate-400">Chargement...</div>;
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return <Layout>{children}</Layout>;
 }
 

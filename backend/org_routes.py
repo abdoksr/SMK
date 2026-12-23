@@ -9,7 +9,10 @@ import uuid
 import os
 import logging
 import bcrypt
-import jwt
+import studio_security as security
+import contracts
+import studio_finance
+from fastapi import Query
 
 from db import client, db as finance_db
 import project_sync
@@ -26,7 +29,6 @@ import drive_sync
 db = client[os.environ.get("DB_NAME_ORG", "smk_org")]
 
 JWT_SECRET_ORG = os.environ["JWT_SECRET_ORG"]
-JWT_ALGORITHM = "HS256"
 
 org_router = APIRouter(prefix="/api/org", tags=["org"])
 
@@ -53,29 +55,10 @@ def verify_password(pw: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user_id: str, email: str) -> str:
-    payload = {
-        "sub": user_id,
-        "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(days=30),
-    }
-    return jwt.encode(payload, JWT_SECRET_ORG, algorithm=JWT_ALGORITHM)
-
-
 async def get_current_user(request: Request) -> dict:
-    auth = request.headers.get("Authorization", "")
-    token = auth[7:] if auth.startswith("Bearer ") else None
-    if not token:
-        raise HTTPException(status_code=401, detail="Non authentifié")
-    try:
-        payload = jwt.decode(token, JWT_SECRET_ORG, algorithms=[JWT_ALGORITHM])
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Session expirée")
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Token invalide")
-    user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
-    if not user:
-        raise HTTPException(status_code=401, detail="Utilisateur introuvable")
+    uid = await security.identity(db, request, "org", JWT_SECRET_ORG)
+    user = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
+    security.role(user, "org", request.method)
     return user
 
 
@@ -246,16 +229,25 @@ async def recompute_progress(project_id: str, owner_id: str):
 
 # ------------------------------------------------------------------ auth routes
 @org_router.post("/auth/login")
-async def login(body: LoginBody):
+async def login(body: LoginBody, request: Request):
     email = body.email.lower().strip()
+    await security.throttle(db, email, request)
     user = await db.users.find_one({"email": email})
-    if not user or not verify_password(body.password, user["password_hash"]):
+    if not user or len(body.password.encode()) > 72 or not await run_in_threadpool(verify_password, body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect")
-    token = create_token(user["id"], user["email"])
+    security.role(user, "org", "GET")
+    token = await security.issue(db, user["id"], "org", JWT_SECRET_ORG)
     return {
         "token": token,
-        "user": {"id": user["id"], "email": user["email"], "name": user["name"]},
+        "user": {"id": user["id"], "email": user["email"], "name": user["name"], "role": user["role"]},
     }
+
+
+@org_router.post("/auth/logout")
+async def logout(request: Request):
+    await security.identity(db, request, "org", JWT_SECRET_ORG)
+    await db.auth_sessions.delete_one(request.state.session)
+    return {"ok": True}
 
 
 @org_router.get("/auth/me")
@@ -1285,8 +1277,8 @@ EXAMPLE_TASKS = {
 
 
 async def seed():
-    email = os.environ.get("FOUNDER_EMAIL", "admin@smk.ma").lower()
-    password = os.environ.get("FOUNDER_PASSWORD", "SmkAdmin@2026")
+    email = os.environ["FOUNDER_EMAIL"].strip().lower()
+    password = os.environ["FOUNDER_PASSWORD"]
     name = os.environ.get("FOUNDER_NAME", "Studio SMK")
 
     user = await db.users.find_one({"email": email})
@@ -1303,7 +1295,7 @@ async def seed():
             await db.users.update_one(
                 {"id": uid}, {"$set": {"password_hash": hash_password(password)}}
             )
-            logger.info("Updated founder password from env")
+            await db.auth_sessions.delete_many({"uid": uid})
 
     # templates
     for tpl in TEMPLATES:
@@ -1374,6 +1366,7 @@ async def seed():
 
 
 async def init_org():
+    await security.indexes(db)
     await db.drive_states.create_index("expires", expireAfterSeconds=0)
     await db.users.create_index("email", unique=True)
     await db.projects.create_index("owner_id")
@@ -1391,9 +1384,6 @@ async def org_root():
 
 
 # Contract bytes never enter list responses.
-import contracts
-
-
 @org_router.get("/projects/{pid}/contracts")
 async def contract_list(pid: str, user: dict = Depends(get_current_user)):
     q = contracts.scope(user, pid)
@@ -1438,10 +1428,6 @@ async def contract_mark(pid: str, version: int, state: str, user: dict = Depends
     if not result.matched_count:
         raise HTTPException(409, "Statut déjà enregistré ou version introuvable")
     return {"ok": True}
-
-
-import studio_finance
-from fastapi import Query
 
 
 @org_router.get("/projects/{pid}/ledger")

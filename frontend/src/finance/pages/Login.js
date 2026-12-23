@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { Loader2, ArrowLeft } from "lucide-react";
 import { useAuth, formatApiErrorDetail } from "@/finance/context/AuthContext";
 import { Button } from "@/shared/components/ui/button";
@@ -10,6 +10,7 @@ import { COMPANY_NAME } from "@/finance/lib/company";
 export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const from = useLocation().state?.from;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +22,7 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate("/");
+      navigate(/^\/(factures|paiements|depenses)(\?|$)/.test(from || "") ? from : "/", { replace: true });
     } catch (err) {
       setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
     } finally {

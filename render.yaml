@@ -2,11 +2,13 @@ services:
   # --- Backend: FastAPI, both Finance (/api) and Organisation (/api/org) modules ---
   - type: web
     name: smk-backend
-    runtime: python
+    runtime: docker
+    autoDeploy: false
+    healthCheckPath: /api/health
     plan: free
     rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     envVars:
       # Shared Mongo cluster, two logical databases
       - key: MONGO_URL
@@ -42,6 +44,7 @@ services:
   - type: web
     name: smk-frontend
     runtime: static
+    autoDeploy: false
     rootDir: frontend
     buildCommand: yarn install && yarn build
     staticPublishPath: build
