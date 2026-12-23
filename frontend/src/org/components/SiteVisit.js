@@ -1,0 +1,119 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import api from "@/org/lib/api";
+import { useLang } from "@/org/context/LangContext";
+import { Modal, Field, TextArea, SelectField, PrimaryBtn, GhostBtn } from "@/org/components/kit";
+
+export default function SiteVisit({ id, close, changed }) {
+  const fr = useLang().lang === "fr";
+  const path = `/meetings/${id}/site`;
+  const { data, isError } = useQuery({
+    queryKey: ["site", id], queryFn: async () => (await api.get(path)).data,
+    retry: false, refetchOnWindowFocus: false, gcTime: 0,
+  });
+  if (!data || isError) return <Modal open title="SMK" onClose={close}>
+    {isError ? (fr ? "Visite indisponible" : "Visit unavailable") : "…"}
+  </Modal>;
+  return <Form initial={data} {...{ id, path, close, changed, fr }} />;
+}
+
+function Form({ initial, id, path, close, changed, fr }) {
+  const tr = (a, b) => fr ? a : b;
+  const [form, set] = useState(initial);
+  const [busy, lock] = useState(false);
+  const [dirty, mark] = useState(false);
+  const [error, warn] = useState("");
+  const change = (patch) => { set({ ...form, ...patch }); mark(true); warn(""); };
+  const bind = (key) => ({ value: form[key], testId: "site-" + key, onChange: (v) => change({ [key]: v }) });
+  const patchItem = (group, key, patch) => change({
+    [group]: { ...form[group], [key]: { ...form[group][key], ...patch } },
+  });
+  const h = form.header;
+  const rows = Object.values(form.checks);
+  const completed = rows.filter((c) => c.result).length;
+  const issues = rows.filter((c) => c.result === "issue").length + Object.values(form.follow).filter((f) => !f.closed).length;
+  const cancel = () => {
+    if (!busy && (!dirty || window.confirm(tr("Quitter sans enregistrer les modifications ?", "Discard unsaved changes?")))) close();
+  };
+  async function save(finalize) {
+    if (finalize && !window.confirm(tr("Valider et verrouiller ce PV ? Cette action est définitive.", "Finalize and lock these minutes? This cannot be undone."))) return;
+    const { revision, participants, phase, summary, next_date, checks, follow } = form;
+    lock(true);
+    try {
+      const { data } = await api.put(path, { revision, participants, phase, summary, next_date, checks, follow, finalize });
+      set(data); mark(false); warn(""); changed();
+      toast.success(tr("PV enregistré", "Minutes saved"));
+    } catch (e) {
+      const detail = e.response?.data?.detail;
+      warn(fr && typeof detail === "string" ? detail : tr("Vérifiez les champs et la connexion.", "Check required fields, dates and connection."));
+    } finally { lock(false); }
+  }
+  async function download() {
+    lock(true);
+    try {
+      const response = await api.get(path + "/pdf", { responseType: "blob" });
+      const url = URL.createObjectURL(response.data);
+      const a = document.createElement("a");
+      a.download = `SMK-PV-${id.slice(0, 8)}-v${form.revision}.pdf`;
+      a.href = url; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch { warn(tr("Export impossible", "Export failed")); }
+    finally { lock(false); }
+  }
+  const options = [
+    ["", "À vérifier", "Pending"], ["ok", "Vérifié", "Checked"], ["issue", "Réserve", "Issue"],
+    ["unverified", "Non vérifié", "Not verified"], ["na", "Sans objet", "Not applicable"],
+  ].map(([value, french, english]) => ({ value, label: tr(french, english) }));
+  return <Modal open title={h.title} onClose={cancel} testId="site-visit">
+    <div className="text-sm" style={{ color: "var(--ink)" }}>
+      <p>{h.project} · {h.date} {h.time} {h.location}</p>
+      <p className="mt-2 font-semibold">{form.final ? tr("PV validé", "Final minutes") : tr("Brouillon", "Draft")} · {completed}/{rows.length} {tr("renseignés", "recorded")} · {issues} {tr("réserve(s) ouverte(s)", "open issue(s)")}</p>
+    </div>
+    <fieldset disabled={busy || form.final} className="flex min-w-0 flex-col gap-3">
+      <Field label={tr("Phase ou lot", "Phase or trade")} {...bind("phase")} />
+      <TextArea label={tr("Personnes présentes", "Attendees")} rows={2} {...bind("participants")} />
+      {Object.entries(form.prior).map(([key, item]) => <div key={key} className="rounded-lg border p-3 text-sm" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
+        <strong>{tr("Réserve du", "Issue from")} {item.date} · {tr(item.label, item.english)}</strong>
+        <p>{item.note}</p><p>{item.assignee} · {item.due}</p>
+        <TextArea label={tr("Vérification et suites", "Verification and follow-up")} rows={2} value={form.follow[key].note}
+          onChange={(note) => patchItem("follow", key, { note })} />
+        <label><input type="checkbox" checked={form.follow[key].closed}
+          onChange={(e) => patchItem("follow", key, { closed: e.target.checked })} /> {tr("Réserve levée", "Issue closed")}</label>
+      </div>)}
+      {[["before", "Avant la visite", "Before"], ["during", "Sur le chantier", "On site"], ["after", "Après la visite", "After"]].map(([phase, french, english]) => {
+        const controls = form.points.filter(([group]) => group === phase);
+        return <details key={phase} className="rounded-[8px] border p-3" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
+          <summary data-testid={"stage-" + phase} className="cursor-pointer text-sm font-semibold">
+            {tr(french, english)} · {controls.filter(([, key]) => form.checks[key].result).length}/{controls.length}
+          </summary>
+          {controls.map(([, key, caption, en]) => {
+            const item = form.checks[key];
+            const update = (patch) => patchItem("checks", key, patch);
+            return <div key={key} className="mt-4 flex flex-col gap-2">
+              <SelectField testId={"check-" + key} label={tr(caption, en)} options={options} value={item.result} onChange={(result) => update({ result })} />
+              <TextArea testId={"note-" + key} label={tr("Observation et localisation", "Observation and location")} rows={2} value={item.note} onChange={(note) => update({ note })} />
+              {item.result === "issue" && <>
+                <Field label={tr("Responsable de la reprise", "Responsible party")} testId={"owner-" + key} value={item.assignee} onChange={(assignee) => update({ assignee })} />
+                <Field label={tr("Échéance", "Deadline")} type="date" testId={"due-" + key} value={item.due} onChange={(due) => update({ due })} />
+              </>}
+            </div>;
+          })}
+        </details>;
+      })}
+      <TextArea label={tr("Synthèse et décisions", "Summary and decisions")} {...bind("summary")} />
+      <Field label={tr("Prochaine visite prévue", "Next planned visit")} type="date" {...bind("next_date")} />
+    </fieldset>
+    {(h.notes || h.decisions || h.actions.length > 0) && <div className="whitespace-pre-wrap text-sm" style={{ color: "var(--ink)" }}>
+      {[h.notes, h.decisions, ...h.actions].filter(Boolean).join("\n")}</div>}
+    {error && <p role="alert" className="text-sm" style={{ color: "var(--danger)" }}>{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      {!form.final && <>
+        <PrimaryBtn testId="site-save" disabled={busy} onClick={() => save(false)}>{tr("Enregistrer", "Save")}</PrimaryBtn>
+        <PrimaryBtn testId="site-final" disabled={busy || dirty || !form.revision} onClick={() => save(true)}>{tr("Valider le PV", "Finalize")}</PrimaryBtn>
+      </>}
+      <PrimaryBtn testId="site-pdf" disabled={busy || dirty || !form.revision} onClick={download}>PDF · FR</PrimaryBtn>
+      <GhostBtn onClick={cancel}>{tr("Fermer", "Close")}</GhostBtn>
+    </div>
+    {dirty && <p className="text-xs" style={{ color: "var(--ink-muted)" }}>{tr("Enregistrez avant de consulter le PDF et de valider.", "Save before reviewing the PDF and finalizing.")}</p>}
+  </Modal>;
+}

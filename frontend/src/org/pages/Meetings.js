@@ -1,3 +1,4 @@
+import SiteVisit from "@/org/components/SiteVisit";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
@@ -23,7 +24,11 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
   });
   const meetings = visitsOnly ? records.filter((m) => m.type === "visite_chantier") : records;
   const projectName = (id) => projects.find((p) => p.id === id)?.name;
-  const refetch = () => qc.invalidateQueries({ queryKey: ["meetings"] });
+  const refetch = () => {
+    qc.invalidateQueries({ queryKey: ["meetings"] });
+    qc.invalidateQueries({ queryKey: ["meeting"] });
+  };
+  const [siteId, setSiteId] = useState(null);
 
   return (
     <div className={embeddedProjectId ? "" : "mx-auto max-w-4xl"}>
@@ -36,12 +41,13 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
         : meetings.length === 0 ? <EmptyState icon={CalendarClock} title={t(visitsOnly ? "no_visits" : "no_meetings")} description={visitsOnly ? "" : t("no_meetings_desc")} />
         : (
           <div className="flex flex-col gap-3">
-            {meetings.map((m) => <MeetingCard key={m.id} meeting={m} projectName={projectName(m.project_id)} onClick={() => setDetailId(m.id)} />)}
+            {meetings.map((m) => <MeetingCard key={m.id} meeting={m} projectName={projectName(m.project_id)} onClick={() => (visitsOnly || m.site?.final) ? setSiteId(m.id) : setDetailId(m.id)} />)}
           </div>
         )}
 
       {open && <MeetingDialog visitsOnly={visitsOnly} projects={projects} defaultProject={embeddedProjectId} onClose={() => setOpen(false)}
-        onCreated={() => { refetch(); setOpen(false); }} />}
+        onCreated={(item) => { refetch(); setOpen(false); if (visitsOnly && item?.id) setSiteId(item.id); }} />}
+      {siteId && <SiteVisit key={siteId} id={siteId} close={() => setSiteId(null)} changed={refetch} />}
       {detailId && <MeetingDetail id={detailId} projectName={projectName} onClose={() => setDetailId(null)} onChanged={refetch} />}
     </div>
   );
@@ -53,7 +59,7 @@ function MeetingDialog({ visitsOnly, projects, defaultProject, onClose, onCreate
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const mut = useMutation({
     mutationFn: () => api.post("/meetings", { ...form, project_id: form.project_id || null }),
-    onSuccess: () => { toast.success(t("created")); onCreated(); },
+    onSuccess: (res) => { toast.success(t("created")); onCreated(res.data); },
     onError: (e) => toast.error(apiError(e.response?.data?.detail)),
   });
   return (

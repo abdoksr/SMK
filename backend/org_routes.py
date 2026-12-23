@@ -13,6 +13,10 @@ import jwt
 
 from db import client, db as finance_db
 import project_sync
+import site_visits
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
+from site_pdf import render as render_site_pdf
 import drive_sync
 
 # ------------------------------------------------------------------ DB (org uses its own database on the same Atlas cluster)
@@ -939,7 +943,8 @@ async def list_meetings(project_id: Optional[str] = None, type: Optional[str] = 
             q["date"]["$gte"] = date_from
         if date_to:
             q["date"]["$lte"] = date_to
-    return await db.meetings.find(q, {"_id": 0}).sort("date", -1).to_list(2000)
+    return await db.meetings.find(q, {"_id": 0, "site.header": 0, "site.prior": 0, "site.follow": 0,
+        "site.checks": 0, "site.points": 0, "site.participants": 0, "site.summary": 0}).sort("date", -1).to_list(2000)
 
 
 @org_router.post("/meetings")
@@ -968,11 +973,39 @@ async def get_meeting(mid: str, user: dict = Depends(get_current_user)):
     return m
 
 
+@org_router.get("/meetings/{mid}/site")
+async def site_detail(mid: str, user: dict = Depends(get_current_user)):
+    return await site_visits.snapshot(db, await get_meeting(mid, user))
+
+
+@org_router.put("/meetings/{mid}/site")
+async def save_site(mid: str, body: site_visits.Report, user: dict = Depends(get_current_user)):
+    return await site_visits.save(db, await get_meeting(mid, user), body, user)
+
+
+@org_router.get("/meetings/{mid}/site/pdf")
+async def site_pdf(mid: str, user: dict = Depends(get_current_user)):
+    report = (await get_meeting(mid, user)).get("site")
+    if not report:
+        raise HTTPException(409, "Enregistrez la visite avant export")
+    content = await run_in_threadpool(render_site_pdf, mid, report)
+    return Response(content, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="SMK-PV-{mid[:8]}-v{report["revision"]}.pdf"',
+        "Cache-Control": "private, no-store",
+    })
+
+
 @org_router.put("/meetings/{mid}")
 async def update_meeting(mid: str, body: MeetingUpdate, user: dict = Depends(get_current_user)):
     updates = strip_none(body)
+    original = await get_meeting(mid, user)
+    if original["type"] == "visite_chantier" or updates.get("type") == "visite_chantier":
+        if original.get("site", {}).get("final") or any(
+            key in updates and updates[key] != original.get(key) for key in ("project_id", "date", "type")
+        ):
+            raise HTTPException(409, "Visite verrouillée")
     updates["updated_at"] = now_iso()
-    res = await db.meetings.update_one({"id": mid, "owner_id": user["id"]}, {"$set": updates})
+    res = await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": updates})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
     return await db.meetings.find_one({"id": mid}, {"_id": 0})
@@ -980,7 +1013,9 @@ async def update_meeting(mid: str, body: MeetingUpdate, user: dict = Depends(get
 
 @org_router.delete("/meetings/{mid}")
 async def delete_meeting(mid: str, user: dict = Depends(get_current_user)):
-    res = await db.meetings.delete_one({"id": mid, "owner_id": user["id"]})
+    if (await get_meeting(mid, user)).get("site"):
+        raise HTTPException(409, "Visite avec PV conservée pour le suivi")
+    res = await db.meetings.delete_one({"id": mid, "owner_id": user["id"], "site": {"$exists": False}})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
     return {"ok": True}
@@ -1311,6 +1346,7 @@ async def init_org():
     await finance_db.projects.create_index("org_project_key", unique=True, sparse=True)
     await finance_db.clients.create_index("source_org_project", unique=True, sparse=True)
     await db.tasks.create_index("owner_id")
+    await db.meetings.create_index([("owner_id", 1), ("project_id", 1), ("site.final", 1)])
     await db.project_steps.create_index([("project_id", 1), ("order", 1)])
     await seed()
 
