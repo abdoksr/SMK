@@ -11,6 +11,7 @@ import logging
 from studio_security import validate_config, check_primary_accounts
 import shutil
 from db import client
+import numbering
 
 # --- Finance module (routes stay at /api/..., unchanged from the original Finance-SMK app) ---
 from auth import auth_router, seed_admin
@@ -52,6 +53,7 @@ async def startup():
     await check_primary_accounts(client[os.environ["DB_NAME"]], client[os.environ["DB_NAME_ORG"]])
     await seed_admin()
     logger.info("Finance admin seeded")
+    await numbering.prepare(client[os.environ["DB_NAME"]])
     await init_org()
     logger.info("Organisation module initialized (indexes + founder + templates seeded)")
 

@@ -6,6 +6,7 @@ from bson import ObjectId
 
 from db import db, serialize, serialize_list
 from auth import get_current_user
+from numbering import next_numero
 
 router = APIRouter(prefix="/api", tags=["app"])
 protect = Depends(get_current_user)
@@ -21,13 +22,6 @@ def _num(v, default=0.0):
         return float(v)
     except (TypeError, ValueError):
         return default
-
-
-async def next_numero(prefix: str, collection):
-    year = datetime.now().year
-    rx = f"^{prefix}-{year}-"
-    n = await collection.count_documents({"numero": {"$regex": rx}}) + 1
-    return f"{prefix}-{year}-{n:03d}"
 
 
 def compute_tva(ht: float, tva_pct: float):
@@ -227,7 +221,7 @@ async def list_devis(user=protect):
 async def create_devis(data: DevisIn, user=protect):
     await check_project_client(data)
     doc = data.model_dump()
-    doc["numero"] = await next_numero("DEV", db.devis)
+    doc["numero"] = await next_numero(db, "DEV")
     res = await db.devis.insert_one(doc)
     return serialize(await db.devis.find_one({"_id": res.inserted_id}))
 
@@ -302,7 +296,7 @@ async def list_factures(user=protect):
 async def create_facture(data: FactureIn, user=protect):
     await check_project_client(data)
     doc = data.model_dump()
-    doc["numero"] = await next_numero("FA", db.factures)
+    doc["numero"] = await next_numero(db, "FA")
     res = await db.factures.insert_one(doc)
     return serialize(await db.factures.find_one({"_id": res.inserted_id}))
 
