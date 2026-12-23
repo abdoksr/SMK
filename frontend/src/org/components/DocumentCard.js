@@ -1,4 +1,4 @@
-import DocumentFile from "./DocumentFile";
+import DocumentFile, { validPrivateLink } from "./DocumentFile";
 import { folderOptions } from "@/org/lib/documentFolders";
 import { StatusBadge } from "@/org/components/StatusBadge";
 import { useLang } from "@/org/context/LangContext";
@@ -42,12 +42,6 @@ export function DocumentCard({ doc, isLatest, onDelete, onMove, moving, readonly
           </div>
         </div>
         <div className="flex items-center gap-1">
-          {/^https?:\/\//i.test(doc.external_link) && (
-            <a data-testid={`document-link-${doc.id}`} href={doc.external_link} target="_blank" rel="noreferrer"
-              onClick={(e) => e.stopPropagation()} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label="open link">
-              <ExternalLink size={15} strokeWidth={1.5} style={{ color: "var(--progress)" }} />
-            </a>
-          )}
           {!readonly && <button data-testid={`document-delete-${doc.id}`} onClick={remove} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label={t("delete")}>
             <Trash2 size={15} strokeWidth={1.5} style={{ color: "var(--danger)" }} />
           </button>}
@@ -69,6 +63,13 @@ export function DocumentCard({ doc, isLatest, onDelete, onMove, moving, readonly
       </label>}
       {doc.awaiting_file && <p className="mt-2 text-sm" style={{ color: "var(--danger)" }}>
         {fr ? "Fichier en attente" : "File pending"}
+      </p>}
+      {validPrivateLink(doc.external_link) ? <a data-testid={`document-link-${doc.id}`} href={doc.external_link} target="_blank" rel="noopener noreferrer"
+        onClick={e => e.stopPropagation()} className="mt-3 inline-flex max-w-full items-center gap-2 break-all text-sm font-medium" style={{ color: "var(--org-accent)" }}>
+        <ExternalLink size={15} className="shrink-0" />
+        {fr ? "Ouvrir le lien" : "Open link"} · {new URL(doc.external_link).hostname}
+      </a> : doc.external_link && <p className="mt-2 text-xs" style={{ color: "var(--danger)" }}>
+        {fr ? "Ancien lien à vérifier avant utilisation" : "Review legacy link before use"}
       </p>}
       <DocumentFile documentId={doc.id} attachment={doc.attachment} readonly={readonly} />
       {doc.comment && <p className="mt-2 text-xs" style={{ color: "var(--ink-muted)" }}>{doc.comment}</p>}

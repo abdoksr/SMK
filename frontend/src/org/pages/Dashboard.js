@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Today from "@/org/components/Today";
 import ProjectActions from "@/org/components/ProjectActions";
 import Direction from "@/org/components/Direction";
 import { useQuery } from "@tanstack/react-query";
@@ -50,6 +51,7 @@ export default function Dashboard() {
         <p className="mt-1 text-sm" style={{ color: "var(--ink-muted)" }}>{t("dashboard_subtitle")}</p>
       </div>
 
+      <Today />
       {project && <section className="mb-6">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <label htmlFor="quick-project" className="text-sm font-medium" style={{ color: "var(--ink)" }}>

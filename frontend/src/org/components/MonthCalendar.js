@@ -35,7 +35,7 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
 
   const handleDragEnd = (result) => {
     const { destination, draggableId } = result;
-    if (!destination) return;
+    if (!destination || !onChangeDate) return;
     onChangeDate(draggableId, destination.droppableId);
   };
 
@@ -43,7 +43,7 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
 
   return (
     <div className="rounded-[10px] border shadow-sm" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)" }}>
-      <div className="flex items-center justify-between border-b px-4 py-3" style={{ borderColor: "var(--org-border)" }}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3" style={{ borderColor: "var(--org-border)" }}>
         <div className="flex items-center gap-2">
           <button data-testid="cal-prev" onClick={prev} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label="prev"><ChevronLeft size={18} style={{ color: "var(--ink)" }} /></button>
           <span className="min-w-[150px] text-center text-sm font-semibold capitalize" style={{ color: "var(--ink)" }}>
@@ -103,11 +103,11 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
                           style={{ backgroundColor: "var(--bg)", color: "var(--org-accent)" }}
                           onClick={() => onEvent(e)}>{e.label}</button>)}
                       {dayTasks.map((tk, i) => (
-                        <Draggable draggableId={tk.id} index={i} key={tk.id}>
+                        <Draggable draggableId={tk.id} index={i} key={tk.id} isDragDisabled={!onChangeDate}>
                           {(dp, ds) => (
                             <div
                               ref={dp.innerRef} {...dp.draggableProps} {...dp.dragHandleProps}
-                              onClick={() => onTaskClick?.(tk)}
+                              onClick={onTaskClick ? () => onTaskClick(tk) : undefined}
                               data-testid={`cal-task-${tk.id}`}
                               className="rounded-[6px] border px-1.5 py-1 text-[11px] font-medium leading-tight"
                               style={{

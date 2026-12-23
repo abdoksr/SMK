@@ -15,20 +15,41 @@ import {
 
 export default function Tresorerie() {
   const [ce, setCe] = useState(0);
+  const current = new Date();
+  const [year, setYear] = useState(current.getFullYear());
+  const [month, setMonth] = useState(current.getMonth() + 1);
   const [cs, setCs] = useState(0);
 
-  const { data } = useQuery({
-    queryKey: ["/tresorerie", ce, cs],
-    queryFn: async () => (await api.get(`/tresorerie?croissance_entrees=${ce}&croissance_sorties=${cs}`)).data,
+  const { data, isError, refetch } = useQuery({
+    queryKey: ["/tresorerie", ce, cs, year, month],
+    queryFn: async () => (await api.get(`/tresorerie?annee=${year}&mois=${month}&croissance_entrees=${ce}&croissance_sorties=${cs}`)).data,
   });
 
+  if (isError) return <p role="alert" className="text-sm text-red-700">
+    Trésorerie indisponible. Vérifiez les dates et les montants.{" "}
+    <button onClick={() => refetch()} className="underline">Réessayer</button>
+  </p>;
   if (!data) return <div className="text-slate-400">Chargement...</div>;
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-semibold tracking-tight text-[#451119]">Trésorerie (Cash Flow)</h1>
-        <p className="mt-1 text-sm text-slate-500">Flux de trésorerie et prévisions — {data.annee}</p>
+        <p className="mt-1 text-sm text-slate-500">Encaissements et règlements à leur date effective. Cumul depuis janvier.</p>
+        <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-600">
+          <label>Année
+            <select data-testid="tresorerie-annee" className="ml-2 rounded-md border border-slate-200 bg-white p-2"
+              value={year} onChange={e => setYear(Number(e.target.value))}>
+              {[1, 0, -1, -2, -3].map(delta => <option key={delta}>{current.getFullYear() + delta}</option>)}
+            </select>
+          </label>
+          <label>Détail quotidien
+            <select data-testid="tresorerie-mois" className="ml-2 rounded-md border border-slate-200 bg-white p-2"
+              value={month} onChange={e => setMonth(Number(e.target.value))}>
+              {data.mensuel.map((m, i) => <option key={m.mois} value={i + 1}>{m.mois}</option>)}
+            </select>
+          </label>
+        </div>
       </div>
 
       {data.alerte_negative && (

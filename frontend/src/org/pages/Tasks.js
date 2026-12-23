@@ -3,6 +3,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
+import { useAuth } from "@/org/context/AuthContext";
+import AssignedWork from "@/org/components/AssignedWork";
+import { accountId, assignment } from "@/org/components/TeamMembers";
 import { QuickCreateInput } from "@/org/components/QuickCreateInput";
 import { TaskCard } from "@/org/components/TaskCard";
 import { KanbanBoard } from "@/org/components/KanbanBoard";
@@ -18,17 +21,20 @@ const KANBAN_COLS = TASK_STATUSES.map((s) => ({ id: s }));
 
 export default function Tasks() {
   const { t, label, lang } = useLang();
+  const { user } = useAuth();
+  const viewer = user.role === "viewer";
   const [edit, setEdit] = useState(null);
   const { people, none } = usePeople();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const view = params.get("view") || (params.get("priority") ? "list" : "list");
+  const view = viewer ? "list" : params.get("view") || "list";
+  const selected = params.get("assigned");
   const priority = params.get("priority") || "";
   const projectId = params.get("project_id") || "";
 
   const person = params.get("responsible_id") || "";
   const defaults = { project_id: projectId, priority: priority || "normale",
-    responsible_id: person === "unassigned" ? null : person || undefined };
+    ...(person ? assignment(person === "unassigned" ? null : person) : {}) };
   const setParam = (k, v) => {
     const next = new URLSearchParams(params);
     v ? next.set(k, v) : next.delete(k);
@@ -55,7 +61,8 @@ export default function Tasks() {
       const q = {};
       if (serverView) q.view = serverView;
       if (priority) q.priority = priority;
-      if (person) q.responsible_id = person;
+      if (accountId(person)) q.assigned_user_id = accountId(person);
+      else if (person) q.responsible_id = person;
       if (projectId) q.project_id = projectId;
       return (await api.get("/tasks", { params: q })).data;
     },
@@ -64,6 +71,11 @@ export default function Tasks() {
   const refetch = () => qc.invalidateQueries();
 
   const createTask = async (title) => {
+    // A filter in a shared URL must not silently give another account access.
+    if (defaults.assigned_user_id) {
+      setEdit({ ...defaults, title });
+      return;
+    }
     await api.post("/tasks", { ...defaults, title, project_id: projectId || null });
     refetch();
     toast.success(t("created"));
@@ -93,18 +105,22 @@ export default function Tasks() {
       {edit && <TaskEditor task={edit} close={() => setEdit(null)} />}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <h1 className=" text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t("tasks")}</h1>
-      <button data-testid="new-task" className="rounded-[8px] px-4 py-2 text-sm font-medium text-white"
+      {!viewer && <button data-testid="new-task" className="rounded-[8px] px-4 py-2 text-sm font-medium text-white"
         style={{ backgroundColor: "var(--org-accent)" }} onClick={() => setEdit(defaults)}>
         + {lang === "fr" ? "Nouvelle tâche" : "New task"}
-      </button>
+      </button>}
       </div>
+      <AssignedWork selected={selected} clear={() => setParam("assigned", "")} />
+      {user.role !== "direction" && <h2 className="mb-3 text-lg font-semibold" style={{ color: "var(--ink)" }}>
+        {lang === "fr" ? "Mes tâches personnelles" : "My own tasks"}
+      </h2>}
 
-      <div className="mb-5">
+      {!viewer && <div className="mb-5">
         <QuickCreateInput testId="task-quick-create" placeholder={t("quick_add_task")} onCreate={createTask} />
-      </div>
+      </div>}
 
       {/* view tabs */}
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      {!viewer && <div className="mb-4 flex flex-wrap gap-1.5">
         {VIEWS.map((v) => (
           <button key={v} data-testid={`view-${v}`} onClick={() => setView(v)}
             className="rounded-[8px] px-3.5 py-1.5 text-sm font-medium transition-colors"
@@ -116,7 +132,7 @@ export default function Tasks() {
             {t(`view_${v}`)}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* filters */}
       <div className="mb-6 flex flex-wrap gap-3">
@@ -154,7 +170,8 @@ export default function Tasks() {
         <EmptyState icon={CheckSquare} title={t("no_tasks")} description={t("no_tasks_desc")} />
       ) : (
         <div className="flex flex-col gap-2.5">
-          {tasks.map((tk) => <TaskCard key={tk.id} task={tk} onClick={() => setEdit(tk)} projectName={projectName(tk.project_id)} />)}
+          {tasks.map((tk) => <TaskCard key={tk.id} task={tk} onClick={viewer ? undefined : () => setEdit(tk)}
+            projectName={projectName(tk.project_id)} />)}
         </div>
       )}
     </div>

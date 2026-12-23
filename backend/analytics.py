@@ -11,6 +11,7 @@ import io
 from db import db, serialize_list
 from auth import get_current_user
 from money import compute_tva, money
+from expenses import NO_RECEIPT, settlement
 from routes import _num, _enrich_factures, _enrich_projects, _enrich_invest, get_settings
 from config import COMPANY_NAME
 
@@ -65,7 +66,7 @@ async def _load_all():
         "date_echeance": 1, "montant_ht": 1, "tva_pct": 1,
     }).to_list(None))
     depenses = serialize_list(await db.depenses.find({}, {
-        "date": 1, "montant_ht": 1, "tva_pct": 1, "statut_paiement": 1, "categorie": 1, "fournisseur": 1,
+        "date": 1, "date_reglement": 1, "montant_ht": 1, "tva_pct": 1, "statut_paiement": 1, "categorie": 1, "fournisseur": 1,
     }).to_list(None))
     paiements = serialize_list(await db.paiements.find({}, {"facture_id": 1, "montant": 1, "date": 1}).to_list(None))
     # Normalize only the returned copies of historical entries, never the database.
@@ -75,6 +76,7 @@ async def _load_all():
             row["tva_pct"] = float(_report_amount(row.get("tva_pct", 20), rate=True))
     for d in depenses:
         d["categorie"] = _category(d)
+        d["_paid_at"] = settlement(d)
         d["_tva"], d["_ttc"] = compute_tva(d["montant_ht"], d["tva_pct"])
     for p in paiements:
         p["montant"] = float(_report_amount(p.get("montant")))
@@ -121,7 +123,7 @@ async def dashboard(user=protect):
     cumul = 0.0
     for m in range(1, 13):
         entrees = sum(_num(p["montant"]) for p in paiements if _year_of(p["date"]) == year and _month_of(p["date"]) == m)
-        sorties = sum(d["_ttc"] for d in depenses if d.get("statut_paiement") == "Payée" and _year_of(d["date"]) == year and _month_of(d["date"]) == m)
+        sorties = sum(d["_ttc"] for d in depenses if d["_paid_at"] and _year_of(d["_paid_at"]) == year and _month_of(d["_paid_at"]) == m)
         cumul += entrees - sorties
         tres.append({"mois": MONTHS_FR[m - 1], "tresorerie": round(cumul, 2)})
 
@@ -148,7 +150,8 @@ async def dashboard(user=protect):
 
 # ----------------------------- Trésorerie -----------------------------
 @analytics_router.get("/tresorerie")
-async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissance_sorties: float = 0.0, user=protect):
+async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissance_sorties: float = 0.0,
+                     user=protect, mois: Annotated[int | None, Query(ge=1, le=12)] = None):
     _, depenses, paiements, _ = await _load_all()
     year = annee or date.today().year
 
@@ -156,7 +159,7 @@ async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissa
     cumul = 0.0
     for m in range(1, 13):
         entrees = sum(_num(p["montant"]) for p in paiements if _year_of(p["date"]) == year and _month_of(p["date"]) == m)
-        sorties = sum(d["_ttc"] for d in depenses if d.get("statut_paiement") == "Payée" and _year_of(d["date"]) == year and _month_of(d["date"]) == m)
+        sorties = sum(d["_ttc"] for d in depenses if d["_paid_at"] and _year_of(d["_paid_at"]) == year and _month_of(d["_paid_at"]) == m)
         net = entrees - sorties
         cumul += net
         mensuel.append({"mois": MONTHS_FR_FULL[m - 1], "entrees": round(entrees, 2), "sorties": round(sorties, 2),
@@ -164,13 +167,14 @@ async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissa
 
     now = date.today()
     import calendar
-    ndays = calendar.monthrange(year, now.month)[1]
+    month = mois or now.month
+    ndays = calendar.monthrange(year, month)[1]
     quotidien = []
     dcumul = 0.0
     for jour in range(1, ndays + 1):
-        ds = f"{year}-{now.month:02d}-{jour:02d}"
+        ds = f"{year:04d}-{month:02d}-{jour:02d}"
         e = sum(_num(p["montant"]) for p in paiements if p["date"] == ds)
-        s = sum(d["_ttc"] for d in depenses if d.get("statut_paiement") == "Payée" and d["date"] == ds)
+        s = sum(d["_ttc"] for d in depenses if d["_paid_at"] == ds)
         dcumul += e - s
         quotidien.append({"jour": ds, "entrees": round(e, 2), "sorties": round(s, 2), "net": round(e - s, 2)})
 
@@ -193,7 +197,7 @@ async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissa
 
     return {"mensuel": mensuel, "quotidien": quotidien, "previsions": previsions,
             "alerte_negative": alerte, "moyenne_entrees": round(last3_e, 2), "moyenne_sorties": round(last3_s, 2),
-            "annee": year, "mois_courant": MONTHS_FR_FULL[now.month - 1]}
+            "annee": year, "mois_courant": MONTHS_FR_FULL[month - 1]}
 
 
 # ----------------------------- Comptabilité -----------------------------
@@ -336,7 +340,11 @@ async def budget_comparaison(annee: int, user=protect):
     budget = await read_budget(annee, user)
     factures, depenses, _, _ = await _load_all()
     ca_reel = sum(_num(f["montant_ht"]) for f in factures if _year_of(f["date_emission"]) == annee)
-    dep_reel = sum(compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1] for d in depenses if _year_of(d["date"]) == annee)
+    # The existing expense envelope is compared to TTC. The actual margin
+    # compares two HT amounts, consistent with the project report.
+    charges = [d for d in depenses if _year_of(d["date"]) == annee]
+    dep_reel = sum(d["_ttc"] for d in charges)
+    dep_reel_ht = sum(d["montant_ht"] for d in charges)
     ca_budget = sum(sum(v) for v in budget.get("ca", {}).values())
     dep_budget = sum(sum(v) for v in budget.get("depenses", {}).values())
     return {
@@ -344,7 +352,8 @@ async def budget_comparaison(annee: int, user=protect):
                "ecart_pct": round((ca_reel - ca_budget) / ca_budget * 100, 1) if ca_budget else 0},
         "depenses": {"budget": round(dep_budget, 2), "reel": round(dep_reel, 2), "ecart": round(dep_reel - dep_budget, 2),
                      "ecart_pct": round((dep_reel - dep_budget) / dep_budget * 100, 1) if dep_budget else 0},
-        "benefice": {"budget": round(ca_budget - dep_budget, 2), "reel": round(ca_reel - dep_reel, 2)},
+        "depenses_ht": round(dep_reel_ht, 2),
+        "benefice": {"budget": round(ca_budget - dep_budget, 2), "reel": round(ca_reel - dep_reel_ht, 2)},
     }
 
 
@@ -408,26 +417,35 @@ async def _rapport_data(periode, annee, mois, project_id=None):
     # Match studio_finance.ledger: keep every positive balance, including a single centime.
     outstanding = sum(v for v in balances.values() if v > 0)
 
+    # Charges, outstanding expenses and actual bank movements have different
+    # time axes. A December invoice paid in January must not hit cash twice.
     categories = {}
     unassigned = Decimal(0)
-    async for expense in db.depenses.find(query):
-        if not in_period(expense.get("date")):
+    fallback_count = 0
+    async for expense in db.depenses.find(query, NO_RECEIPT):
+        charged = in_period(expense.get("date"))
+        if not charged and not in_period(expense.get("date_reglement")):
+            continue
+        paid_at = settlement(expense)
+        disbursed = paid_at and in_period(paid_at)
+        if not charged and not disbursed:
             continue
         ht, ttc = _report_cost(expense)
         category = _category(expense)
         item = categories.setdefault(category, dict(categorie=category, nombre=0,
             ht=Decimal(0), payees=Decimal(0), impayees=Decimal(0), ttc=Decimal(0)))
-        item["nombre"] += 1
-        item["ht"] += ht
-        item["ttc"] += ttc
-        if expense.get("statut_paiement") == "Payée":
+        if charged:
+            item["nombre"] += 1
+            item["ht"] += ht
+            item["ttc"] += ttc
+            if not paid_at:
+                item["impayees"] += ttc
+            if not expense.get("project_id"):
+                unassigned += ttc
+        if disbursed:
             item["payees"] += ttc
-        elif expense.get("statut_paiement") == "Impayée":
-            item["impayees"] += ttc
-        else:
-            raise HTTPException(422, "Vérifiez le statut de paiement des dépenses de la période.")
-        if not expense.get("project_id"):
-            unassigned += ttc
+            if not expense.get("date_reglement"):
+                fallback_count += 1
 
     def total(key):
         return sum((item[key] for item in categories.values()), Decimal(0))
@@ -439,7 +457,7 @@ async def _rapport_data(periode, annee, mois, project_id=None):
         "chiffre_affaires": round(ca, 2), "facture_ttc": billed,
         "depenses": total("ttc"), "depenses_ht": round(total("ht"), 2),
         "depenses_payees": paid, "depenses_impayees": total("impayees"),
-        "depenses_sans_projet": unassigned,
+        "depenses_sans_projet": unassigned, "reglements_sans_date": fallback_count,
         "depenses_par_categorie": [categories[name] for name in sorted(categories, key=str.casefold)],
         "benefice": round(ca - total("ht"), 2), "encaisse": round(receipts, 2),
         "solde_periode": round(receipts - paid, 2),
@@ -506,11 +524,11 @@ async def rapport_pdf(periode: Period = "mensuel", annee: ReportYear = None, moi
         ["Dépenses HT", _fmt(data["depenses_ht"])],
         ["Facturé HT - dépenses HT", _fmt(data["benefice"])],
         ["Encaissements", _fmt(data["encaisse"])],
-        ["Dépenses payées TTC", _fmt(data["depenses_payees"])],
-        ["Encaissements - dépenses payées", _fmt(data["solde_periode"])],
+        ["Décaissements TTC", _fmt(data["depenses_payees"])],
+        ["Encaissements - décaissements", _fmt(data["solde_periode"])],
         ["Reste à encaisser (toutes dates)", _fmt(data["a_encaisser"])],
     ]
-    breakdown = [["Catégorie", "Nombre", "Payé TTC", "Impayé TTC", "Total TTC"]]
+    breakdown = [["Catégorie", "Nb", "Décaissé TTC", "Impayé TTC", "Engagé TTC"]]
     for row in data["depenses_par_categorie"]:
         breakdown.append([Paragraph(escape(row["categorie"]), small), str(row["nombre"]),
                           _fmt(row["payees"]), _fmt(row["impayees"]), _fmt(row["ttc"])])
@@ -522,7 +540,12 @@ async def rapport_pdf(periode: Period = "mensuel", annee: ReportYear = None, moi
              table(breakdown, [54, 17, 34, 34, 36]), Spacer(1, 8)]
     if not project_id:
         elems.append(Paragraph("Dont dépenses sans projet : " + _fmt(data["depenses_sans_projet"]), sub))
-    elems += [Paragraph("Paiements à la date d’encaissement. Dépenses à leur date, selon le statut actuel.", sub),
+    if data["reglements_sans_date"]:
+        elems.append(Paragraph(f'{data["reglements_sans_date"]} règlement(s) sans date distincte. '
+                               "La date de la dépense a été utilisée.", sub))
+    elems += [Paragraph("Les flux suivent les dates d’encaissement et de règlement. Le nombre, "
+                        "les engagements et leur part encore impayée suivent la date de la dépense. "
+                        "Les décaissements peuvent concerner une autre période d’engagement.", sub),
               Spacer(1, 10), Paragraph(f"Généré le {now.strftime('%d/%m/%Y')} · Dirham marocain (DH)", sub)]
     doc.build(elems)
     buf.seek(0)

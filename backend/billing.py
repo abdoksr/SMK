@@ -30,7 +30,7 @@ def object_id(value):
 
 
 async def prepare(db):
-    for collection, key in ((db.factures, "devis_id"), (db.paiements, "request_id")):
+    for collection, key in ((db.factures, "devis_id"), (db.factures, "phase_id"), (db.paiements, "request_id")):
         await collection.create_index(key, name="smk_unique_" + key, unique=True,
                                       partialFilterExpression={key: {"$type": "string"}})
     await db.paiements.create_index("facture_id")

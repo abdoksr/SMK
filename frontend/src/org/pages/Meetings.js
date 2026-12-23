@@ -1,4 +1,6 @@
 import SiteVisit from "@/org/components/SiteVisit";
+import SiteReserves from "@/org/components/SiteReserves";
+import { useAuth } from "@/org/context/AuthContext";
 import { ChecklistLibrary } from "@/org/components/SitePhases";
 import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -15,6 +17,7 @@ import { Plus, CalendarClock, CheckSquare, Gavel, Trash2, FileText } from "lucid
 
 export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
   const { t, lang } = useLang();
+  const viewer = useAuth()?.user?.role === "viewer";
   const qc = useQueryClient();
   const [projectFilter, setProjectFilter] = useState("");
   const [open, setOpen] = useState(false);
@@ -29,6 +32,7 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
   const projectName = (id) => projects.find((p) => p.id === id)?.name;
   const refetch = () => {
     qc.invalidateQueries({ queryKey: ["meetings"] });
+    qc.invalidateQueries({ queryKey: ["site-reserves"] });
     qc.invalidateQueries({ queryKey: ["meeting"] });
     qc.invalidateQueries({ queryKey: ["direction"] });
     qc.invalidateQueries({ queryKey: ["agenda"] });
@@ -49,7 +53,7 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
         {!embeddedProjectId && <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t(visitsOnly ? "visits" : "meetings")}</h1>}
         <div className="flex flex-wrap gap-2">
           {visitsOnly && <ChecklistLibrary />}
-          <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(visitsOnly ? "new_visit" : "new_meeting")}</PrimaryBtn>
+          {!viewer && <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(visitsOnly ? "new_visit" : "new_meeting")}</PrimaryBtn>}
         </div>
       </div>
       {visitsOnly && !embeddedProjectId && <select data-testid="site-project-filter" value={projectFilter}
@@ -59,6 +63,7 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
         <option value="">{t("all_projects")}</option>
         {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>}
+      {visitsOnly && <SiteReserves key={embeddedProjectId || projectFilter} projectId={embeddedProjectId || projectFilter} openVisit={setSiteId} />}
 
       {isLoading ? <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
         : meetings.length === 0 ? <EmptyState icon={CalendarClock} title={t(visitsOnly ? "no_visits" : "no_meetings")} description={visitsOnly ? "" : t("no_meetings_desc")} />
@@ -66,7 +71,7 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
           <div className="flex flex-col gap-3">
             {meetings.map((m) => <div key={m.id} className={visitsOnly ? "grid items-center gap-2 sm:grid-cols-[1fr_auto]" : ""}>
               <MeetingCard meeting={m} projectName={projectName(m.project_id)}
-                onClick={() => (visitsOnly || m.site?.final) ? setSiteId(m.id) : setDetailId(m.id)} />
+                onClick={() => (visitsOnly || m.site?.final || (viewer && m.type === "visite_chantier")) ? setSiteId(m.id) : setDetailId(m.id)} />
               {visitsOnly && <GhostBtn testId={"open-visit-" + m.id} onClick={() => setSiteId(m.id)}>
                 {m.site?.final ? (lang === "fr" ? "Consulter le PV" : "View minutes") :
                   (lang === "fr" ? "Contrôles et photos" : "Checks and photos")}
@@ -77,7 +82,7 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
 
       {open && <MeetingDialog visitsOnly={visitsOnly} projects={projects} defaultProject={embeddedProjectId || projectFilter}
         onClose={() => setOpen(false)} onCreated={created} />}
-      {siteId && <SiteVisit key={siteId} id={siteId} close={() => setSiteId(null)} changed={refetch} />}
+      {siteId && <SiteVisit key={siteId} id={siteId} close={() => setSiteId(null)} changed={refetch} readOnly={viewer} />}
       {detailId && <MeetingDetail id={detailId} projectName={projectName} onClose={() => setDetailId(null)} onChanged={refetch} />}
     </div>
   );

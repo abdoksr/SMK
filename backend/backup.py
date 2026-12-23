@@ -8,10 +8,11 @@ from bson import BSON
 from cryptography.fernet import Fernet
 from pymongo import MongoClient
 
-TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards"}
+TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards", "mail_leases"}
 
 
-def records(sources):
+def inventory(sources):
+    result = []
     for portal in ("finance", "org"):
         db = sources[portal]
         for name in sorted(db.list_collection_names()):
@@ -19,12 +20,22 @@ def records(sources):
                 continue
             coll = db[name]
             indexes = [dict(i) for i in coll.list_indexes() if i["name"] != "_id_"]
-            yield dict(kind="collection", portal=portal, name=name, indexes=indexes)
-            for item in coll.find({}).batch_size(50):
-                yield dict(kind="document", data=item)
+            result.append(dict(kind="collection", portal=portal, name=name, indexes=indexes))
+    return result
 
 
-def save(sources, path, key):
+def records(sources, session=None):
+    catalog = inventory(sources)
+    for entry in catalog:
+        yield entry
+        coll = sources[entry["portal"]][entry["name"]]
+        for item in coll.find({}, session=session).batch_size(50):
+            yield dict(kind="document", data=item)
+    if session is not None and inventory(sources) != catalog:
+        raise RuntimeError("Collections or indexes changed during snapshot")
+
+
+def save(sources, path, key, *, session=None):
     cipher = Fernet(key)
     archive = uuid4().hex
     count = 0
@@ -35,7 +46,7 @@ def save(sources, path, key):
             def emit(record):
                 frame = dict(archive=archive, number=count, version=1, record=record)
                 stream.write(cipher.encrypt(BSON.encode(frame)) + b"\n")
-            for record in records(sources):
+            for record in records(sources, session=session):
                 emit(record)
                 count += 1
             emit({"kind": "end"})

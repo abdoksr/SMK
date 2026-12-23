@@ -1,0 +1,20 @@
+[Unit]
+Description=SMK · Archive chiffrée et restauration isolée
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=smk-backup
+WorkingDirectory=/opt/smk/backend
+EnvironmentFile=/etc/smk/backup.env
+ExecStart=/opt/smk/venv/bin/python -B /opt/smk/backend/maintenance.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/smk-archives
+RestrictSUIDSGID=yes
+TimeoutStartSec=2h

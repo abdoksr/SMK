@@ -20,6 +20,7 @@ from fastapi import Query
 from db import client, db as finance_db
 import project_sync
 import agenda
+import task_assignments
 import site_visits
 import site_catalog
 from pydantic import ValidationError
@@ -79,6 +80,7 @@ class LoginBody(BaseModel):
 
 class ProjectDetails(BaseModel):
     mission_lead: Optional[str] = Field(None, max_length=150)
+    mission_user_id: Optional[str] = None
     client_address: Optional[str] = Field(None, max_length=500)
     land_title: Optional[str] = Field(None, max_length=150)
     land_area: Optional[str] = None
@@ -184,6 +186,7 @@ class SubItem(BaseModel):
 
 class TaskBody(BaseModel):
     responsible_id: Optional[str] = None
+    assigned_user_id: Optional[str] = None
     title: str
     description: Optional[str] = None
     project_id: Optional[str] = None
@@ -201,6 +204,7 @@ class TaskBody(BaseModel):
 
 class TaskUpdate(BaseModel):
     responsible_id: Optional[str] = None
+    assigned_user_id: Optional[str] = None
     title: Optional[str] = None
     description: Optional[str] = None
     project_id: Optional[str] = None
@@ -316,6 +320,8 @@ async def create_project(body: ProjectBody, user: dict = Depends(get_current_use
         "updated_at": now_iso(),
     }
     doc.update(body.model_dump(include=set(ProjectDetails.model_fields)))
+    if doc.get("mission_user_id"):
+        await task_assignments.set_mission(db, user, doc, {})
     check_dates(doc)
     doc["drive_category"] = body.drive_category
     if project_sync.enabled(user):
@@ -439,13 +445,17 @@ async def save_project_changes(pid, updates, user):
 
 @org_router.put("/projects/{pid}")
 async def update_project(pid: str, body: ProjectUpdate, user: dict = Depends(get_current_user)):
-    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    updates = {k: v for k, v in body.model_dump(exclude_unset=True).items()
+               if v is not None or k == "mission_user_id"}
     if not updates:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
     if updates.get("drive_category") and updates["drive_category"] not in drive_sync.CATEGORIES:
         raise HTTPException(422, "Catégorie de projet inconnue")
-    if {"start_date", "target_date"} & updates.keys():
-        check_dates({**await get_project(pid, user), **updates})
+    if {"mission_lead", "mission_user_id", "start_date", "target_date"} & updates.keys():
+        existing = await get_project(pid, user)
+        await task_assignments.set_mission(db, user, updates, existing)
+        if {"start_date", "target_date"} & updates.keys():
+            check_dates({**existing, **updates})
     updates["updated_at"] = now_iso()
     return await save_project_changes(pid, updates, user)
 
@@ -535,17 +545,11 @@ async def validate_task(changes, user, existing=None):
         changes["title"] = (changes["title"] or "").strip()
         if not changes["title"]:
             raise HTTPException(422, "Titre requis")
-    if "status" in changes and changes["status"] not in {
-        "a_faire", "en_cours", "en_attente", "bloquee", "a_verifier", "terminee", "annulee"
-    }:
+    if "status" in changes and changes["status"] not in task_assignments.STATUSES:
         raise HTTPException(422, "Statut inconnu")
     if "priority" in changes and changes["priority"] not in {"normale", "importante", "urgente"}:
         raise HTTPException(422, "Priorité inconnue")
-    if "responsible_id" in changes:
-        rid = changes["responsible_id"] or None
-        if rid and rid != owner and not await db.contacts.find_one({"id": rid, "owner_id": owner}):
-            raise HTTPException(422, "Responsable introuvable")
-        changes["responsible_id"] = rid
+    await task_assignments.set_task(db, user, changes, existing)
     if "project_id" in changes:
         pid = changes["project_id"] or None
         if pid and not await db.projects.find_one({"id": pid, "owner_id": owner}):
@@ -572,7 +576,11 @@ async def validate_task(changes, user, existing=None):
 
 
 async def with_responsibles(tasks, user):
-    ids = {task.get("responsible_id") for task in tasks} - {None, "", user["id"]}
+    ids = {task.get("responsible_id") for task in tasks if not task.get("assigned_user_id")} - {None, "", user["id"]}
+    assigned = {task["assigned_user_id"] for task in tasks if task.get("assigned_user_id")}
+    members = {}
+    if assigned and user.get("role") == "direction":
+        members = {p["id"]: p["name"] for p in await task_assignments.directory(db, user, assigned)}
     names = {user["id"]: user.get("name") or user.get("email")}
     if ids:
         people = await db.contacts.find({"owner_id": user["id"], "id": {"$in": list(ids)}},
@@ -580,10 +588,33 @@ async def with_responsibles(tasks, user):
         names.update({person["id"]: person["name"] for person in people})
     today = studio_today().isoformat()
     for task in tasks:
-        task["responsible_name"] = names.get(task.get("responsible_id"))
+        if task.get("assigned_user_id"):
+            task["responsible_name"] = members.get(task["assigned_user_id"])
+        else:
+            task["responsible_name"] = names.get(task.get("responsible_id"))
         task["overdue"] = bool(task.get("due_date") and task["due_date"][:10] < today
                                and task["status"] not in {"terminee", "annulee"})
     return tasks
+
+
+@org_router.get("/task-assignees")
+async def team_members(user: dict = Depends(get_current_user)):
+    return await task_assignments.directory(db, user)
+
+
+@org_router.get("/assigned-tasks")
+async def assigned_tasks(user: dict = Depends(get_current_user)):
+    return await task_assignments.received(db, user["id"])
+
+
+@org_router.get("/assigned-missions")
+async def assigned_missions(user: dict = Depends(get_current_user)):
+    return await task_assignments.missions(db, user["id"])
+
+
+@org_router.put("/assigned-tasks/{tid}/status")
+async def assigned_status(tid: str, body: task_assignments.StatusChange, user: dict = Depends(get_current_user)):
+    return await task_assignments.change_status(db, user, tid, body.status)
 
 
 @org_router.get("/tasks")
@@ -593,6 +624,7 @@ async def list_tasks(
     priority: Optional[str] = None,
     view: Optional[str] = None,
     responsible_id: Optional[str] = None,
+    assigned_user_id: Optional[str] = None,
     user: dict = Depends(get_current_user),
 ):
     q = {"owner_id": user["id"]}
@@ -605,6 +637,10 @@ async def list_tasks(
 
     if responsible_id:
         q["responsible_id"] = None if responsible_id == "unassigned" else responsible_id
+        # Contact IDs and account IDs occupy independent namespaces.
+        q["assigned_user_id"] = None
+    if assigned_user_id:
+        q["assigned_user_id"] = assigned_user_id
     tasks = await db.tasks.find(q, {"_id": 0}).sort("created_at", -1).to_list(1000)
 
     if view:
@@ -650,7 +686,8 @@ async def create_task(body: TaskBody, user: dict = Depends(get_current_user)):
         "checklist": body.checklist or [],
         "reminder_at": body.reminder_at,
         "notes": body.notes,
-        "responsible_id": user["id"],
+        "responsible_id": None if body.assigned_user_id else user["id"],
+        "assigned_user_id": body.assigned_user_id,
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }
@@ -672,7 +709,7 @@ async def get_task(tid: str, user: dict = Depends(get_current_user)):
 @org_router.put("/tasks/{tid}")
 async def update_task(tid: str, body: TaskUpdate, user: dict = Depends(get_current_user)):
     existing = await get_task(tid, user)
-    clearable = {"reminder_at", "responsible_id", "project_id", "step_id", "due_date", "start_date"}
+    clearable = {"reminder_at", "responsible_id", "assigned_user_id", "project_id", "step_id", "due_date", "start_date"}
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
     await validate_task(updates, user, existing)
     if not updates:
@@ -862,7 +899,7 @@ async def delete_contact(cid: str, user: dict = Depends(get_current_user)):
     res = await db.contacts.delete_one({"id": cid, "owner_id": user["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Contact introuvable")
-    await db.tasks.update_many({"owner_id": user["id"], "responsible_id": cid},
+    await db.tasks.update_many({"owner_id": user["id"], "responsible_id": cid, "assigned_user_id": None},
                                {"$set": {"responsible_id": None, "updated_at": now_iso()}})
     return {"ok": True}
 
@@ -880,6 +917,11 @@ class DocumentFields(BaseModel):
     external_link: Optional[str] = None
     comment: Optional[str] = None
     notes: Optional[str] = None
+
+    @field_validator("external_link")
+    @classmethod
+    def check_link(cls, value):
+        return document_files.private_link(value)
 
 
 class DocumentBody(DocumentFields):
@@ -1061,6 +1103,12 @@ async def approve_site_template(code: str, body: site_catalog.Approval, user: di
     return await site_templates(user)
 
 
+@org_router.get("/projects/{pid}/site-reserves")
+async def site_reserves(pid: str, user: dict = Depends(get_current_user)):
+    await get_project(pid, user)
+    return await site_visits.register(db, pid, user["id"])
+
+
 @org_router.get("/meetings/{mid}/site")
 async def site_detail(mid: str, response: Response, user: dict = Depends(get_current_user)):
     response.headers["Cache-Control"] = "private, no-store"
@@ -1068,7 +1116,8 @@ async def site_detail(mid: str, response: Response, user: dict = Depends(get_cur
 
 
 @org_router.put("/meetings/{mid}/site")
-async def save_site(mid: str, request: Request, response: Response, user: dict = Depends(get_current_user)):
+async def save_site(mid: str, request: Request, response: Response, user: dict = Depends(get_current_user),
+                    compact: bool = False):
     response.headers["Cache-Control"] = "private, no-store"
     visit = await owned_meeting(mid, user)
     payload = bytearray()
@@ -1080,14 +1129,21 @@ async def save_site(mid: str, request: Request, response: Response, user: dict =
         body = site_visits.Report.model_validate_json(payload)
     except ValidationError:
         raise HTTPException(422, "Contenu de visite invalide")
-    return await site_visits.save(db, visit, body, user)
+    saved = await site_visits.save(db, visit, body, user)
+    if compact:
+        # Only omit bytes the client already has. Keep the immutable DB copy intact.
+        saved = {**saved, "photos": [photo if source.image else {**photo, "image": ""}
+                                    for photo, source in zip(saved["photos"], body.photos)]}
+    return saved
 
 
 @org_router.get("/meetings/{mid}/site/pdf")
-async def site_pdf(mid: str, user: dict = Depends(get_current_user)):
+async def site_pdf(mid: str, user: dict = Depends(get_current_user), revision: Optional[int] = None):
     report = (await owned_meeting(mid, user)).get("site")
     if not report:
         raise HTTPException(409, "Enregistrez la visite avant export")
+    if revision is not None and revision != report["revision"]:
+        raise HTTPException(409, "Cette version a changé. Rouvrez la visite pour consulter le PDF.")
     content = await run_in_threadpool(render_site_pdf, mid, report)
     return Response(content, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="SMK-PV-{mid[:8]}-v{report["revision"]}.pdf"',
@@ -1501,6 +1557,8 @@ async def init_org():
     await finance_db.projects.create_index("org_project_key", unique=True, sparse=True)
     await finance_db.clients.create_index("source_org_project", unique=True, sparse=True)
     await db.tasks.create_index("owner_id")
+    await db.tasks.create_index([("assigned_user_id", 1), ("owner_id", 1), ("assigned_at", -1)])
+    await db.projects.create_index([("mission_user_id", 1), ("owner_id", 1), ("mission_assigned_at", -1)])
     await db.meetings.create_index([("owner_id", 1), ("project_id", 1), ("site.final", 1)])
     await db.project_steps.create_index([("project_id", 1), ("order", 1)])
     await conversion_indexes(db)
@@ -1568,12 +1626,12 @@ async def project_ledger(pid: str, month: str = Query("", pattern=r"^(?:[0-9]{4}
 
 @org_router.get("/agenda")
 async def agenda_items(user: dict = Depends(get_current_user)):
-    return await agenda.events(db, user["id"])
+    return await agenda.events(db, user["id"], finance=finance_db, user=user)
 
 
 @org_router.post("/agenda/{key}/read")
 async def read_reminder(key: str, user: dict = Depends(get_current_user)):
-    if not any(e["key"] == key and e["pending"] for e in await agenda.events(db, user["id"])):
+    if not any(e["key"] == key and e["pending"] for e in await agenda.events(db, user["id"], finance=finance_db, user=user)):
         raise HTTPException(404, "Rappel indisponible")
     await db.read_alerts.update_one({"_id": key}, {"$setOnInsert": {"owner_id": user["id"], "at": now_iso()}}, upsert=True)
     return {"ok": True}

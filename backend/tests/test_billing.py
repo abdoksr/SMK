@@ -60,6 +60,35 @@ class Billing(unittest.IsolatedAsyncioTestCase):
             return response.content
         return response.json()
 
+    async def test_fee_schedule_confirmation_and_double_click(self):
+        base = "honoraires/" + self.pid
+        path = base + "/" + str(uuid4())
+        plan = dict(revision=0, objet="APS", date="2026-12-21", montant_ht="115.15", tva_pct=0, client_id=self.cid)
+        await self.api("PUT", path, plan, 403, self.viewer)
+        for bad in ({"montant_ht": 0}, {"date": "2026-02-30"}, {"montant_ht": 0.001}, {"objet": " "}):
+            await self.api("PUT", path, {**plan, **bad}, 422)
+        first = await self.api("PUT", path, plan)
+        self.assertEqual(first, await self.api("PUT", path, plan))
+        await self.api("DELETE", "projects/" + self.pid, status=409)
+        await self.api("PUT", "projects/" + self.pid, {"nom": "Villa test", "type_projet": "Architecture", "client_id": str(ObjectId())}, 409)
+        await self.api("PUT", path, dict(plan, revision=1, montant_ht=125))
+        await self.api("PUT", path, plan, 409)
+        self.assertEqual(await self.api("GET", "factures"), [])
+        post = path + "/facturer"
+        issue = dict(**self.dates, revision=2, type_facture="Facture d'acompte", confirmed=True)
+        await self.api("POST", post, dict(issue, revision=1), 409)
+        await self.api("POST", post, dict(issue, confirmed=False), 422)
+        await self.api("POST", post, dict(issue, confirmed="true"), 422)
+        await self.api("POST", post, issue, 403, self.viewer)
+        invoices = await asyncio.gather(*(self.api("POST", post, issue) for _ in range(5)))
+        self.assertEqual(len({x["id"] for x in invoices}), 1)
+        self.assertEqual(invoices[0]["montant_ht"], 125)
+        self.assertEqual((await self.api("GET", base))[0]["facture_id"], invoices[0]["id"])
+        await self.api("POST", post, dict(issue, date_echeance="2026-12-26"), 409)
+        await self.api("PUT", path, dict(plan, revision=2), 409)
+        await self.api("PUT", "factures/" + invoices[0]["id"], self.invoice, 409)
+        await self.api("GET", "factures/" + invoices[0]["id"] + "/pdf")
+
     async def create_invoice(self):
         return (await self.api("POST", "factures", self.invoice))["id"]
 

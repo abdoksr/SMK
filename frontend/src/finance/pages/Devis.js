@@ -1,3 +1,4 @@
+import { FeePhases } from "@/finance/components/FeePhases";
 import { useQuery } from "@tanstack/react-query";
 import { BillingScope } from "@/finance/components/BillingScope";
 import { useProjectScope } from "@/finance/components/ProjectScope";
@@ -45,6 +46,7 @@ export default function Devis() {
   return (
     <div className="space-y-6">
       <BillingScope scope={scope} />
+      <FeePhases project={scope.current} key={scope.project} />
       <Card data-testid="devis-transformation" className="border-l-4 border-l-[#A57945] bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center gap-8">
           <div>

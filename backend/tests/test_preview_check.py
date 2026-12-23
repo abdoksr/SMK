@@ -1,0 +1,65 @@
+"""Run the guarded preflight with disposable accounts on an isolated replica set."""
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from pymongo import MongoClient
+import preview_check
+
+
+class Preview(unittest.TestCase):
+    def test_guard(self):
+        with patch.dict(os.environ, RENDER_EXTERNAL_HOSTNAME="smk-preprod-backend.onrender.com",
+                        SMK_PREVIEW_PROBE="a"*40, RENDER_GIT_COMMIT="a"*40,
+                        DB_NAME="smk_preprod_finance", DB_NAME_ORG="smk_preprod_organisation"):
+            self.assertTrue(preview_check.selected())
+            for key in ("RENDER_EXTERNAL_HOSTNAME", "SMK_PREVIEW_PROBE", "RENDER_GIT_COMMIT", "DB_NAME", "DB_NAME_ORG"):
+                with patch.dict(os.environ, {key: "other"}):
+                    self.assertFalse(preview_check.selected())
+
+    @unittest.skipUnless(os.getenv("SMK_TEST_MONGO_URL"), "SMK_TEST_MONGO_URL required")
+    def test_preview(self):
+        client = MongoClient(os.environ["SMK_TEST_MONGO_URL"])
+        self.addCleanup(client.close)
+        prefix = "smk_check_test_" + uuid4().hex
+        env = dict(DB_NAME=prefix+"_fin", DB_NAME_ORG=prefix+"_org", MONGO_URL=os.environ["SMK_TEST_MONGO_URL"],
+                   FOUNDER_EMAIL="test@example.org", ADMIN_EMAIL="test@example.org", FRONTEND_URL="https://example.org",
+                   SMK_PROTECT_EXISTING_ACCOUNTS="true", PATH=os.environ["PATH"], PYTHON_DOTENV_DISABLED="1")
+        for name in ("DB_NAME", "DB_NAME_ORG"):
+            self.addCleanup(client.drop_database, env[name])
+        for name in ("ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG"):
+            env[name] = secrets.token_urlsafe(36)
+        # Avoid sharing any of the application's process-global Motor clients with other tests.
+        subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
+                       env=env, check=True, timeout=45)
+        self.assertEqual(client[env["DB_NAME_ORG"]].site_approvals.count_documents({}), 0)
+        for name in ("DB_NAME", "DB_NAME_ORG"):
+            self.assertEqual(client[env[name]].auth_sessions.count_documents({}), 0)
+
+
+EXERCISE = """
+import asyncio, os
+from uuid import uuid4
+import server, preview_check
+from db import client
+async def main():
+    await server.startup()
+    org = client[os.environ["DB_NAME_ORG"]]
+    owner = await org.users.find_one({}, {"id":1})
+    os.environ["SMK_KHAOULA_USER_ID"] = owner["id"]
+    await org.projects.insert_one({"id":str(uuid4()),"owner_id":owner["id"],"name":"Fiction",
+                                   "status":"en_cours","updated_at":"2026-12-23"})
+    await client[os.environ["DB_NAME"]].projects.insert_one({"nom":"Fiction"})
+    try:
+        await preview_check.verify(server.app)
+    except ValueError as exc:
+        if str(exc) != "Online backups require replica snapshots" or (await client.admin.command("hello")).get("setName"):
+            raise
+    client.close()
+asyncio.run(main())
+"""

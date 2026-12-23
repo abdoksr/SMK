@@ -4,6 +4,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from routes import compute_tva
 import project_sync
+from expenses import NO_RECEIPT, settlement
 
 
 def authorize(user):
@@ -57,20 +58,20 @@ async def ledger(finance, user, pid=None, month=None):
     for balance in balances.values():
         outstanding += max(balance, 0)
         credit += max(-balance, 0)
-    async for row in finance.depenses.find(query):
-        if not include(row["date"]):
+    async for row in finance.depenses.find(query, NO_RECEIPT):
+        paid_at = settlement(row)
+        day = paid_at or row["date"]
+        if not include(day):
             continue
         value = amount(row)
-        if row["statut_paiement"] == "Payée":
+        if paid_at:
             paid += value
             categories[row["categorie"]] += value
             kind = "paid"
-        elif row["statut_paiement"] == "Impayée":
+        else:
             unpaid += value
             kind = "unpaid"
-        else:
-            raise HTTPException(422, "Statut de dépense à vérifier")
-        lines.append((row["date"], kind, row["categorie"], value, None))
+        lines.append((day, kind, row["categorie"], value, None))
     return dict(project_id=project_id, billed=billed, received=received, paid=paid, unpaid=unpaid,
                 net=received-paid, outstanding=outstanding, credit=credit, categories=dict(categories),
                 lines=sorted(lines, key=lambda x: x[0], reverse=True) if pid else [])

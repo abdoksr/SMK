@@ -1,0 +1,19 @@
+[Unit]
+Description=SMK · Rappels autorisés
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=smk-reminders
+WorkingDirectory=/opt/smk/backend
+EnvironmentFile=/etc/smk/reminders.env
+ExecStart=/opt/smk/venv/bin/python -B /opt/smk/backend/reminders.py --deliver
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictSUIDSGID=yes
+TimeoutStartSec=10min

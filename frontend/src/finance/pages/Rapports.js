@@ -55,8 +55,8 @@ export default function Rapports() {
   const ready = data && Array.isArray(data.depenses_par_categorie) && (data.project_id || "") === scope.project;
   const cards = ready ? [
     { label: "Encaissements", value: formatDH(data.encaisse), accent: "#10B981" },
-    { label: "Dépenses payées TTC", value: formatDH(data.depenses_payees), accent: "#F97316" },
-    { label: "Encaissements − dépenses payées", value: formatDH(data.solde_periode), accent: "#451119" },
+    { label: "Décaissements TTC", value: formatDH(data.depenses_payees), accent: "#F97316" },
+    { label: "Encaissements − décaissements", value: formatDH(data.solde_periode), accent: "#451119" },
     { label: "Facturé TTC · " + data.nb_factures + " facture(s)", value: formatDH(data.facture_ttc), accent: "#A57945" },
     { label: "Reste à encaisser · toutes dates", value: formatDH(data.a_encaisser), accent: "#A57945" },
     { label: "Facturé HT − dépenses HT", value: formatDH(data.benefice), accent: "#451119" },
@@ -142,13 +142,16 @@ function ExpensesByCategory({ data }) {
     <Card className="overflow-hidden border-slate-200 shadow-sm" data-testid="rapport-categories">
       <div className="px-5 py-4">
         <h2 className="text-lg font-medium text-[#451119]">Dépenses par catégorie</h2>
-        <p className="text-sm text-slate-500">Paiements à la date d’encaissement. Dépenses à leur date, selon le statut actuel.</p>
+        <p className="text-sm text-slate-500">Les flux suivent les dates d’encaissement et de règlement. Le nombre, les engagements et leur part encore impayée suivent la date de la dépense. Un décaissement peut concerner une charge d’un autre mois.</p>
+        {data.reglements_sans_date > 0 && <p data-testid="reglements-sans-date" className="mt-1 text-sm text-amber-800">
+          {data.reglements_sans_date} règlement(s) sans date distincte. La date de la dépense a été utilisée.
+        </p>}
       </div>
       <Table>
         <TableHeader>
           <TableRow className="bg-slate-50">
             <TableHead>Catégorie</TableHead>
-            {["Nombre", "Payé TTC", "Impayé TTC", "Total TTC"].map(label =>
+            {["Nombre", "Décaissé TTC", "Impayé TTC", "Engagé TTC"].map(label =>
               <TableHead key={label} className="text-right">{label}</TableHead>
             )}
           </TableRow>

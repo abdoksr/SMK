@@ -27,7 +27,12 @@ export function TaskCard({ task, projectName, onClick, compact = false, showStat
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]" style={{ color: "var(--ink-muted)" }}>
         {showStatus && !compact && <StatusBadge status={task.status} />}
-        <span className="inline-flex items-center gap-1"><User size={12} />{task.responsible_name || (lang === "fr" ? "Sans responsable" : "Unassigned")}</span>
+        <span className="inline-flex items-center gap-1"><User size={12} />
+          {task.assigned_user_id ? (task.responsible_name
+            ? (lang === "fr" ? "Compte · " : "Account · ") + task.responsible_name
+            : (lang === "fr" ? "Compte indisponible" : "Account unavailable"))
+            : task.responsible_name || (lang === "fr" ? "Sans responsable" : "Unassigned")}
+        </span>
         {projectName && (
           <span className="inline-flex items-center gap-1"><Folder size={12} strokeWidth={1.5} />{projectName}</span>
         )}

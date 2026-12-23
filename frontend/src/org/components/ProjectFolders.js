@@ -37,7 +37,7 @@ export function ProjectFolders({ records, selected, onSelect, direction, generat
             <Folder size={20} strokeWidth={1.6} className="mt-0.5 shrink-0" style={{ color: "var(--org-accent)" }} />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium">{f[lang]}</span>
-              <span className="mt-1 block text-xs" style={{ color: "var(--ink-muted)" }}>{f.hint[lang]}</span>
+              <span className="mt-1 block text-xs" style={{ color: "var(--ink-muted)" }}>{f.hint[lang]}{f.id === "aps" && " · Archicad PLN"}</span>
             </span>
             <span className="tabular-nums text-xs" style={{ color: "var(--ink-muted)" }}
               data-testid={`count-${f.id}`} title={t("documents")}>{count(f.id)}</span>

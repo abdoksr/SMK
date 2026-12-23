@@ -18,8 +18,8 @@ export function Totals({ data }) {
         <strong className="text-lg">{money(data[k])}</strong>
       </div>)}
     </div>
-    <p className="text-xs">{fr ? "Dépenses classées à la date de saisie de la dépense, selon le statut actuel." :
-      "Expenses grouped by expense date and current payment status."}</p>
+    <p className="text-xs">{fr ? "Dépenses payées classées à la date de règlement, ou à la date de dépense si le règlement historique n’est pas daté." :
+      "Paid expenses use the payment date, falling back to the expense date for older records."}</p>
     {!!Object.keys(data.categories).length && <details open><summary className="cursor-pointer">{fr ? "Dépenses payées par catégorie" : "Paid expenses by category"}</summary>
       {Object.entries(data.categories).map(([k,v]) => <p key={k}>{k} · {money(v)}</p>)}</details>}
     {data.lines.map(([day, type, ref, value, invoice], i) => <div className="flex flex-wrap justify-between gap-2 border-t py-2" key={i}>

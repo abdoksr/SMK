@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useLang } from "@/org/context/LangContext";
 import { Modal, Field, SelectField, GhostBtn, PrimaryBtn } from "@/org/components/kit";
+import { useTeamMembers } from "./TeamMembers";
 import api from "@/org/lib/api";
 
 const fields = [
@@ -27,8 +28,18 @@ export function ProjectEditor({ project, close }) {
   const { t, lang } = useLang();
   const fr = lang === "fr";
   const qc = useQueryClient();
+  const team = useTeamMembers();
   const [changes, setChanges] = useState({});
   const current = { ...project, ...changes };
+  const unavailable = current.mission_user_id && !team.options.some(o => o.value === current.mission_user_id);
+  function setLead(value) {
+    setChanges(old => {
+      const next = { ...old, mission_user_id: value || null };
+      delete next.mission_lead;
+      if (!value && project.mission_user_id) next.mission_lead = "";
+      return next;
+    });
+  }
   const save = useMutation({
     mutationFn: () => api.put(`/projects/${project.id}`, changes),
     onSuccess: ({ data }) => {
@@ -60,7 +71,22 @@ export function ProjectEditor({ project, close }) {
           value={current.drive_category || ""} onChange={v => setChanges(old => ({ ...old, drive_category: v }))}
           options={[{ value: "", label: fr ? "Automatique selon le type" : "Automatic by type" },
             ...projectCategories.map(([value, french, english]) => ({ value, label: fr ? french : english }))]} />
-        {fields.map(([key, french, english, type, placeholder]) =>
+        {team.enabled && <div className="space-y-1">
+          <SelectField testId="edit-mission_user_id" label={fr ? "Chargé de mission · Compte" : "Project lead · Account"}
+            options={[{ value: "", label: fr ? "Nom libre, sans accès" : "Free text, no access" }, ...team.options,
+              ...(unavailable ? [{ value: current.mission_user_id, label: project.mission_lead ||
+                (fr ? "Compte indisponible" : "Account unavailable") }] : [])]}
+            value={current.mission_user_id || ""} onChange={setLead} />
+          {current.mission_user_id && <p className="text-xs" style={{ color: "var(--ink-muted)" }}>
+            {unavailable && !team.loading ? (fr ? "Compte indisponible." : "Account unavailable.")
+              : (fr ? "Le compte voit uniquement le nom du projet et la date de livraison."
+                : "The account only sees the project name and delivery date.")}
+          </p>}
+          {team.failed && !current.mission_user_id && <p role="alert" className="text-xs">
+            {fr ? "Comptes indisponibles." : "Accounts unavailable."}
+          </p>}
+        </div>}
+        {fields.filter(([key]) => key !== "mission_lead" || !current.mission_user_id).map(([key, french, english, type, placeholder]) =>
           <Field key={key} testId={`edit-${key}`} label={fr ? french : english}
             type={type} value={current[key] ?? ""} placeholder={placeholder}
             onChange={(value) => setChanges((old) => ({ ...old, [key]: value }))} />)}

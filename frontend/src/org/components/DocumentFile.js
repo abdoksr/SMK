@@ -5,17 +5,29 @@ import { toast } from "sonner";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
 
-const formats = [".pdf", ".docx", ".xlsx", ".dwg", ".dxf", ".ifc", ".skp", ".glb", ".jpg", ".jpeg", ".png"];
+const formats = [".pdf", ".docx", ".xlsx", ".dwg", ".dxf", ".pln", ".ifc", ".skp", ".glb", ".jpg", ".jpeg", ".png"];
 const path = id => "/documents/" + encodeURIComponent(id) + "/file";
 
-export function FilePicker({ onChange, disabled = false }) {
+export function validPrivateLink(value) {
+  const link = value?.trim();
+  if (!link || link.length > 4096 || !/^https:\/\/[^/%@?#]+(?:[/?#]|$)/i.test(link) || /[\s\\]/.test(link)) return false;
+  try {
+    const url = new URL(link);
+    return !!url.hostname && !url.username && !url.password && url.port !== "0";
+  } catch { return false; }
+}
+
+export function FilePicker({ onChange, disabled = false, onReject }) {
   const fr = useLang().lang === "fr";
   function select(e) {
     const file = e.target.files[0];
     if (file && (!file.size || file.size > 12000000 || !formats.some(ext => file.name.toLowerCase().endsWith(ext)))) {
-      toast.error(fr ? "Vérifiez le format et la taille du fichier (12 Mo max.)." : "Check the file format and size (max. 12 MB).");
+      toast.error(file.size > 12000000 ?
+        (fr ? "Au-delà de 12 Mo, utilisez un lien privé dans la fiche du document." : "Use a private link for files over 12 MB.") :
+        (fr ? "Vérifiez le format et la taille du fichier." : "Check the file format and size."));
       e.target.value = "";
       onChange(null);
+      onReject?.();
       return;
     }
     onChange(file || null);
@@ -24,7 +36,7 @@ export function FilePicker({ onChange, disabled = false }) {
     {fr ? "Pièce jointe · 12 Mo max." : "Attachment · up to 12 MB"}
     <input data-testid="document-file" type="file" accept={formats.join(",")} onChange={select} disabled={disabled}
       className="my-1 block w-full min-w-0 text-sm file:mr-2 file:rounded-md file:border-0 file:p-2 file:cursor-pointer" />
-    PDF, Word, Excel, DWG, DXF, IFC, SKP, GLB, JPEG, PNG
+    PDF, Word, Excel, DWG, DXF, PLN (Archicad 17+), IFC, SKP, GLB, JPEG, PNG
   </label>;
 }
 

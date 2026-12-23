@@ -22,11 +22,16 @@ from urllib.request import urlopen
 from docx import Document
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
+from finance_expenses_browser import exercise_expenses
+from site_browser import exercise_site_mobile
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = "http://127.0.0.1:3121"
 API = "http://127.0.0.1:8121"
 EMAIL = "recette@example.org"
+TEAM_EMAIL = "equipe-recette@example.org"
+TEAM_OPTION = "Compte · Équipe fictive · Collaborateur"
+ASSIGNED_TITLE = "Relire le plan de la villa"
 DAY = "2026-12-01"
 
 
@@ -50,7 +55,87 @@ def worker(cmd, **kwargs):
         process.wait(timeout=15)
 
 
-def exercise(page, org_pw, finance_pw):
+def local_page(browser, width, height):
+    # Each call opens a fresh context. Keep the two logins and storage isolated.
+    page = browser.new_page(viewport=dict(width=width, height=height))
+    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(
+        (WEB + "/", API + "/", "blob:", "data:")) else route.abort())
+    return page
+
+
+def provision_team(env):
+    """Use the same provisioner as the studio, only on the local disposable DB."""
+    assert env["MONGO_URL"] == "mongodb://127.0.0.1:27323" and env["DB_NAME_ORG"] == "fiction_org"
+    password = secrets.token_urlsafe(30)
+    script = """
+import os, sys
+from accounts import apply
+from pymongo import MongoClient
+with MongoClient(os.environ["MONGO_URL"]) as db:
+    apply(db[os.environ["DB_NAME_ORG"]], "org", sys.argv[1], "collaborator", "Équipe fictive", sys.stdin.read())
+"""
+    subprocess.run([os.getenv("SMK_TEST_PYTHON", sys.executable), "-c", script, TEAM_EMAIL],
+                   cwd=ROOT / "backend", env=env, text=True, input=password, check=True, timeout=30)
+    return password
+
+
+def check_mobile(page, section):
+    expect(section).to_be_visible()
+    # Layout clips overflowing content. Check the scrollable main and panel as well as the root.
+    widths = section.evaluate("""el => [document.documentElement, document.querySelector('main'), el]
+      .map(node => [node.clientWidth, node.scrollWidth])""")
+    assert widths[0][0] == 390 and all(0 < w <= 390 and sw <= w + 1 for w, sw in widths), widths
+
+
+def exercise_team(browser, team_pw, project, task_id, errors):
+    page = local_page(browser, 390, 844)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(9000)
+    find = page.get_by_test_id
+    try:
+        page.goto(WEB + "/org/dashboard")
+        find("login-email").fill(TEAM_EMAIL)
+        find("login-password").fill(team_pw)
+        find("login-submit").click()
+        day = find("my-day")
+        expect(day).to_contain_text("Ma journée")
+        expect(day).to_contain_text("Villa Atlas · Essai")
+        expect(day).to_contain_text(ASSIGNED_TITLE)
+        expect(day).not_to_contain_text("Client fictif")
+        expect(find("quick-project")).to_have_count(0)
+        check_mobile(page, day)
+        if os.getenv("SMK_TEST_SCREENSHOTS"):
+            page.screenshot(path=str(Path(os.environ["SMK_TEST_SCREENSHOTS"]) / "mobile-day.png"))
+        day.get_by_role("link").filter(has_text=ASSIGNED_TITLE).first.click()
+        expect(page).to_have_url(WEB + "/org/tasks?assigned=" + task_id)
+        task = find("received-task-" + task_id)
+        expect(task).to_contain_text(ASSIGNED_TITLE)
+        expect(find("work-received")).not_to_contain_text("Villa Atlas")
+        check_mobile(page, find("work-received"))
+        status = find("received-status-" + task_id)
+        expect(status).to_have_value("a_faire")
+        endpoint = API + "/api/org/assigned-tasks/" + task_id + "/status"
+        with page.expect_response(lambda r: r.url == endpoint and r.request.method == "PUT") as update:
+            status.select_option("en_cours")
+        assert update.value.ok and update.value.json()["status"] == "en_cours"
+        page.reload()
+        expect(status).to_have_value("en_cours")
+        page.goto(WEB + "/org/dashboard")
+        day.get_by_role("link").filter(has_text="Villa Atlas").first.click()
+        mission = find("received-mission-" + project.split("?")[0].split("/")[-1])
+        expect(mission).to_contain_text("Villa Atlas · Essai")
+        expect(find("work-received")).not_to_contain_text(ASSIGNED_TITLE)
+        check_mobile(page, find("work-received"))
+        # Being the mission lead must not authorize the underlying project.
+        page.goto(project)
+        page.get_by_text(re.compile("Projet indisponible")).wait_for()
+        expect(find("tab-finance")).to_have_count(0)
+        expect(page.locator("main")).not_to_contain_text("Client fictif")
+    finally:
+        page.close()
+
+
+def exercise(page, org_pw, finance_pw, team_pw):
     find = page.get_by_test_id
     page.set_default_timeout(9000)
     page.on("dialog", lambda dialog: dialog.accept())
@@ -80,16 +165,30 @@ def exercise(page, org_pw, finance_pw):
     find("submit-project").click()
     find("tab-contracts").wait_for()
     project = page.url
+    find("edit-project").click()
+    find("edit-mission_user_id").select_option(label=TEAM_OPTION)
+    find("save-project").click()
+    expect(find("project-editor")).to_have_count(0)
     find("tab-tasks").click()
     find("project-new-task").click()
-    find("task-title").fill("Relire le plan de la villa")
+    find("task-title").fill(ASSIGNED_TITLE)
     assert find("task-responsible_id").input_value()
+    find("task-responsible_id").select_option(label=TEAM_OPTION)
     find("task-due_date").fill("2027-02-04")
-    find("save-task").click()
-    page.get_by_text("Relire le plan de la villa", exact=True).first.wait_for()
+    with page.expect_response(lambda r: r.url == API + "/api/org/tasks" and r.request.method == "POST") as creation:
+        find("save-task").click()
+    task_id = creation.value.json()["id"]
+    card = find("task-card-" + task_id)
+    expect(card).to_contain_text("Compte · Équipe fictive")
+    exercise_team(page.context.browser, team_pw, project, task_id, errors)
+    page.reload()
+    find("tab-tasks").click()
+    expect(card).to_contain_text("En cours")
+    print("OK · mobile 390px, My day, mission, isolated collaborator, persisted status and project privacy", flush=True)
     page.goto(WEB + "/org/dashboard")
     find("quick-project").wait_for()
     screenshot("dashboard")
+    page.goto(project)
     find("tab-contracts").click()
     find("edit-contract-data").click()
     for key, value in dict(client_address="Adresse fictive", land_title="TF-ESSAI", land_area="200",
@@ -213,6 +312,7 @@ def exercise(page, org_pw, finance_pw):
     expect(find("site-save")).to_have_count(0)
     find("modal-close").click()
     print("OK · generated documents and read-only PV", flush=True)
+    exercise_site_mobile(page, download, screenshot, check_mobile)
     page.set_viewport_size(dict(width=1380, height=980))
     find("tab-finance").click()
     page.locator('a[href^="/finance/devis?project="]').click()
@@ -283,6 +383,31 @@ def exercise(page, org_pw, finance_pw):
     expect(find("rapport-category")).to_contain_text("120,00")
     assert download(find("export-pdf-btn")).startswith(b"%PDF")
     screenshot("report")
+    exercise_expenses(page, WEB, pid, download, screenshot)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(WEB + "/finance/devis?project=" + pid)
+    fees = find("fee-phases")
+    fees.locator("summary").click()
+    fees.get_by_text("Ajouter une phase").click()
+    form = find("phase-form")
+    for key, value in dict(objet="Phase fictive", date=DAY, montant_ht="100", tva_pct="0").items():
+        form.locator(f'[name="{key}"]').fill(value)
+    form.get_by_text("Enregistrer la phase").click()
+    fees.get_by_text("Facturer la phase").click()
+    form.locator("select").select_option("Facture finale")
+    form.locator('[name="date_emission"]').fill(DAY)
+    assert not form.locator('input[type=checkbox]').is_checked()
+    form.get_by_text("Émettre la facture").click()
+    expect(form).to_be_visible()
+    assert fees.evaluate("el => el.getBoundingClientRect().right <= window.innerWidth + 1")
+    screenshot("phases")
+    form.locator('input[type=checkbox]').check()
+    form.get_by_text("Émettre la facture").click()
+    fees.get_by_role("link", name=re.compile("FA-")).click()
+    expect(find("factures-row")).to_have_count(1)
+    expect(find("factures-row")).to_contain_text("Phase fictive")
+    assert download(find("factures-pdf-btn")).startswith(b"%PDF-")
+    print("OK · mobile phase forecast, explicit confirmation, linked invoice and PDF", flush=True)
     assert not errors, errors
     print("OK · billing client, quote, invoice, payment, expense, category, monthly PDF", flush=True)
 
@@ -322,12 +447,12 @@ def main():
                         time.sleep(.2)
                 else:
                     raise RuntimeError("Local API unavailable")
+                team_pw = provision_team(env)
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=os.getenv("SMK_TEST_CHROMIUM"), headless=True)
-                    page = browser.new_page(viewport=dict(width=1380, height=980))
-                    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith((WEB+"/", API+"/", "blob:", "data:")) else route.abort())
+                    page = local_page(browser, 1380, 980)
                     try:
-                        exercise(page, env["FOUNDER_PASSWORD"], env["ADMIN_PASSWORD"])
+                        exercise(page, env["FOUNDER_PASSWORD"], env["ADMIN_PASSWORD"], team_pw)
                     except Exception:
                         print(page.url, page.locator("body").inner_text()[-900:])
                         raise

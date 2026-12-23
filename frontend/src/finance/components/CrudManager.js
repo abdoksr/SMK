@@ -118,13 +118,14 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
     setOpen(true);
   };
 
-  const visibleFields = editing && editFields ? editFields(editing, fields) : fields;
+  const visibleFields = (editing && editFields ? editFields(editing, fields) : fields)
+    .filter(f => !f.visible || f.visible(form));
   const submit = (e) => {
     e.preventDefault();
     if (sending.current || !canEdit) return;
     const payload = {};
     fields.forEach((f) => {
-      let v = form[f.name];
+      let v = f.visible && !f.visible(form) ? null : form[f.name];
       if (f.type === "number") v = Number(v) || 0;
       payload[f.name] = v;
     });

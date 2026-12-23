@@ -8,14 +8,17 @@ import { useAuth } from "@/org/context/AuthContext";
 export function useAgenda() {
   const { user } = useAuth();
   const fr = useLang().lang === "fr";
-  const labels = fr ? { task: "Tâche", reminder: "Rappel", contact: "Relance", visit: "Visite", meeting: "Réunion",
+  const labels = fr ? { assignment: "Nouvelle tâche", mission: "Nouvelle mission", assigned_due: "Tâche reçue",
+    urgent: "Tâche", invoice: "Facture à encaisser", task: "Tâche", reminder: "Rappel", contact: "Relance", visit: "Visite", meeting: "Réunion",
     delivery: "Livraison", issue: "Réserve", next: "Visite prévue" } :
-    { task: "Task", reminder: "Reminder", contact: "Follow-up", visit: "Visit", meeting: "Meeting",
+    { assignment: "New assignment", mission: "New mission", assigned_due: "Assigned task",
+      urgent: "Task", invoice: "Invoice due", task: "Task", reminder: "Reminder", contact: "Follow-up", visit: "Visit", meeting: "Meeting",
       delivery: "Delivery", issue: "Issue", next: "Planned visit" };
   const query = useQuery({ queryKey: ["agenda", user.id], refetchInterval: 30000, gcTime: 0,
-    queryFn: async () => (await api.get("/agenda")).data });
-  const events = (query.data || []).map(e => ({ ...e, label: [e.time, labels[e.kind], e.title].filter(Boolean).join(" · ") }));
-  return { ...query, events, alerts: events.filter(e => e.pending), fr };
+    retry: false, queryFn: async ({ signal }) => (await api.get("/agenda", { signal })).data });
+  // A failed background refresh must not keep a revoked assignment visible.
+  const events = (query.isError ? [] : query.data || []).map(e => ({ ...e, label: [e.time, labels[e.kind], e.title].filter(Boolean).join(" · ") }));
+  return { ...query, canEdit: ["direction", "collaborator"].includes(user.role), events, alerts: events.filter(e => e.pending), fr };
 }
 
 export function Alerts() {

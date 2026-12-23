@@ -58,6 +58,9 @@ async def startup():
     await billing.prepare(client[os.environ["DB_NAME"]])
     await init_org()
     logger.info("Organisation module initialized (indexes + founder + templates seeded)")
+    if os.getenv("SMK_PREVIEW_PROBE"):
+        from preview_check import run
+        await run(app)
 
 
 @app.get("/api/")

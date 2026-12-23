@@ -5,11 +5,12 @@ import re
 from typing import Optional, Dict, Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, UUID4, ConfigDict, field_validator, model_validator, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 import billing
+import expenses
 from billing import object_id as oid
 from money import compute_tva, money
 from db import db, serialize, serialize_list
@@ -114,7 +115,7 @@ async def update_client(cid: str, data: ClientIn, user=protect):
 @router.delete("/clients/{cid}")
 async def delete_client(cid: str, user=protect):
     async def remove(**opts):
-        for collection in (db.projects, db.devis, db.factures):
+        for collection in (db.projects, db.devis, db.factures, db.fee_phases):
             if await collection.find_one({"client_id": str(oid(cid))}, {"_id": 1}, **opts):
                 raise HTTPException(409, "Client lié à un projet, un devis ou une facture")
         await db.clients.delete_one({"_id": oid(cid)}, **opts)
@@ -181,8 +182,14 @@ async def create_project(data: ProjectIn, user=protect):
 
 @router.put("/projects/{pid}")
 async def update_project(pid: str, data: ProjectIn, user=protect):
+    async def edit(**opts):
+        return await edit_project(pid, data.model_copy(), **opts)
+    return await billing.write(db, edit)
+
+
+async def edit_project(pid, data, **opts):
     query = {"_id": oid(pid)}
-    project = await db.projects.find_one(query)
+    project = await db.projects.find_one(query, **opts)
     if not project:
         raise HTTPException(status_code=404, detail="Projet introuvable")
     updates = data.model_dump()
@@ -195,21 +202,22 @@ async def update_project(pid: str, data: ProjectIn, user=protect):
             source = {"source_org_project": project["org_project_key"]}
             client_doc = ClientIn(raison_sociale=name).model_dump()
             client_doc["date_creation"] = datetime.now(timezone.utc).isoformat()
-            await db.clients.update_one(source, {"$setOnInsert": client_doc}, upsert=True)
-            created = await db.clients.find_one(source)
+            await db.clients.update_one(source, {"$setOnInsert": client_doc}, upsert=True, **opts)
+            created = await db.clients.find_one(source, **opts)
             data.client_id = str(created["_id"])
         if data.client_id and (not ObjectId.is_valid(data.client_id) or
-                               not await db.clients.find_one({"_id": oid(data.client_id)})):
+                               not await db.clients.find_one({"_id": oid(data.client_id)}, **opts)):
             raise HTTPException(status_code=422, detail="Client introuvable")
-        if project.get("client_id") != data.client_id:
-            if await db.factures.find_one({"project_id": pid}) or await db.devis.find_one({"project_id": pid}):
-                raise HTTPException(status_code=409, detail="Un devis ou une facture est déjà lié au projet")
         updates = {"client_id": data.client_id, "budget_previsionnel": data.budget_previsionnel}
         query["client_id"] = project.get("client_id")
-    result = await db.projects.update_one(query, {"$set": updates})
+    if project.get("client_id") != data.client_id:
+        for collection in (db.factures, db.devis, db.fee_phases):
+            if await collection.find_one({"project_id": str(oid(pid))}, {"_id": 1}, **opts):
+                raise HTTPException(409, "Un devis, une facture ou des honoraires sont déjà liés au projet.")
+    result = await db.projects.update_one(query, {"$set": updates}, **opts)
     if not result.matched_count:
         raise HTTPException(status_code=409, detail="Projet modifié, actualisez la liste")
-    return serialize(await db.projects.find_one({"_id": oid(pid)}))
+    return serialize(await db.projects.find_one({"_id": oid(pid)}, **opts))
 
 
 @router.delete("/projects/{pid}")
@@ -217,7 +225,7 @@ async def delete_project(pid: str, user=protect):
     async def remove(**opts):
         if await db.projects.find_one({"_id": oid(pid), "org_project_key": {"$exists": True}}, **opts):
             raise HTTPException(409, "Archivez ce projet dans Organisation")
-        for collection in (db.devis, db.factures, db.depenses):
+        for collection in (db.devis, db.factures, db.depenses, db.depense_series, db.fee_phases):
             if await collection.find_one({"project_id": str(oid(pid))}, {"_id": 1}, **opts):
                 raise HTTPException(409, "Ce projet contient des pièces financières.")
         await db.projects.delete_one({"_id": oid(pid)}, **opts)
@@ -275,7 +283,7 @@ class Conversion(Dated):
     revision: int = Field(default=0, ge=0, strict=True)
 
 
-async def insert_piece(data, collection, prefix, source=None, **opts):
+async def insert_piece(data, collection, prefix, source=None, phase_info=None, **opts):
     snapshot = await billing.parties(db, data, **opts)
     doc = data.model_dump()
     studio = await billing.issuer(db, **opts)
@@ -285,9 +293,87 @@ async def insert_piece(data, collection, prefix, source=None, **opts):
     if source:
         doc.update(devis_id=str(source["_id"]), devis_numero=source["numero"])
         doc["identite"] = source.get("identite") or snapshot
+    if phase_info:
+        doc.update(phase_info)
     doc["numero"] = await next_numero(db, prefix, **opts)
     await collection.insert_one(doc, **opts)
     return serialize(doc)
+
+
+# A phase stays a forecast until an admin explicitly confirms its invoice.
+class FeePhase(Dated):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    revision: int = Field(ge=0, strict=True)
+    client_id: str
+    objet: str = Field(min_length=1, max_length=300)
+    montant_ht: float = Field(gt=0)
+    tva_pct: float
+    date: str
+
+
+class FeeIssue(Conversion):
+    revision: int = Field(gt=0, strict=True)
+    confirmed: bool = Field(strict=True)
+    type_facture: Literal["Facture d'acompte", "Facture finale", "Facture unique"]
+
+
+@router.get("/honoraires/{pid}")
+async def fee_schedule(pid: str, user=protect):
+    project_id = str(oid(pid))
+    phases = serialize_list(await db.fee_phases.find({"project_id": project_id}).sort("date", 1).to_list(None))
+    bills = {row["phase_id"]: row async for row in db.factures.find(
+        {"project_id": project_id, "phase_id": {"$type": "string"}}, {"phase_id": 1, "numero": 1})}
+    for phase in phases:
+        if bill := bills.get(phase["id"]):
+            phase.update(facture_id=str(bill["_id"]), facture_numero=bill["numero"])
+    return phases
+
+
+@router.put("/honoraires/{pid}/{phase}")
+async def plan_phase(pid: str, phase: UUID4, data: FeePhase, user=protect):
+    key = {"_id": str(phase), "project_id": str(oid(pid))}
+    values = data.model_dump(exclude={"revision"})
+
+    async def update(**opts):
+        await billing.parties(db, Piece(project_id=key["project_id"], client_id=data.client_id), **opts)
+        current = await db.fee_phases.find_one({"_id": key["_id"]}, **opts)
+        if current and current["project_id"] != key["project_id"]:
+            raise HTTPException(409, "Référence de phase indisponible.")
+        if await db.factures.find_one({"phase_id": key["_id"]}, **opts):
+            raise HTTPException(409, "Cette phase a déjà été facturée.")
+        revision = current["revision"] if current else 0
+        if data.revision != revision:
+            if data.revision + 1 == revision and all(current[k] == v for k, v in values.items()):
+                return serialize(current)
+            raise HTTPException(409, "Phase modifiée. Rechargez l’échéancier.")
+        row = {**key, **values, "revision": revision + 1}
+        await db.fee_phases.replace_one(key, row, upsert=True, **opts)
+        return serialize(row)
+    return await billing.write(db, update)
+
+
+@router.post("/honoraires/{pid}/{phase}/facturer")
+async def issue_phase(pid: str, phase: UUID4, data: FeeIssue, user=protect):
+    if not data.confirmed:
+        raise HTTPException(422, "Confirmez la validation de cette phase avant de facturer.")
+    key = {"_id": str(phase), "project_id": str(oid(pid))}
+
+    async def issue(**opts):
+        row = await db.fee_phases.find_one(key, **opts)
+        if not row or data.revision != row["revision"]:
+            raise HTTPException(409, "Phase absente ou modifiée. Rechargez l’échéancier.")
+        existing = await db.factures.find_one({"phase_id": key["_id"]}, **opts)
+        dates = data.model_dump(exclude={"revision", "confirmed"})
+        if existing:
+            if any(existing.get(k) != v for k, v in dates.items()):
+                raise HTTPException(409, "Une autre facture existe déjà pour cette phase.")
+            return serialize(existing)
+        invoice = FactureIn(**dates, **{k: row[k] for k in
+                            ("client_id", "project_id", "montant_ht", "tva_pct", "objet")})
+        return await insert_piece(invoice, db.factures, "FA", phase_info={
+            "phase_id": key["_id"], "phase_revision": data.revision, "confirmed_by": user["id"],
+            "confirmed_at": datetime.now(timezone.utc).isoformat()}, **opts)
+    return await billing.write(db, issue)
 
 
 async def linked_bill(did, **opts):
@@ -440,7 +526,7 @@ async def update_facture(fid: str, data: FactureIn, user=protect):
         invoice = await db.factures.find_one({"_id": oid(fid)}, **opts)
         if not invoice:
             raise HTTPException(404, "Facture introuvable")
-        if invoice.get("devis_id") or await db.paiements.find_one({"facture_id": str(oid(fid))}, **opts):
+        if invoice.get("devis_id") or invoice.get("phase_id") or await db.paiements.find_one({"facture_id": str(oid(fid))}, **opts):
             raise HTTPException(409, "Facture liée à un devis ou à un paiement. Modification bloquée.")
         changes = dict(data.model_dump(), identite=await billing.parties(db, data, **opts))
         updated = await db.factures.find_one_and_update({"_id": oid(fid)}, {"$set": changes},
@@ -567,19 +653,45 @@ async def relances(user=protect):
 # ----------------------------- Dépenses -----------------------------
 class DepenseIn(Dated):
     date: str
-    categorie: str
-    fournisseur: Optional[str] = ""
-    description: Optional[str] = ""
+    categorie: str = Field(min_length=1, max_length=160)
+    fournisseur: Optional[str] = Field("", max_length=500)
+    description: Optional[str] = Field("", max_length=4000)
     project_id: Optional[str] = ""
     montant_ht: float = 0.0
     tva_pct: float = 20.0
     mode_paiement: str = "Virement"
     statut_paiement: Literal["Payée", "Impayée"] = "Payée"
+    date_reglement: Optional[str] = None
+
+    @field_validator("date_reglement")
+    @classmethod
+    def valid_settlement(cls, value):
+        return expenses.checked_date(value) if value else None
+
+    @model_validator(mode="after")
+    def unpaid(self):
+        if self.date_reglement and self.statut_paiement != "Payée":
+            raise ValueError("Une dépense impayée ne porte pas de date de règlement.")
+        return self
+
+    def record(self, previous=None):
+        doc = self.model_dump()
+        if self.statut_paiement == "Payée":
+            # Older clients may omit the field during an edit. Preserve an
+            # explicit date, even if the date of the expense itself changes.
+            if previous and "date_reglement" not in self.model_fields_set:
+                doc["date_reglement"] = previous.get("date_reglement")
+            elif previous and not self.date_reglement and previous.get("date_reglement"):
+                raise HTTPException(422, "Conservez ou corrigez la date de règlement.")
+            elif not self.date_reglement and not (previous and previous.get("statut_paiement") == "Payée"):
+                doc["date_reglement"] = self.date
+        return doc
 
 
 @router.get("/depenses")
 async def list_depenses(user=protect):
-    items = serialize_list(await db.depenses.find().sort("date", -1).to_list(None))
+    projection = expenses.METADATA_ONLY if user.get("role") == "admin" else expenses.NO_RECEIPT
+    items = serialize_list(await db.depenses.find({}, projection).sort("date", -1).to_list(None))
     projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(None))}
     for d in items:
         tva, ttc = compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))
@@ -591,20 +703,98 @@ async def list_depenses(user=protect):
 
 @router.post("/depenses")
 async def create_depense(data: DepenseIn, user=protect):
-    res = await db.depenses.insert_one(data.model_dump())
-    return serialize(await db.depenses.find_one({"_id": res.inserted_id}))
+    async def add(**opts):
+        doc = data.record()
+        await expenses.validate_project(db, doc, **opts)
+        await db.depenses.insert_one(doc, **opts)
+        return serialize(doc)
+    return await billing.write(db, add)
 
 
 @router.put("/depenses/{did}")
 async def update_depense(did: str, data: DepenseIn, user=protect):
-    await db.depenses.update_one({"_id": oid(did)}, {"$set": data.model_dump()})
-    return serialize(await db.depenses.find_one({"_id": oid(did)}))
+    async def edit(**opts):
+        key = {"_id": oid(did)}
+        previous = await db.depenses.find_one(key, expenses.METADATA_ONLY, **opts)
+        if not previous:
+            raise HTTPException(404, "Dépense introuvable.")
+        doc = data.record(previous)
+        if doc["project_id"] != previous.get("project_id"):
+            await expenses.validate_project(db, doc, **opts)
+        await db.depenses.update_one(key, {"$set": doc}, **opts)
+        return serialize({**previous, **doc})
+    return await billing.write(db, edit)
 
 
 @router.delete("/depenses/{did}")
 async def delete_depense(did: str, user=protect):
-    await db.depenses.delete_one({"_id": oid(did)})
-    return {"ok": True}
+    async def remove(**opts):
+        result = await db.depenses.delete_one(
+            {"_id": oid(did), "justificatif": {"$exists": False}}, **opts)
+        if not result.deleted_count:
+            raise HTTPException(409, "Dépense absente ou protégée par un justificatif.")
+        return {"ok": True}
+    return await billing.write(db, remove)
+
+
+@router.post("/depenses/{did}/justificatif")
+async def attach_receipt(did: str, request: Request, user=protect):
+    expenses.private_receipt(user)
+    return await expenses.attach(db, did, request)
+
+
+@router.get("/depenses/{did}/justificatif")
+async def receipt(did: str, user=protect):
+    expenses.private_receipt(user)
+    return await expenses.download(db, did)
+
+
+class ExpenseSchedule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    depense_id: str
+    request_id: UUID4
+    echeances: list[str] = Field(min_length=1, max_length=24)
+
+    @field_validator("echeances")
+    @classmethod
+    def unique_dates(cls, days):
+        if len(set(days)) != len(days):
+            raise ValueError("Une date a été indiquée plusieurs fois.")
+        return [expenses.checked_date(d) for d in days]
+
+
+class DueDate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    echeance: str
+
+
+class ExpenseConfirmation(DueDate):
+    depense: DepenseIn
+
+
+@router.get("/depense-series")
+async def list_schedules(user=protect):
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Échéances réservées à la direction financière.")
+    rows = await db.depense_series.find().to_list(None)
+    existing = {str(x["_id"]) async for x in db.depenses.find({"serie_id": {"$exists": True}}, {"_id": 1})}
+    return [entry for row in rows if (entry := expenses.planned(row, existing))["echeances"]]
+
+
+@router.post("/depense-series")
+async def schedule_expense(data: ExpenseSchedule, user=protect):
+    return await billing.write(db, lambda **opts: expenses.schedule(db, data, **opts))
+
+
+@router.post("/depense-series/{sid}/confirmer")
+async def confirm_expense(sid: UUID4, data: ExpenseConfirmation, user=protect):
+    return await billing.write(db, lambda **opts: expenses.action(
+        db, str(sid), data.echeance, data.depense.record(), **opts))
+
+
+@router.post("/depense-series/{sid}/ignorer")
+async def skip_expense(sid: UUID4, data: DueDate, user=protect):
+    return await billing.write(db, lambda **opts: expenses.action(db, str(sid), data.echeance, **opts))
 
 
 # ----------------------------- Investissements -----------------------------
@@ -698,26 +888,43 @@ async def write_settings(data: Dict, user=protect):
 
 
 # ----------------------------- Budget -----------------------------
+class BudgetIn(BaseModel):
+    ca: dict[str, list[float]] = Field(default_factory=dict)
+    depenses: dict[str, list[float]] = Field(default_factory=dict)
+
+    @field_validator("ca", "depenses", mode="before")
+    @classmethod
+    def valid_grid(cls, rows):
+        if not isinstance(rows, dict) or len(rows) > 500:
+            raise ValueError("Budget incorrect.")
+        for key, amounts in rows.items():
+            if (not key.strip() or "$" in key or "." in key or "\x00" in key or len(key) > 160
+                    or not isinstance(amounts, list) or len(amounts) != 12):
+                raise ValueError("Renseignez douze mois par poste.")
+            for value in amounts:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 10**13:
+                    raise ValueError("Montant prévisionnel invalide.")
+        return rows
+
+
 @router.get("/budget/{annee}")
 async def read_budget(annee: int, user=protect):
-    b = await db.budget.find_one({"_id": f"budget-{annee}"})
-    if not b:
-        b = {
-            "_id": f"budget-{annee}", "annee": annee,
-            "ca": {"Architecture": [0] * 12, "Urbanisme": [0] * 12, "Architecture d'intérieur": [0] * 12},
-            "depenses": {"Salaires": [0] * 12, "Fournisseurs": [0] * 12, "Logiciels": [0] * 12,
-                         "Marketing": [0] * 12, "Déplacements": [0] * 12, "Charges diverses": [0] * 12},
-        }
-        await db.budget.insert_one(b)
-    b.pop("_id", None)
-    return b
+    # Expand in memory only. Reading an older grid must not edit the forecast.
+    b = await db.budget.find_one({"_id": f"budget-{annee}"}, {"_id": 0}) or {}
+    def grid(names, values):
+        return {**{name: [0] * 12 for name in names}, **(values or {})}
+    return {
+        **b, "annee": annee,
+        "ca": grid(("Architecture", "Urbanisme", "Architecture d'intérieur"), b.get("ca")),
+        "depenses": grid(expenses.CATEGORIES, b.get("depenses")),
+    }
 
 
 @router.put("/budget/{annee}")
-async def write_budget(annee: int, data: Dict, user=protect):
-    data.pop("_id", None)
-    data["annee"] = annee
-    await db.budget.update_one({"_id": f"budget-{annee}"}, {"$set": data}, upsert=True)
-    b = await db.budget.find_one({"_id": f"budget-{annee}"})
-    b.pop("_id", None)
-    return b
+async def write_budget(annee: int, data: BudgetIn, user=protect):
+    updates = {"annee": annee}
+    for section in ("ca", "depenses"):
+        for key, amounts in getattr(data, section).items():
+            updates[section + "." + key] = amounts
+    await db.budget.update_one({"_id": f"budget-{annee}"}, {"$set": updates}, upsert=True)
+    return await read_budget(annee, user)

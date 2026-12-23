@@ -1,4 +1,5 @@
 """Site visit records and immutable snapshots for validated minutes."""
+from collections import Counter
 from datetime import date, datetime, timezone
 from typing import Literal
 from fastapi import HTTPException
@@ -43,6 +44,9 @@ class Follow(Form):
 
 class Report(Form):
     revision: int = Field(ge=0)
+    # A client can recognise its last acknowledged write after a lost response.
+    # This is not authority to change a revision or replay a finalisation.
+    save_id: str = Field("", pattern=r"^([0-9a-f]{32})?$")
     participants: str = ""
     phase: str = ""
     summary: str = ""
@@ -54,20 +58,58 @@ class Report(Form):
     photos: list[site_photos.Photo] = Field(default_factory=list, max_length=12)
 
 
-async def previous(db, visit):
-    query = {"owner_id": visit["owner_id"], "project_id": visit["project_id"],
-             "site.final": True, "id": {"$ne": visit["id"]}}
-    issues, closed = {}, set()
-    async for row in db.meetings.find(query, {"site.points": 1, "site.checks": 1, "site.follow": 1, "id": 1, "date": 1}):
+async def register(db, project_id, owner_id, visit=None):
+    """Read immutable PV snapshots only. A repeated check is not the same issue.
+
+    The date and the order of validation can differ, including on the same day.
+    Opening events are indexed first to preserve identity across backdated PVs.
+    Never return binary evidence, unvalidated drafts or orphaned follow-ups.
+    """
+    query = {"owner_id": owner_id, "project_id": project_id, "site.final": True}
+    if visit:
+        query.update(id={"$ne": visit["id"]}, date={"$lte": visit["date"]})
+    fields = {"id": 1, "date": 1, "site.points": 1, "site.checks": 1, "site.follow": 1,
+              "site.revision": 1, "site.author": 1, "site.saved_at": 1, "site.header.title": 1,
+              "site.photos.target": 1}
+    issues, reviews = {}, []
+    async for row in db.meetings.find(query, fields).sort([("date", 1), ("site.saved_at", 1), ("id", 1)]):
         saved = row["site"]
-        if row["date"] > visit["date"]:
+        photos = Counter(p["target"] for p in saved.get("photos", []))
+        source = dict(visit_id=row["id"], date=row["date"], title=saved.get("header", {}).get("title"),
+                      revision=saved.get("revision"), author=saved.get("author"), saved_at=saved.get("saved_at"))
+        for _, key, label, english in saved.get("points", []):
+            check = saved.get("checks", {}).get(key, {})
+            if check.get("result") != "issue":
+                continue
+            ref = row["id"] + ":" + key
+            opening = dict(source, status="opened", note=check["note"], photo_count=photos[key])
+            issues[ref] = dict(check, id=ref, label=label, english=english, date=row["date"],
+                               events=[opening], closed=False)
+        for ref, item in saved.get("follow", {}).items():
+            reviews.append((ref, dict(source, status="closed" if item["closed"] else "reviewed",
+                                      note=item["note"], photo_count=photos[ref])))
+    for ref, event in reviews:
+        issue = issues.get(ref)
+        if not issue:
             continue
-        for _, key, label, english in saved["points"]:
-            check = saved["checks"][key]
-            if check["result"] == "issue":
-                issues[row["id"] + ":" + key] = dict(check, label=label, english=english, date=row["date"])
-        closed.update(k for k, item in saved["follow"].items() if item["closed"])
-    return {k: v for k, v in issues.items() if k not in closed}
+        if issue["closed"]:
+            event["status"] = "evidence"
+        elif event["status"] == "closed":
+            issue["closed"] = True
+        issue["events"].append(event)
+    return list(issues.values())
+
+
+async def previous(db, visit):
+    issues = await register(db, visit["project_id"], visit["owner_id"], visit)
+    active = {}
+    for issue in issues:
+        if not issue["closed"]:
+            events = issue.pop("events")
+            if len(events) > 1:
+                issue["last_review"] = events[-1]
+            active[issue["id"]] = issue
+    return active
 
 
 async def snapshot(db, visit):
@@ -158,6 +200,7 @@ async def save(db, visit, body, user):
               "points": points, "specialties": selected, "photos": photos, "revision": body.revision + 1,
               "final": body.finalize, "author": user.get("name") or user["id"], "saved_at": stamp}
     query = {"id": visit["id"], "owner_id": user["id"], "updated_at": visit.get("updated_at"),
+             "site.final": {"$ne": True},
              "site.revision": body.revision if body.revision else {"$exists": False}}
     if len(BSON.encode({**visit, "site": report})) > 15_000_000:
         raise HTTPException(413, "Volume maximal de la visite dépassé")
