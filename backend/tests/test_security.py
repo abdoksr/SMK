@@ -120,3 +120,20 @@ class Security(unittest.TestCase):
             for portal, address, action in (("org", "owner@example.org", "disable"), ("finance", email, "admin")):
                 with self.assertRaises(ValueError):
                     apply(db, portal, address, action, "Test", secrets.token_urlsafe(16))
+
+    def test_protect_existing_accounts(self):
+        client = AsyncMongoMockClient()
+        primary = "owner@example.org"
+        password = secrets.token_urlsafe(20)
+        with patch.dict(os.environ, SMK_PROTECT_EXISTING_ACCOUNTS="true", FOUNDER_EMAIL=primary,
+                        ADMIN_EMAIL=primary, ADMIN_PASSWORD=secrets.token_urlsafe(20), FOUNDER_PASSWORD=password):
+            def check():
+                asyncio.run(security.check_primary_accounts(client.finance, client.org))
+            check()
+            digest = auth.hash_password(password)
+            asyncio.run(client.org.users.insert_one({"email": primary, "password_hash": digest}))
+            check()
+            for change in (dict(FOUNDER_EMAIL="unrelated@example.org"), dict(FOUNDER_PASSWORD=secrets.token_urlsafe(20))):
+                with patch.dict(os.environ, **change), self.assertRaises(RuntimeError):
+                    check()
+            self.assertEqual(asyncio.run(client.org.users.find_one({}))["password_hash"], digest)

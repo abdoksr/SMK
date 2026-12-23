@@ -3,13 +3,16 @@ services:
   - type: web
     name: smk-backend
     runtime: docker
-    autoDeploy: false
+    branch: feature/smk-v2
+    autoDeployTrigger: 'off'
     healthCheckPath: /api/health
     plan: free
     rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
     envVars:
+      - key: SMK_PROTECT_EXISTING_ACCOUNTS
+        value: "true"
       # Shared Mongo cluster, two logical databases
       - key: MONGO_URL
         sync: false
@@ -24,7 +27,7 @@ services:
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD
-        sync: false
+        generateValue: true
 
       # Organisation module (architecte)
       - key: JWT_SECRET_ORG
@@ -32,7 +35,7 @@ services:
       - key: FOUNDER_EMAIL
         sync: false
       - key: FOUNDER_PASSWORD
-        sync: false
+        generateValue: true
       - key: FOUNDER_NAME
         sync: false
 
@@ -44,7 +47,8 @@ services:
   - type: web
     name: smk-frontend
     runtime: static
-    autoDeploy: false
+    branch: feature/smk-v2
+    autoDeployTrigger: 'off'
     rootDir: frontend
     buildCommand: yarn install && yarn build
     staticPublishPath: build

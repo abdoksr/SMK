@@ -33,6 +33,22 @@ def validate_config():
             raise RuntimeError("Invalid frontend origin")
 
 
+async def check_primary_accounts(finance, org):
+    """Prevent a fresh deployment from silently replacing existing credentials."""
+    if os.getenv("SMK_PROTECT_EXISTING_ACCOUNTS") != "true":
+        return
+    import bcrypt
+    for db, prefix in ((finance, "ADMIN"), (org, "FOUNDER")):
+        address = os.environ[prefix + "_EMAIL"].strip().lower()
+        primary = await db.users.find_one({"email": address})
+        if primary is None:
+            if await db.users.find_one({}, {"_id": 1}):
+                raise RuntimeError("Check existing account for " + prefix + "_EMAIL")
+            continue
+        if not bcrypt.checkpw(os.environ[prefix + "_PASSWORD"].encode(), primary["password_hash"].encode()):
+            raise RuntimeError("Existing account protected. Check " + prefix + "_PASSWORD")
+
+
 async def indexes(db):
     for name in ("auth_sessions", "login_attempts"):
         await db[name].create_index("expires", expireAfterSeconds=0)

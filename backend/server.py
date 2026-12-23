@@ -8,7 +8,7 @@ load_dotenv(ROOT_DIR / ".env")
 from fastapi import FastAPI, HTTPException
 from starlette.middleware.cors import CORSMiddleware
 import logging
-from studio_security import validate_config
+from studio_security import validate_config, check_primary_accounts
 import shutil
 from db import client
 
@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 @app.on_event("startup")
 async def startup():
     validate_config()
+    await check_primary_accounts(client[os.environ["DB_NAME"]], client[os.environ["DB_NAME_ORG"]])
     await seed_admin()
     logger.info("Finance admin seeded")
     await init_org()
