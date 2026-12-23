@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
@@ -31,19 +31,29 @@ export default function Notes({ embeddedProjectId }) {
   };
   const togglePin = async (note) => { await api.put(`/notes/${note.id}`, { pinned: !note.pinned }); refetch(); };
   const del = async (id) => { await api.delete(`/notes/${id}`); refetch(); toast.success(t("deleted")); };
-  const toTask = async (note) => {
-    await api.post(`/notes/${note.id}/convert-to-task`);
-    qc.invalidateQueries({ queryKey: ["tasks"] }); toast.success(t("convert_to_task") + " ✓");
+  const running = useRef(new Set());
+  const [busy, setBusy] = useState([]);
+  // Ignore repeated clicks while a conversion is in flight; the server deduplicates retries.
+  const convert = (kind, key, msg) => async (note) => {
+    const id = `${kind}-${note.id}`;
+    if (running.current.has(id)) return;
+    running.current.add(id); setBusy([...running.current]);
+    try {
+      await api.post(`/notes/${note.id}/convert-to-${kind}`);
+      qc.invalidateQueries({ queryKey: [key] }); toast.success(t(msg) + " ✓");
+    } catch (e) {
+      toast.error(apiError(e.response?.data?.detail));
+    } finally {
+      running.current.delete(id); setBusy([...running.current]);
+    }
   };
-  const toDecision = async (note) => {
-    await api.post(`/notes/${note.id}/convert-to-decision`);
-    qc.invalidateQueries({ queryKey: ["decisions"] }); toast.success(t("convert_to_decision") + " ✓");
-  };
+  const toTask = convert("task", "tasks", "convert_to_task");
+  const toDecision = convert("decision", "decisions", "convert_to_decision");
 
   const pinned = notes.filter((n) => n.pinned);
   const rest = notes.filter((n) => !n.pinned);
 
-  const cardProps = { onTogglePin: togglePin, onConvertTask: toTask, onConvertDecision: toDecision, onDelete: del };
+  const cardProps = { busy, onTogglePin: togglePin, onConvertTask: toTask, onConvertDecision: toDecision, onDelete: del };
 
   return (
     <div className={embeddedProjectId ? "" : "mx-auto max-w-4xl"}>
