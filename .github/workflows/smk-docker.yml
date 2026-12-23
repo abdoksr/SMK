@@ -1,0 +1,17 @@
+name: SMK Docker verification
+on:
+  push:
+    branches: [feature/smk-v2]
+    paths: ['backend/**', 'scripts/docker-smoke.sh', 'scripts/probe.py', '.github/workflows/smk-docker.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/docker-smoke.sh
