@@ -1,3 +1,4 @@
+import Ledger from "@/org/components/Ledger";
 import Contracts from "@/org/components/Contracts";
 import { TaskEditor } from "@/org/components/TaskEditor";
 import { ProjectEditor, Delivery } from "@/org/components/ProjectEditor";
@@ -21,7 +22,7 @@ import { PROJECT_STATUSES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, ListChecks, Archive, MapPin, User } from "lucide-react";
 
-const ACTIVE_TABS = ["overview", "steps", "tasks", "contracts", "documents", "visits", "meetings", "decisions", "notes"];
+const ACTIVE_TABS = ["overview", "steps", "tasks", "contracts", "finance", "documents", "visits", "meetings", "decisions", "notes"];
 
 export default function ProjectDetail() {
   const { id } = useParams();
@@ -145,7 +146,7 @@ export default function ProjectDetail() {
           <button key={tb} data-testid={`tab-${tb}`} onClick={() => setTab(tb)}
             className="relative px-4 py-2.5 text-sm font-medium transition-colors"
             style={{ color: tab === tb ? "var(--org-accent)" : "var(--ink-muted)", borderBottom: tab === tb ? "2px solid var(--org-accent)" : "2px solid transparent" }}>
-            {t(tb)}
+            {tb === "finance" ? "Finance" : t(tb)}
           </button>
         ))}
       </div>
@@ -223,6 +224,7 @@ export default function ProjectDetail() {
         </div>
       )}
 
+      {tab === "finance" && <Ledger id={id} />}
       {tab === "contracts" && <><Contracts id={id} /><Documents contractsOnly embeddedProjectId={id} /></>}
       {tab === "visits" && <Meetings visitsOnly embeddedProjectId={id} />}
       {tab === "documents" && <Documents embeddedProjectId={id} />}

@@ -39,5 +39,5 @@ export default function Factures() {
 
   return <CrudManager title="Factures" subtitle="Statut et retards calculés automatiquement — FA-AAAA-001" endpoint="/factures"
     testid="factures" columns={columns} fields={fields}
-    initialValues={{ type_facture: "Facture unique", tva_pct: 20 }} />;
+    initialValues={{ project_id: new URLSearchParams(window.location.search).get("project") || "", type_facture: "Facture unique", tva_pct: 20 }} />;
 }

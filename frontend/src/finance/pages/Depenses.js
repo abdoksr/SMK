@@ -31,5 +31,5 @@ export default function Depenses() {
 
   return <CrudManager title="Dépenses" subtitle="Charges et décaissements du cabinet" endpoint="/depenses"
     testid="depenses" columns={columns} fields={fields}
-    initialValues={{ categorie: "Fournisseurs", tva_pct: 20, mode_paiement: "Virement", statut_paiement: "Payée" }} />;
+    initialValues={{ project_id: new URLSearchParams(window.location.search).get("project") || "", categorie: "Fournisseurs", tva_pct: 20, mode_paiement: "Virement", statut_paiement: "Payée" }} />;
 }

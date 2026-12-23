@@ -51,3 +51,24 @@ class Studio(unittest.TestCase):
         self.assertFalse(self.c.get(path).json()["versions"][0]["events"])
         self.user["email"] = "other@example.org"
         self.assertEqual(self.c.get(path+"/1/pdf").status_code, 403)
+
+    def test_ledger(self):
+        import asyncio
+        async def data():
+            db = org.finance_db
+            pid = str((await db.projects.find_one({}))["_id"])
+            inv = await db.factures.insert_one(dict(project_id=pid, montant_ht=100, tva_pct=5,
+                                                  date_emission="2026-01-01", numero="test"))
+            await db.paiements.insert_one(dict(date="2026-02-02", facture_id=str(inv.inserted_id), montant=34.55))
+            for status, project in [("Payée", pid), ("Impayée", pid), ("Payée", "unrelated")]:
+                await db.depenses.insert_one(dict(date="2026-02-01", project_id=project, montant_ht=10,
+                    tva_pct=10, categorie="Test", statut_paiement=status))
+        asyncio.run(data())
+        path = self.p + "/ledger"
+        result = self.c.get(path+"?month=2026-02").json()
+        self.assertEqual([result[k] for k in ("billed", "received", "paid", "unpaid", "net", "outstanding")],
+                         [0, 34.55, 11, 11, 23.55, 70.45])
+        self.assertEqual(self.c.get(path).json()["billed"], 105)
+        self.assertEqual(self.c.get(path+"?month=2026-13").status_code, 422)
+        self.user["email"] = "other@example.org"
+        self.assertEqual(self.c.get(path).status_code, 403)

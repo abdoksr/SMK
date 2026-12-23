@@ -130,7 +130,7 @@ export default function Paiements() {
         </TabsList>
         <TabsContent value="paiements" className="mt-6">
           <CrudManager title="Paiements reçus" endpoint="/paiements" testid="paiements"
-            columns={columns} fields={fields} initialValues={{ mode_paiement: "Virement" }} />
+            columns={columns} fields={fields} initialValues={{ facture_id: new URLSearchParams(window.location.search).get("invoice") || "", mode_paiement: "Virement" }} />
         </TabsContent>
         <TabsContent value="relances" className="mt-6"><Relances /></TabsContent>
         <TabsContent value="echeancier" className="mt-6"><Echeancier /></TabsContent>

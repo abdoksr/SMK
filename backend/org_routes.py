@@ -1436,3 +1436,14 @@ async def contract_mark(pid: str, version: int, state: str, user: dict = Depends
     if not result.matched_count:
         raise HTTPException(409, "Statut déjà enregistré ou version introuvable")
     return {"ok": True}
+
+
+import studio_finance
+from fastapi import Query
+
+
+@org_router.get("/projects/{pid}/ledger")
+async def project_ledger(pid: str, month: str = Query("", pattern=r"^(?:[0-9]{4}-(?:0[1-9]|1[0-2]))?$"),
+                         user: dict = Depends(get_current_user)):
+    await get_project(pid, user)
+    return await studio_finance.ledger(finance_db, user, pid, month)
