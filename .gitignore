@@ -65,6 +65,9 @@ Thumbs.db
 *.pem
 *.key
 *.p12
+*.env
+credentials.json
+.credentials
 
 # Local agent traces and test credentials (kept in preview, never sent)
 memory/test_credentials.md
