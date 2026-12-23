@@ -83,7 +83,9 @@ test("les balises, champs absents et valeurs figées sont distingués, le scan e
   expect(api.post).not.toHaveBeenCalled();
 });
 
-test("un gabarit existant est réutilisable même si une balise facultative est vide", async () => {
+test.each([true, false])("réutilisation du gabarit avec lecteur PDF intégré = %s", async enabled => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, "pdfViewerEnabled");
+  Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: enabled });
   fixture["/projects/villa/contracts"].template = true;
   api.post.mockResolvedValueOnce({ data: { version: 2, ready: true, used: ["client"], unused: ["titre_foncier"],
     values: { client: "Client A" }, docx: "YQ==", pdf: "Yg==", ticket: "preview", expires: Date.now() / 1000 + 900 } });
@@ -97,6 +99,8 @@ test("un gabarit existant est réutilisable même si une balise facultative est 
   expect(api.post).toHaveBeenCalledWith("/projects/villa/contracts/preview", null, expect.any(Object));
   expect(find("confirm-contract").disabled).toBe(true);
   expect(find("contract-preview-pdf").download).toEqual("SMK-APERCU-V2.pdf");
+  expect(!!host.querySelector("iframe")).toBe(enabled);
+  expect(!!find("contract-download-help")).toBe(!enabled);
   await click("accept-contract");
   api.post.mockResolvedValueOnce({ data: { version: 2 } });
   await click("confirm-contract");
@@ -104,6 +108,8 @@ test("un gabarit existant est réutilisable même si une balise facultative est 
     { version: 2, ticket: "preview", confirmed: true, docx: "YQ==", pdf: "Yg==", source: "" });
   expect(find("contract-review")).toBeNull();
   window.URL = original;
+  if (previous) Object.defineProperty(navigator, "pdfViewerEnabled", previous);
+  else delete navigator.pdfViewerEnabled;
 });
 
 test("un refus du serveur masque les valeurs de fusion et les actions", async () => {

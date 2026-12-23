@@ -159,6 +159,8 @@ def exercise(page, org_pw, finance_pw, team_pw):
             page.screenshot(path=str(Path(os.environ["SMK_TEST_SCREENSHOTS"]) / (key + ".png")))
 
     page.goto(WEB + "/org/projects")
+    assert not page.evaluate("Boolean(window.posthog)")
+    assert page.locator('meta[name="referrer"]').get_attribute("content") == "no-referrer"
     login(org_pw)
     find("new-project-btn").click()
     find("project-name-input").fill("Villa Atlas · Essai")

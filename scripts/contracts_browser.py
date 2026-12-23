@@ -1,5 +1,7 @@
 """Exercise the two-step contract workflow on the local disposable studio."""
 from io import BytesIO
+import shutil
+import subprocess
 
 from docx import Document
 from playwright.sync_api import expect
@@ -27,9 +29,16 @@ def exercise_contract_preview(page, download, screenshot, version, template=None
     find("generate-contract").click()
     expect(find("contract-preview-docx")).to_be_visible(timeout=55000)
     expect(saved).to_have_count(0)
+    if not page.evaluate("navigator.pdfViewerEnabled === true"):
+        expect(find("contract-download-help")).to_be_visible()
+        expect(review.locator("iframe")).to_have_count(0)
     expect(find("confirm-contract")).to_be_disabled()
     expected = {fmt: download(find("contract-preview-" + fmt)) for fmt in ("docx", "pdf")}
     assert expected["pdf"].startswith(b"%PDF") and "Client fictif" in Document(BytesIO(expected["docx"])).paragraphs[0].text
+    if shutil.which("pdftotext"):
+        rendered = subprocess.run(["pdftotext", "-", "-"], input=expected["pdf"], capture_output=True,
+                                  check=True, timeout=10).stdout.decode("utf-8")
+        assert all(field in rendered for field in ("Client fictif", "Adresse fictive", "TF-ESSAI", "5000.00"))
     if template:
         review.scroll_into_view_if_needed()
         screenshot("contract-preview")

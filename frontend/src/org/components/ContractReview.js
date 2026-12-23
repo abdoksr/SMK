@@ -24,8 +24,13 @@ function PreviewFiles({ preview, tr }) {
           <Download size={15} />{tr("Aperçu", "Preview")} {fmt === "pdf" ? "PDF" : "Word"}
         </a>)}
     </div>
-    <iframe title={tr("Aperçu du contrat PDF", "Agreement PDF preview")} className="h-[55vh] w-full rounded-lg border"
-      src={files.pdf} referrerPolicy="no-referrer" />
+    {navigator.pdfViewerEnabled === true
+      ? <iframe title={tr("Aperçu du contrat PDF", "Agreement PDF preview")} className="h-[55vh] w-full rounded-lg border"
+          src={files.pdf} referrerPolicy="no-referrer" />
+      : <p data-testid="contract-download-help" className="text-sm" style={{ color: "var(--ink-muted)" }}>
+          {tr("Sélectionnez « Aperçu PDF » puis ouvrez le fichier téléchargé pour vérifier la mise en page avant de confirmer.",
+            "Select “Preview PDF” and open the downloaded file to check the layout before confirming.")}
+        </p>}
   </>;
 }
 
