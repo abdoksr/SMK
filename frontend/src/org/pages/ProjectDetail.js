@@ -1,3 +1,4 @@
+import Contracts from "@/org/components/Contracts";
 import { TaskEditor } from "@/org/components/TaskEditor";
 import { ProjectEditor, Delivery } from "@/org/components/ProjectEditor";
 import { useState } from "react";
@@ -222,7 +223,7 @@ export default function ProjectDetail() {
         </div>
       )}
 
-      {tab === "contracts" && <Documents contractsOnly embeddedProjectId={id} />}
+      {tab === "contracts" && <><Contracts id={id} /><Documents contractsOnly embeddedProjectId={id} /></>}
       {tab === "visits" && <Meetings visitsOnly embeddedProjectId={id} />}
       {tab === "documents" && <Documents embeddedProjectId={id} />}
       {tab === "meetings" && <Meetings embeddedProjectId={id} />}

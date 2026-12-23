@@ -1386,3 +1386,53 @@ async def init_org():
 @org_router.get("/")
 async def org_root():
     return {"message": "SMK Organisation API"}
+
+
+# Contract bytes never enter list responses.
+import contracts
+
+
+@org_router.get("/projects/{pid}/contracts")
+async def contract_list(pid: str, user: dict = Depends(get_current_user)):
+    q = contracts.scope(user, pid)
+    await get_project(pid, user)
+    rows = db.contracts.find(q, {"_id": 0, "pdf": 0, "docx": 0}).sort("version", -1)
+    return {"versions": await rows.to_list(None), "fields": list(contracts.FIELDS),
+            "template": bool(await db.contract_templates.find_one({"_id": user["id"]}, {"_id": 1}))}
+
+
+@org_router.post("/projects/{pid}/contracts")
+async def contract_create(pid: str, request: Request, user: dict = Depends(get_current_user)):
+    contracts.scope(user, pid)
+    project = await get_project(pid, user)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 5_000_000:
+            raise HTTPException(413, "Gabarit limité à 5 Mo")
+        data.extend(chunk)
+    return await contracts.generate(db, project, user, bytes(data))
+
+
+@org_router.get("/projects/{pid}/contracts/{version}/{fmt}")
+async def contract_download(pid: str, version: int, fmt: str, user: dict = Depends(get_current_user)):
+    if fmt not in ("docx", "pdf"):
+        raise HTTPException(404)
+    item = await db.contracts.find_one(dict(contracts.scope(user, pid), version=version), {fmt: 1})
+    if not item:
+        raise HTTPException(404)
+    return Response(item[fmt], media_type="application/pdf" if fmt == "pdf" else
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="SMK-V{version}.{fmt}"',
+                             "Cache-Control": "private, no-store"})
+
+
+@org_router.post("/projects/{pid}/contracts/{version}/{state}")
+async def contract_mark(pid: str, version: int, state: str, user: dict = Depends(get_current_user)):
+    if state not in contracts.STATES:
+        raise HTTPException(422)
+    query = dict(contracts.scope(user, pid), version=version)
+    result = await db.contracts.update_one({**query, "events.state": {"$ne": state}},
+        {"$push": {"events": {"state": state, "at": now_iso(), "by": user["id"]}}})
+    if not result.matched_count:
+        raise HTTPException(409, "Statut déjà enregistré ou version introuvable")
+    return {"ok": True}
