@@ -9,6 +9,8 @@ import uuid
 import os
 import logging
 import bcrypt
+import hashlib
+from pymongo.errors import DuplicateKeyError
 import studio_security as security
 import contracts
 import studio_finance
@@ -752,7 +754,34 @@ async def dashboard(user: dict = Depends(get_current_user)):
 # PHASE 2 — Contacts, Documents, Meetings, Decisions, Notes
 # ==================================================================
 def strip_none(model: BaseModel) -> dict:
-    return {k: v for k, v in model.model_dump().items() if v is not None}
+    # Only fields sent by the client; model defaults never overwrite stored values.
+    return {k: v for k, v in model.model_dump(exclude_unset=True).items() if v is not None}
+
+
+def source_key(owner_id, *parts) -> str:
+    return ":".join([owner_id, *map(str, parts)])
+
+
+def text_hash(text) -> str:
+    return hashlib.sha256((text or "").encode()).hexdigest()[:16]
+
+
+async def convert_once(collection, key, doc):
+    """Insert doc once per source key; concurrent or repeated calls get the first one."""
+    found = await collection.find_one({"source_key": key, "owner_id": doc["owner_id"]}, {"_id": 0})
+    if found:
+        return found, True
+    doc["source_key"] = key
+    try:
+        await collection.insert_one(doc)
+    except DuplicateKeyError:
+        return await collection.find_one({"source_key": key, "owner_id": doc["owner_id"]}, {"_id": 0}), True
+    return clean(doc), False
+
+
+async def conversion_indexes(database):
+    for name in ("tasks", "decisions"):
+        await database[name].create_index("source_key", unique=True, sparse=True)
 
 
 # ------------------------------------------------------------------ contacts
@@ -1028,11 +1057,22 @@ async def update_meeting(mid: str, body: MeetingUpdate, user: dict = Depends(get
             key in updates and updates[key] != original.get(key) for key in ("project_id", "date", "type")
         ):
             raise HTTPException(409, "Visite verrouillée")
+    if "actions" in updates:
+        updates["actions"] = keep_conversions(updates["actions"], original.get("actions") or [])
     updates["updated_at"] = now_iso()
     res = await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": updates})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
     return await get_meeting(mid, user)
+
+
+def keep_conversions(actions, previous):
+    # A stale client list must not erase a task link already recorded on the server.
+    for i, action in enumerate(actions):
+        old = previous[i] if i < len(previous) else {}
+        if old.get("converted_to_task_id") and old.get("text") == action.get("text"):
+            action["converted_to_task_id"] = old["converted_to_task_id"]
+    return actions
 
 
 @org_router.delete("/meetings/{mid}")
@@ -1063,18 +1103,19 @@ async def meeting_action_to_task(mid: str, action_index: int, user: dict = Depen
         if existing:
             return {"ok": True, "task_id": existing_id, "already_converted": True,
                     "meeting": await get_meeting(mid, user)}
-    tid = new_id()
-    await db.tasks.insert_one({
-        "id": tid, "owner_id": user["id"], "title": action.get("text", "Action"),
+    text = action.get("text", "Action")
+    task, again = await convert_once(db.tasks, source_key(user["id"], "meeting-action", mid, action_index, text_hash(text)), {
+        "id": new_id(), "owner_id": user["id"], "title": text,
         "description": None, "project_id": m.get("project_id"), "step_id": None,
         "priority": "normale", "status": "a_faire", "start_date": None, "due_date": None,
         "estimated_duration_minutes": None, "subtasks": [], "checklist": [],
         "reminder_at": None, "notes": f"Issue de la réunion: {m.get('title')}",
         "responsible_id": user["id"], "created_at": now_iso(), "updated_at": now_iso(),
     })
-    actions[action_index]["converted_to_task_id"] = tid
-    await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": {"actions": actions, "updated_at": now_iso()}})
-    return {"ok": True, "task_id": tid, "meeting": await get_meeting(mid, user)}
+    await db.meetings.update_one(
+        {"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}, f"actions.{action_index}.text": action.get("text")},
+        {"$set": {f"actions.{action_index}.converted_to_task_id": task["id"], "updated_at": now_iso()}})
+    return {"ok": True, "task_id": task["id"], "already_converted": again, "meeting": await get_meeting(mid, user)}
 
 
 @org_router.post("/meetings/{mid}/convert-decision")
@@ -1085,16 +1126,15 @@ async def meeting_to_decision(mid: str, user: dict = Depends(get_current_user)):
     text = (m.get("decisions_text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Aucune décision à enregistrer")
-    doc = {
+    doc, again = await convert_once(db.decisions, source_key(user["id"], "meeting-decision", mid, text_hash(text)), {
         "id": new_id(), "owner_id": user["id"], "title": text[:80],
         "description": text, "project_id": m.get("project_id"), "step_id": None,
         "date": m.get("date") or date.today().isoformat(),
         "origin": f"Réunion: {m.get('title')}", "meeting_id": mid,
         "justification": None, "impact": None, "document_id": None,
         "notes": None, "created_at": now_iso(),
-    }
-    await db.decisions.insert_one(doc)
-    return clean(doc)
+    })
+    return {**doc, "already_converted": again}
 
 
 # ------------------------------------------------------------------ decisions
@@ -1188,7 +1228,7 @@ async def create_note(body: NoteBody, user: dict = Depends(get_current_user)):
 
 @org_router.put("/notes/{nid}")
 async def update_note(nid: str, body: NoteBody, user: dict = Depends(get_current_user)):
-    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    updates = strip_none(body)
     updates["updated_at"] = now_iso()
     res = await db.notes.update_one({"id": nid, "owner_id": user["id"]}, {"$set": updates})
     if res.matched_count == 0:
@@ -1210,16 +1250,15 @@ async def note_to_task(nid: str, user: dict = Depends(get_current_user)):
     if not n:
         raise HTTPException(status_code=404, detail="Note introuvable")
     title = (n.get("title") or n.get("content") or "Note")[:120]
-    tid = new_id()
-    await db.tasks.insert_one({
-        "id": tid, "owner_id": user["id"], "title": title, "description": n.get("content"),
+    task, again = await convert_once(db.tasks, source_key(user["id"], "note-task", nid, text_hash(title + "|" + (n.get("content") or ""))), {
+        "id": new_id(), "owner_id": user["id"], "title": title, "description": n.get("content"),
         "project_id": n.get("project_id"), "step_id": None, "priority": "normale",
         "status": "a_faire", "start_date": None, "due_date": None,
         "estimated_duration_minutes": None, "subtasks": [], "checklist": [],
         "reminder_at": None, "notes": None, "responsible_id": user["id"],
         "created_at": now_iso(), "updated_at": now_iso(),
     })
-    return {"ok": True, "task_id": tid}
+    return {"ok": True, "task_id": task["id"], "already_converted": again}
 
 
 @org_router.post("/notes/{nid}/convert-to-decision")
@@ -1227,16 +1266,16 @@ async def note_to_decision(nid: str, user: dict = Depends(get_current_user)):
     n = await db.notes.find_one({"id": nid, "owner_id": user["id"]})
     if not n:
         raise HTTPException(status_code=404, detail="Note introuvable")
-    doc = {
+    title = (n.get("title") or n.get("content") or "Décision")[:80]
+    doc, again = await convert_once(db.decisions, source_key(user["id"], "note-decision", nid, text_hash(title + "|" + (n.get("content") or ""))), {
         "id": new_id(), "owner_id": user["id"],
-        "title": (n.get("title") or n.get("content") or "Décision")[:80],
+        "title": title,
         "description": n.get("content"), "project_id": n.get("project_id"), "step_id": None,
         "date": date.today().isoformat(), "origin": "Note", "meeting_id": None,
         "justification": None, "impact": None, "document_id": None, "notes": None,
         "created_at": now_iso(),
-    }
-    await db.decisions.insert_one(doc)
-    return {"ok": True, "decision_id": doc["id"]}
+    })
+    return {"ok": True, "decision_id": doc["id"], "already_converted": again}
 
 
 # ------------------------------------------------------------------ seed
@@ -1375,6 +1414,7 @@ async def init_org():
     await db.tasks.create_index("owner_id")
     await db.meetings.create_index([("owner_id", 1), ("project_id", 1), ("site.final", 1)])
     await db.project_steps.create_index([("project_id", 1), ("order", 1)])
+    await conversion_indexes(db)
     await seed()
 
 
