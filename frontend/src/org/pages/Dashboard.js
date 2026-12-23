@@ -1,3 +1,4 @@
+import Direction from "@/org/components/Direction";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import api from "@/org/lib/api";
@@ -59,6 +60,7 @@ export default function Dashboard() {
           ))}
         </div>
       )}
+      <Direction />
     </div>
   );
 }

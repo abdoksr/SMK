@@ -1462,3 +1462,34 @@ async def read_reminder(key: str, user: dict = Depends(get_current_user)):
         raise HTTPException(404, "Rappel indisponible")
     await db.read_alerts.update_one({"_id": key}, {"$setOnInsert": {"owner_id": user["id"], "at": now_iso()}}, upsert=True)
     return {"ok": True}
+
+
+@org_router.get("/direction")
+async def direction(month: str = Query(..., pattern=r"^[0-9]{4}-(?:0[1-9]|1[0-2])$"),
+                    user: dict = Depends(get_current_user)):
+    if not os.getenv("FOUNDER_EMAIL") or user.get("email", "").lower() != os.environ["FOUNDER_EMAIL"].strip().lower():
+        raise HTTPException(403, "Accès direction requis")
+    scope = {"owner_id": user["id"]}
+    projects = {}
+    async for project in db.projects.find({**scope, "status": {"$ne": "archive"}},
+                                          {"id": 1, "name": 1, "mission_lead": 1, "target_date": 1, "status": 1}):
+        projects[project["id"]] = dict(clean(project), tasks=0, done=0, late=0, issues=0, contract=None)
+    today = studio_today().isoformat()
+    async for task in db.tasks.find({**scope, "status": {"$ne": "annulee"}},
+                                    {"project_id": 1, "status": 1, "due_date": 1}):
+        row = projects.get(task.get("project_id"))
+        if row:
+            row["tasks"] += 1
+            if task.get("status") == "terminee":
+                row["done"] += 1
+            elif task.get("due_date") and task["due_date"] < today:
+                row["late"] += 1
+    async for version in db.contracts.find(scope, {"project_id": 1, "events": 1, "version": 1}).sort("version", -1):
+        row = projects.get(version["project_id"])
+        if row and row["contract"] is None:
+            row["contract"] = {"version": version["version"], "states": [e["state"] for e in version["events"]]}
+    for event in await agenda.events(db, user["id"]):
+        if event["kind"] == "issue" and event["project_id"] in projects:
+            projects[event["project_id"]]["issues"] += 1
+    summary = await studio_finance.ledger(finance_db, user, month=month) if project_sync.enabled(user) else None
+    return {"finance": summary, "projects": sorted(projects.values(), key=lambda p: p.get("target_date") or "9999")}

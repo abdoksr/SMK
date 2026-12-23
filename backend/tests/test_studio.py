@@ -89,3 +89,16 @@ class Studio(unittest.TestCase):
         self.assertFalse(self.c.get("agenda").json()[0]["pending"])
         self.c.put("tasks/" + task["id"], json={"status": "terminee"})
         self.assertEqual(len(self.c.get("agenda").json()), 1)
+
+    def test_direction(self):
+        path = "direction?month=2026-02"
+        for status in ["terminee", "annulee", "a_faire"]:
+            self.c.post("tasks", json=dict(title="Plan", status=status, project_id=self.pid, due_date="2020-01-01"))
+        data = self.c.get(path).json()
+        p, = data["projects"]
+        self.assertEqual((p["tasks"], p["done"], p["late"]), (2, 1, 1))
+        self.assertEqual(data["finance"]["net"], 0)
+        with patch.dict(os.environ, ADMIN_EMAIL=""):
+            self.assertIsNone(self.c.get(path).json()["finance"])
+        self.user["email"] = "other@example.org"
+        self.assertEqual(self.c.get(path).status_code, 403)
