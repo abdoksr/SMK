@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
+import { BillingScope } from "@/finance/components/BillingScope";
+import { useProjectScope } from "@/finance/components/ProjectScope";
+import { QuoteNumber } from "@/finance/components/BillingDocuments";
 import { CrudManager } from "@/finance/components/CrudManager";
 import { useRefData } from "@/finance/hooks/useRefData";
 import { StatusBadge } from "@/finance/components/StatusBadge";
@@ -19,7 +21,7 @@ export default function Devis() {
   const taux = decided > 0 ? Math.round((accepted / decided) * 100) : 0;
 
   const columns = [
-    { key: "numero", label: "N° Devis", render: (r) => <span className="font-medium text-[#451119]">{r.numero}</span> },
+    { key: "numero", label: "N° Devis", render: (r) => <QuoteNumber row={r} /> },
     { key: "date", label: "Date", render: (r) => formatDate(r.date) },
     { key: "client_nom", label: "Client" },
     { key: "project_nom", label: "Projet" },
@@ -34,15 +36,15 @@ export default function Devis() {
     { name: "statut", label: "Statut", type: "select", options: STATUTS_DEVIS, colSpan: 1 },
     { name: "client_id", label: "Client", type: "select", options: clientOptions, required: true, colSpan: 2 },
     { name: "project_id", label: "Projet", type: "select", options: projectOptions, colSpan: 2 },
-    { name: "objet", label: "Objet", type: "text", colSpan: 2 },
-    { name: "montant_ht", label: "Montant HT (DH)", type: "number", step: "0.01", colSpan: 1 },
-    { name: "tva_pct", label: "TVA (%)", type: "number", step: "0.01", colSpan: 1 },
+    { name: "objet", label: "Objet", type: "text", maxLength: 4000, colSpan: 2 },
+    { name: "montant_ht", label: "Montant HT (DH)", type: "number", min: 0, step: "0.01", colSpan: 1 },
+    { name: "tva_pct", label: "TVA (%)", type: "number", min: 0, step: "0.01", colSpan: 1 },
     { name: "date_reponse", label: "Date de réponse", type: "date", colSpan: 2 },
   ];
 
   return (
     <div className="space-y-6">
-      <ProjectScope scope={scope} />
+      <BillingScope scope={scope} />
       <Card data-testid="devis-transformation" className="border-l-4 border-l-[#A57945] bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center gap-8">
           <div>
@@ -57,6 +59,8 @@ export default function Devis() {
       </Card>
 
       <CrudManager title="Devis" subtitle="Numérotation automatique DEV-AAAA-001" endpoint="/devis"
+        canModify={row => !row.facture_id} canDelete={row => !row.facture_id}
+        checkForm={form => form.date_reponse && form.date_reponse < form.date ? "La réponse précède le devis." : ""}
         testid="devis" filterRow={scope.matches} disableCreate={scope.unavailable} columns={columns} fields={fields}
         initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, statut: "En attente", tva_pct: 20 }} />
     </div>

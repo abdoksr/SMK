@@ -10,7 +10,8 @@ import io
 
 from db import db, serialize_list
 from auth import get_current_user
-from routes import compute_tva, _num, _enrich_factures, _enrich_projects, _enrich_invest, get_settings
+from money import compute_tva, money
+from routes import _num, _enrich_factures, _enrich_projects, _enrich_invest, get_settings
 from config import COMPANY_NAME
 
 analytics_router = APIRouter(prefix="/api", tags=["analytics"])
@@ -35,22 +36,59 @@ def _year_of(s):
         return None
 
 
+def _category(row):
+    raw = row.get("categorie")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else "Sans catégorie"
+
+
+def _report_amount(value, *, rate=False):
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError
+        return amount if rate else money(amount)
+    except (ValueError, ArithmeticError):
+        raise HTTPException(422, "Vérifiez les montants et la TVA dans Finance.") from None
+
+
+def _report_cost(item):
+    """Use the invoice-by-invoice VAT rounding applied by the Finance portal."""
+    ht = _report_amount(item.get("montant_ht"))
+    tax = _report_amount(item.get("tva_pct", 20), rate=True)
+    return ht, money(compute_tva(ht, tax)[1])
+
+
 async def _load_all():
-    factures = await _enrich_factures(serialize_list(await db.factures.find().to_list(5000)))
-    depenses = serialize_list(await db.depenses.find().to_list(5000))
+    """Aggregation must include the entire ledger, independent of table page sizes."""
+    factures = serialize_list(await db.factures.find({}, {
+        "numero": 1, "client_id": 1, "project_id": 1, "date_emission": 1,
+        "date_echeance": 1, "montant_ht": 1, "tva_pct": 1,
+    }).to_list(None))
+    depenses = serialize_list(await db.depenses.find({}, {
+        "date": 1, "montant_ht": 1, "tva_pct": 1, "statut_paiement": 1, "categorie": 1, "fournisseur": 1,
+    }).to_list(None))
+    paiements = serialize_list(await db.paiements.find({}, {"facture_id": 1, "montant": 1, "date": 1}).to_list(None))
+    # Normalize only the returned copies of historical entries, never the database.
+    for rows in (factures, depenses):
+        for row in rows:
+            row["montant_ht"] = float(_report_amount(row.get("montant_ht")))
+            row["tva_pct"] = float(_report_amount(row.get("tva_pct", 20), rate=True))
     for d in depenses:
-        d["_ttc"] = compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1]
-        d["_tva"] = compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[0]
-    paiements = serialize_list(await db.paiements.find().to_list(5000))
-    projects = await _enrich_projects(serialize_list(await db.projects.find().to_list(2000)))
-    invest = _enrich_invest(serialize_list(await db.investissements.find().to_list(2000)))
-    return factures, depenses, paiements, projects, invest
+        d["categorie"] = _category(d)
+        d["_tva"], d["_ttc"] = compute_tva(d["montant_ht"], d["tva_pct"])
+    for p in paiements:
+        p["montant"] = float(_report_amount(p.get("montant")))
+    invest = _enrich_invest(serialize_list(await db.investissements.find({}, {
+        "valeur_ht": 1, "duree_annees": 1, "date_acquisition": 1,
+    }).to_list(None)))
+    return await _enrich_factures(factures, paiements), depenses, paiements, invest
 
 
 # ----------------------------- Dashboard -----------------------------
 @analytics_router.get("/dashboard")
 async def dashboard(user=protect):
-    factures, depenses, paiements, projects, invest = await _load_all()
+    factures, depenses, paiements, investments = await _load_all()
+    projects = await _enrich_projects(serialize_list(await db.projects.find().to_list(12)))
     now = date.today()
     year = now.year
     q = (now.month - 1) // 3
@@ -62,14 +100,13 @@ async def dashboard(user=protect):
     ca_trim = sum(fac_ht(f) for f in factures if _year_of(f["date_emission"]) == year and ((_month_of(f["date_emission"]) or 1) - 1) // 3 == q)
     ca_annee = sum(fac_ht(f) for f in factures if _year_of(f["date_emission"]) == year)
     dep_annee = sum(d["_ttc"] for d in depenses if _year_of(d["date"]) == year)
-    dep_ht_annee = sum(_num(d["montant_ht"]) for d in depenses if _year_of(d["date"]) == year)
-    benefice_net = round(ca_annee - dep_ht_annee, 2)
+    benefice_net = float(_annual_result(year, factures, depenses, investments)["resultat_net"])
 
     total_encaisse = sum(_num(p["montant"]) for p in paiements)
     total_dep_payee = sum(d["_ttc"] for d in depenses if d.get("statut_paiement") == "Payée")
     tresorerie = round(total_encaisse - total_dep_payee, 2)
 
-    a_encaisser = round(sum(f["solde_du"] for f in factures if f["solde_du"] > 0.01), 2)
+    a_encaisser = round(sum(f["solde_du"] for f in factures if f["solde_du"] > 0), 2)
     a_payer = round(sum(d["_ttc"] for d in depenses if d.get("statut_paiement") == "Impayée"), 2)
     factures_retard = sum(1 for f in factures if f["en_retard"])
     marge_nette = round((benefice_net / ca_annee * 100.0), 1) if ca_annee > 0 else 0.0
@@ -77,7 +114,7 @@ async def dashboard(user=protect):
     ca_dep = []
     for m in range(1, 13):
         mca = sum(fac_ht(f) for f in factures if _year_of(f["date_emission"]) == year and _month_of(f["date_emission"]) == m)
-        mdep = sum(d["_ttc"] for d in depenses if _year_of(d["date"]) == year and _month_of(d["date"]) == m)
+        mdep = sum(d["montant_ht"] for d in depenses if _year_of(d["date"]) == year and _month_of(d["date"]) == m)
         ca_dep.append({"mois": MONTHS_FR[m - 1], "ca": round(mca, 2), "depenses": round(mdep, 2)})
 
     tres = []
@@ -112,7 +149,7 @@ async def dashboard(user=protect):
 # ----------------------------- Trésorerie -----------------------------
 @analytics_router.get("/tresorerie")
 async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissance_sorties: float = 0.0, user=protect):
-    _, depenses, paiements, _, _ = await _load_all()
+    _, depenses, paiements, _ = await _load_all()
     year = annee or date.today().year
 
     mensuel = []
@@ -160,44 +197,56 @@ async def tresorerie(annee: int = None, croissance_entrees: float = 0.0, croissa
 
 
 # ----------------------------- Comptabilité -----------------------------
+# Preserve the existing management groups. Unmapped categories are shown by
+# name, without assigning accounting codes or assuming tax deductibility.
+_EXTERNAL = {"Fournisseurs", "Logiciels", "Marketing", "Déplacements"}
+
+
+def _annual_result(year, factures, depenses, invest):
+    ca = sum((money(f["montant_ht"]) for f in factures if _year_of(f["date_emission"]) == year), Decimal(0))
+    by_cat = {}
+    for row in depenses:
+        if _year_of(row["date"]) == year:
+            key = _category(row)
+            by_cat[key] = by_cat.get(key, Decimal(0)) + money(row["montant_ht"])
+    total = sum(by_cat.values(), Decimal(0))
+    personnel = by_cat.get("Salaires", Decimal(0))
+    externes = sum((by_cat.get(key, Decimal(0)) for key in _EXTERNAL), Decimal(0))
+    diverses = by_cat.get("Charges diverses", Decimal(0))
+    dotations = sum((money(i["amort_annuel"]) for i in invest
+                     if i["statut"] == "En cours d'amortissement"), Decimal(0))
+    return {
+        "chiffre_affaires": ca, "charges_externes": externes,
+        "charges_personnel": personnel, "charges_diverses": diverses,
+        "charges_autres": total - personnel - externes - diverses,
+        "depenses_par_categorie": [{"categorie": k, "ht": by_cat[k]} for k in sorted(by_cat, key=str.casefold)],
+        "depenses_ht": total, "dotations_amortissements": dotations, "resultat_net": ca - total - dotations,
+    }
+
+
 async def _compute_compta(year):
-    factures, depenses, paiements, _, invest = await _load_all()
+    factures, depenses, paiements, invest = await _load_all()
     recettes = []
     dep_journal = []
     for m in range(1, 13):
-        r = sum(_num(p["montant"]) for p in paiements if _year_of(p["date"]) == year and _month_of(p["date"]) == m)
-        d = sum(x["_ttc"] for x in depenses if _year_of(x["date"]) == year and _month_of(x["date"]) == m)
-        recettes.append({"mois": MONTHS_FR_FULL[m - 1], "montant": round(r, 2)})
-        dep_journal.append({"mois": MONTHS_FR_FULL[m - 1], "montant": round(d, 2)})
+        r = sum(money(p["montant"]) for p in paiements if _year_of(p["date"]) == year and _month_of(p["date"]) == m)
+        d = sum(money(x["_ttc"]) for x in depenses if _year_of(x["date"]) == year and _month_of(x["date"]) == m)
+        recettes.append({"mois": MONTHS_FR_FULL[m - 1], "montant": r})
+        dep_journal.append({"mois": MONTHS_FR_FULL[m - 1], "montant": d})
 
-    ca = sum(_num(f["montant_ht"]) for f in factures if _year_of(f["date_emission"]) == year)
-    by_cat = {}
-    for x in depenses:
-        if _year_of(x["date"]) == year:
-            by_cat[x["categorie"]] = by_cat.get(x["categorie"], 0) + _num(x["montant_ht"])
-    charges_personnel = round(by_cat.get("Salaires", 0), 2)
-    charges_externes = round(sum(v for k, v in by_cat.items() if k in ("Fournisseurs", "Logiciels", "Marketing", "Déplacements")), 2)
-    charges_diverses = round(by_cat.get("Charges diverses", 0), 2)
-    dotations = round(sum(i["amort_annuel"] for i in invest if i["statut"] == "En cours d'amortissement"), 2)
-    resultat = round(ca - charges_externes - charges_personnel - charges_diverses - dotations, 2)
-
-    tresorerie = round(sum(_num(p["montant"]) for p in paiements) - sum(x["_ttc"] for x in depenses if x.get("statut_paiement") == "Payée"), 2)
-    creances = round(sum(f["solde_du"] for f in factures if f["solde_du"] > 0.01), 2)
-    immob_nettes = round(sum(i["vnc"] for i in invest), 2)
-    dettes = round(sum(x["_ttc"] for x in depenses if x.get("statut_paiement") == "Impayée"), 2)
-
+    tresorerie = sum(money(p["montant"]) for p in paiements) - sum(
+        money(x["_ttc"]) for x in depenses if x.get("statut_paiement") == "Payée")
+    creances = sum(money(f["solde_du"]) for f in factures if f["solde_du"] > 0)
+    immob_nettes = sum(money(i["vnc"]) for i in invest)
+    dettes = sum(money(x["_ttc"]) for x in depenses if x.get("statut_paiement") == "Impayée")
+    actif = tresorerie + creances + immob_nettes
     return {
-        "recettes": recettes, "depenses_journal": dep_journal,
-        "resultat": {
-            "chiffre_affaires": round(ca, 2), "charges_externes": charges_externes,
-            "charges_personnel": charges_personnel, "charges_diverses": charges_diverses,
-            "dotations_amortissements": dotations, "resultat_net": resultat,
-        },
+        "annee": year, "recettes": recettes, "depenses_journal": dep_journal,
+        "resultat": _annual_result(year, factures, depenses, invest),
         "bilan": {
             "actif": {"tresorerie": tresorerie, "creances_clients": creances, "immobilisations_nettes": immob_nettes,
-                      "total": round(tresorerie + creances + immob_nettes, 2)},
-            "passif": {"dettes_fournisseurs": dettes, "capitaux_propres_resultat": round(tresorerie + creances + immob_nettes - dettes, 2),
-                       "total": round(tresorerie + creances + immob_nettes, 2)},
+                      "total": actif},
+            "passif": {"dettes_fournisseurs": dettes, "capitaux_propres_resultat": actif - dettes, "total": actif},
         },
     }
 
@@ -209,36 +258,37 @@ async def comptabilite(annee: int = None, user=protect):
 
 # ----------------------------- Fiscalité -----------------------------
 def calc_is(resultat, s):
+    """Use the studio's existing settings and round once, after all brackets."""
+    resultat = money(resultat)
     if resultat <= 0:
-        return 0.0
-    t1 = s["is_tranche1_max"]; t2 = s["is_tranche2_max"]
-    tax = 0.0
-    tax += min(resultat, t1) * s["is_tranche1_taux"] / 100.0
+        return Decimal(0)
+    t1 = money(s["is_tranche1_max"])
+    t2 = money(s["is_tranche2_max"])
+    tax = min(resultat, t1) * Decimal(str(s["is_tranche1_taux"])) / 100
     if resultat > t1:
-        tax += (min(resultat, t2) - t1) * s["is_tranche2_taux"] / 100.0
+        tax += (min(resultat, t2) - t1) * Decimal(str(s["is_tranche2_taux"])) / 100
     if resultat > t2:
-        tax += (resultat - t2) * s["is_tranche3_taux"] / 100.0
-    return round(tax, 2)
+        tax += (resultat - t2) * Decimal(str(s["is_tranche3_taux"])) / 100
+    return money(tax)
 
 
 @analytics_router.get("/fiscalite")
 async def fiscalite(annee: int = None, user=protect):
     year = annee or date.today().year
-    factures, depenses, _, _, _ = await _load_all()
+    factures, depenses, _, invest = await _load_all()
     s = await get_settings()
 
     tva_rows = []
-    tot_col = tot_ded = 0.0
+    tot_col = tot_ded = Decimal(0)
     for m in range(1, 13):
-        collectee = sum(f["montant_tva"] for f in factures if _year_of(f["date_emission"]) == year and _month_of(f["date_emission"]) == m)
-        deductible = sum(x["_tva"] for x in depenses if _year_of(x["date"]) == year and _month_of(x["date"]) == m)
-        due = collectee - deductible
-        tot_col += collectee; tot_ded += deductible
-        tva_rows.append({"mois": MONTHS_FR_FULL[m - 1], "collectee": round(collectee, 2),
-                         "deductible": round(deductible, 2), "due": round(due, 2)})
+        collectee = sum(money(f["montant_tva"]) for f in factures if _year_of(f["date_emission"]) == year and _month_of(f["date_emission"]) == m)
+        deductible = sum(money(x["_tva"]) for x in depenses if _year_of(x["date"]) == year and _month_of(x["date"]) == m)
+        tot_col += collectee
+        tot_ded += deductible
+        tva_rows.append({"mois": MONTHS_FR_FULL[m - 1], "collectee": collectee,
+                         "deductible": deductible, "due": collectee - deductible})
 
-    compta = await _compute_compta(year)
-    resultat = compta["resultat"]["resultat_net"]
+    resultat = _annual_result(year, factures, depenses, invest)["resultat_net"]
     is_montant = calc_is(resultat, s)
 
     masse = _num(s.get("masse_salariale_annuelle", 0))
@@ -253,9 +303,10 @@ async def fiscalite(annee: int = None, user=protect):
         charges_sociales["cnss_patronale"] + charges_sociales["amo_patronale"] + charges_sociales["taxe_formation"], 2)
 
     return {
+        "annee": year,
         "tva": {"rows": tva_rows, "total_collectee": round(tot_col, 2), "total_deductible": round(tot_ded, 2),
                 "total_due": round(tot_col - tot_ded, 2)},
-        "is": {"resultat_net": resultat, "montant": is_montant, "taux_effectif": round(is_montant / resultat * 100.0, 2) if resultat > 0 else 0.0},
+        "is": {"resultat_net": resultat, "montant": is_montant, "taux_effectif": round(is_montant / resultat * 100, 2) if resultat > 0 else 0.0},
         "charges_sociales": charges_sociales,
         "settings": s,
     }
@@ -264,11 +315,11 @@ async def fiscalite(annee: int = None, user=protect):
 # ----------------------------- Créances & Dettes -----------------------------
 @analytics_router.get("/creances-dettes")
 async def creances_dettes(user=protect):
-    factures, depenses, _, _, _ = await _load_all()
+    factures, depenses, _, _ = await _load_all()
     creances = [{"numero": f["numero"], "client_nom": f["client_nom"], "montant_ttc": f["montant_ttc"],
                  "encaisse": f["montant_encaisse"], "solde_du": f["solde_du"], "jours_retard": f["jours_retard"],
                  "date_echeance": f.get("date_echeance"), "statut": f["statut"]}
-                for f in factures if f["solde_du"] > 0.01]
+                for f in factures if f["solde_du"] > 0]
     creances.sort(key=lambda x: -x["jours_retard"])
     dettes = [{"date": d["date"], "fournisseur": d.get("fournisseur", ""), "categorie": d["categorie"],
                "montant_ttc": compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1]}
@@ -283,7 +334,7 @@ async def creances_dettes(user=protect):
 async def budget_comparaison(annee: int, user=protect):
     from routes import read_budget
     budget = await read_budget(annee, user)
-    factures, depenses, _, _, _ = await _load_all()
+    factures, depenses, _, _ = await _load_all()
     ca_reel = sum(_num(f["montant_ht"]) for f in factures if _year_of(f["date_emission"]) == annee)
     dep_reel = sum(compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1] for d in depenses if _year_of(d["date"]) == annee)
     ca_budget = sum(sum(v) for v in budget.get("ca", {}).values())
@@ -301,23 +352,6 @@ async def budget_comparaison(annee: int, user=protect):
 Period = Literal["mensuel", "trimestriel", "annuel"]
 ReportYear = Annotated[int | None, Query(ge=1, le=9999)]
 ReportMonth = Annotated[int | None, Query(ge=1, le=12)]
-
-
-def _report_amount(value):
-    try:
-        amount = Decimal(str(value))
-        if not amount.is_finite():
-            raise ValueError
-        return amount
-    except (ValueError, ArithmeticError):
-        raise HTTPException(422, "Vérifiez les montants et la TVA dans Finance.") from None
-
-
-def _report_cost(item):
-    """Use the invoice-by-invoice VAT rounding applied by the Finance portal."""
-    ht = _report_amount(item.get("montant_ht"))
-    tax = _report_amount(item.get("tva_pct", 20))
-    return ht, _report_amount(compute_tva(float(ht), float(tax))[1])
 
 
 async def _rapport_data(periode, annee, mois, project_id=None):
@@ -380,7 +414,7 @@ async def _rapport_data(periode, annee, mois, project_id=None):
         if not in_period(expense.get("date")):
             continue
         ht, ttc = _report_cost(expense)
-        category = (expense.get("categorie") or "").strip() or "Sans catégorie"
+        category = _category(expense)
         item = categories.setdefault(category, dict(categorie=category, nombre=0,
             ht=Decimal(0), payees=Decimal(0), impayees=Decimal(0), ttc=Decimal(0)))
         item["nombre"] += 1

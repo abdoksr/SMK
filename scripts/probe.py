@@ -23,6 +23,24 @@ with httpx.Client(base_url="http://127.0.0.1:8000/api/", trust_env=False, timeou
         token = result.raise_for_status().json()[field]
         auth = {"Authorization": "Bearer " + token}
         client.get(path + "me", headers=auth).raise_for_status()
+        if key == "ADMIN":
+            def post(route, payload):
+                return client.post(route, json=payload, headers=auth).raise_for_status().json()
+
+            customer = post("clients", {"raison_sociale": "Test Docker"})
+            quote = post("devis", {"client_id": customer["id"], "date": "2026-01-10",
+                                   "montant_ht": 100, "tva_pct": 20})
+            route = "devis/" + quote["id"]
+            issue = {"date_emission": "2026-01-10"}
+            invoice = post(route + "/convertir", issue)
+            assert post(route + "/convertir", issue)["id"] == invoice["id"]
+            receipt = {"date": "2026-01-10", "montant": 100, "facture_id": invoice["id"]}
+            post("paiements", receipt)
+            assert client.post("paiements", json=receipt, headers=auth).status_code == 409
+            for record in (route, "factures/" + invoice["id"]):
+                pdf = client.get(record + "/pdf", headers=auth).raise_for_status().content
+                assert pdf.startswith(b"%PDF-") and b"/Subtype /Image" in pdf
+            print("SMK quote conversion, payment limit and both branded PDFs passed")
         client.post(path + "logout", headers=auth).raise_for_status()
         if client.get(path + "me", headers=auth).status_code != 401:
             raise RuntimeError("Session revocation failed")

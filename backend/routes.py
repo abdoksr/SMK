@@ -1,9 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
+from collections import defaultdict
 from datetime import datetime, date, timezone
-from bson import ObjectId
+from decimal import Decimal
+import re
+from typing import Optional, Dict, Literal
 
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field, UUID4, ConfigDict, field_validator, model_validator, ValidationError
+from starlette.concurrency import run_in_threadpool
+
+import billing
+from billing import object_id as oid
+from money import compute_tva, money
 from db import db, serialize, serialize_list
 from auth import get_current_user
 from numbering import next_numero
@@ -13,8 +21,6 @@ protect = Depends(get_current_user)
 
 
 # ----------------------------- helpers -----------------------------
-def oid(v):
-    return ObjectId(v)
 
 
 def _num(v, default=0.0):
@@ -24,12 +30,43 @@ def _num(v, default=0.0):
         return default
 
 
-def compute_tva(ht: float, tva_pct: float):
-    montant_tva = round(ht * tva_pct / 100.0, 2)
-    return montant_tva, round(ht + montant_tva, 2)
+class Dated(BaseModel):
+    @field_validator("date", "date_emission", "date_echeance", "date_reponse", check_fields=False)
+    @classmethod
+    def check_date(cls, value, info):
+        if not value and info.field_name in ("date_echeance", "date_reponse"):
+            return value
+        try:
+            if date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        except ValueError:
+            raise ValueError("Date incorrecte")
+        return value
+
+    @model_validator(mode="after")
+    def due_after_issue(self):
+        if getattr(self, "date_echeance", None) and self.date_echeance < self.date_emission:
+            raise ValueError("L’échéance précède l’émission.")
+        if getattr(self, "date_reponse", None) and self.date_reponse < self.date:
+            raise ValueError("La réponse précède le devis.")
+        return self
+
+    @field_validator("montant", "montant_ht", "tva_pct", mode="before", check_fields=False)
+    @classmethod
+    def finite_amount(cls, value, info):
+        try:
+            decimal = Decimal(str(value))
+            if not decimal.is_finite() or decimal < 0 or decimal >= 10**13 or decimal != money(decimal):
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            raise ValueError("Saisissez un nombre positif avec deux décimales au maximum.")
+        if info.field_name == "montant" and not decimal:
+            raise ValueError("Le règlement doit être supérieur à zéro.")
+        return float(decimal)
 
 
 # ----------------------------- Clients -----------------------------
+
 class ClientIn(BaseModel):
     raison_sociale: str
     contact: Optional[str] = ""
@@ -42,10 +79,10 @@ class ClientIn(BaseModel):
 
 @router.get("/clients")
 async def list_clients(user=protect):
-    clients = serialize_list(await db.clients.find().sort("raison_sociale", 1).to_list(1000))
-    projects = serialize_list(await db.projects.find().to_list(5000))
-    factures = serialize_list(await db.factures.find().to_list(5000))
-    paiements = serialize_list(await db.paiements.find().to_list(5000))
+    clients = serialize_list(await db.clients.find().sort("raison_sociale", 1).to_list(None))
+    projects = serialize_list(await db.projects.find().to_list(None))
+    factures = serialize_list(await db.factures.find().to_list(None))
+    paiements = serialize_list(await db.paiements.find().to_list(None))
     for c in clients:
         cid = c["id"]
         c_projects = [p for p in projects if p.get("client_id") == cid]
@@ -76,10 +113,13 @@ async def update_client(cid: str, data: ClientIn, user=protect):
 
 @router.delete("/clients/{cid}")
 async def delete_client(cid: str, user=protect):
-    if await db.projects.find_one({"client_id": cid, "org_project_key": {"$exists": True}}):
-        raise HTTPException(status_code=409, detail="Client lié à un projet Organisation")
-    await db.clients.delete_one({"_id": oid(cid)})
-    return {"ok": True}
+    async def remove(**opts):
+        for collection in (db.projects, db.devis, db.factures):
+            if await collection.find_one({"client_id": str(oid(cid))}, {"_id": 1}, **opts):
+                raise HTTPException(409, "Client lié à un projet, un devis ou une facture")
+        await db.clients.delete_one({"_id": oid(cid)}, **opts)
+        return {"ok": True}
+    return await billing.write(db, remove)
 
 
 @router.get("/clients/{cid}")
@@ -87,10 +127,10 @@ async def client_detail(cid: str, user=protect):
     client = serialize(await db.clients.find_one({"_id": oid(cid)}))
     if not client:
         raise HTTPException(404, "Client introuvable")
-    projects = serialize_list(await db.projects.find({"client_id": cid}).to_list(1000))
-    factures = await _enrich_factures([f for f in serialize_list(await db.factures.find({"client_id": cid}).to_list(1000))])
+    projects = serialize_list(await db.projects.find({"client_id": cid}).to_list(None))
+    factures = await _enrich_factures([f for f in serialize_list(await db.factures.find({"client_id": cid}).to_list(None))])
     f_ids = {f["id"] for f in factures}
-    paiements = serialize_list(await db.paiements.find().to_list(5000))
+    paiements = serialize_list(await db.paiements.find().to_list(None))
     paiements = [p for p in paiements if p.get("facture_id") in f_ids]
     return {"client": client, "projets": projects, "factures": factures, "paiements": paiements}
 
@@ -107,28 +147,29 @@ class ProjectIn(BaseModel):
 
 
 async def _enrich_projects(projects):
-    depenses = serialize_list(await db.depenses.find().to_list(5000))
-    factures = serialize_list(await db.factures.find().to_list(5000))
-    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(2000))}
+    ids = {"project_id": {"$in": [p["id"] for p in projects]}}
+    costs, gross, billed = defaultdict(Decimal), defaultdict(Decimal), defaultdict(Decimal)
+    async for item in db.depenses.find(ids, {"project_id": 1, "montant_ht": 1, "tva_pct": 1}):
+        key = item["project_id"]
+        costs[key] += money(item["montant_ht"])
+        gross[key] += money(compute_tva(item["montant_ht"], item.get("tva_pct", 20))[1])
+    async for item in db.factures.find(ids, {"project_id": 1, "montant_ht": 1}):
+        billed[item["project_id"]] += money(item["montant_ht"])
+    clients = {str(c["_id"]): c["raison_sociale"] async for c in db.clients.find({}, {"raison_sociale": 1})}
     for p in projects:
         pid = p["id"]
-        cout_reel = sum(compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1] for d in depenses if d.get("project_id") == pid)
-        ca = sum(_num(f["montant_ht"]) for f in factures if f.get("project_id") == pid)
-        cout_ht = sum(_num(d["montant_ht"]) for d in depenses if d.get("project_id") == pid)
-        marge = round(ca - cout_ht, 2)
-        marge_pct = round((marge / ca * 100.0), 2) if ca > 0 else 0.0
-        p["client_nom"] = clients.get(p.get("client_id"), "—")
-        p["cout_reel"] = round(cout_reel, 2)
-        p["cout_ht"] = round(cout_ht, 2)
-        p["ca_facture"] = round(ca, 2)
-        p["marge"] = marge
-        p["marge_pct"] = marge_pct
+        ca = billed[pid]
+        marge = ca - costs[pid]
+        p.update(client_nom=clients.get(p.get("client_id"), "—"),
+                 cout_reel=float(gross[pid]), cout_ht=float(costs[pid]),
+                 ca_facture=float(ca), marge=float(marge),
+                 marge_pct=float(money(marge / ca * 100)) if ca > 0 else 0.0)
     return projects
 
 
 @router.get("/projects")
 async def list_projects(user=protect):
-    projects = serialize_list(await db.projects.find().sort("nom", 1).to_list(2000))
+    projects = serialize_list(await db.projects.find().sort("nom", 1).to_list(None))
     return await _enrich_projects(projects)
 
 
@@ -173,30 +214,93 @@ async def update_project(pid: str, data: ProjectIn, user=protect):
 
 @router.delete("/projects/{pid}")
 async def delete_project(pid: str, user=protect):
-    if await db.projects.find_one({"_id": oid(pid), "org_project_key": {"$exists": True}}):
-        raise HTTPException(status_code=409, detail="Archivez ce projet dans Organisation")
-    await db.projects.delete_one({"_id": oid(pid)})
-    return {"ok": True}
+    async def remove(**opts):
+        if await db.projects.find_one({"_id": oid(pid), "org_project_key": {"$exists": True}}, **opts):
+            raise HTTPException(409, "Archivez ce projet dans Organisation")
+        for collection in (db.devis, db.factures, db.depenses):
+            if await collection.find_one({"project_id": str(oid(pid))}, {"_id": 1}, **opts):
+                raise HTTPException(409, "Ce projet contient des pièces financières.")
+        await db.projects.delete_one({"_id": oid(pid)}, **opts)
+        return {"ok": True}
+    return await billing.write(db, remove)
 
 
-# ----------------------------- Devis -----------------------------
-async def check_project_client(data):
-    if not data.project_id or not ObjectId.is_valid(data.project_id):
-        return
-    project = await db.projects.find_one({"_id": oid(data.project_id), "org_project_key": {"$exists": True}})
-    if project and (not project.get("client_id") or project["client_id"] != data.client_id):
-        raise HTTPException(status_code=409, detail="Vérifiez le client de facturation dans Finance → Projets")
+# ----------------------------- Devis et factures -----------------------------
+class Issuer(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    adresse: str = Field(max_length=400)
+    ice: str = Field(max_length=40)
 
 
-class DevisIn(BaseModel):
-    date: str
+@router.get("/studio-emetteur")
+async def get_issuer(user=protect):
+    return await billing.issuer(db)
+
+
+@router.put("/studio-emetteur")
+async def set_issuer(data: Issuer, user=protect):
+    await db.settings.update_one({"_id": "studio_emetteur"}, {"$set": data.model_dump()}, upsert=True)
+    return data.model_dump()
+
+
+class Piece(Dated):
     client_id: str
     project_id: Optional[str] = ""
-    objet: Optional[str] = ""
+    objet: Optional[str] = Field("", max_length=4000)
     montant_ht: float = 0.0
     tva_pct: float = 20.0
+
+    @field_validator("client_id", "project_id")
+    @classmethod
+    def normalize_id(cls, value):
+        return value.lower() if value else value
+
+
+class DevisIn(Piece):
+    date: str
     statut: str = "En attente"
     date_reponse: Optional[str] = ""
+
+
+class FactureIn(Piece):
+    date_emission: str
+    type_facture: str = "Facture unique"
+    date_echeance: Optional[str] = ""
+
+
+class Conversion(Dated):
+    model_config = ConfigDict(extra="forbid")
+    date_emission: str
+    date_echeance: Optional[str] = ""
+    revision: int = Field(default=0, ge=0, strict=True)
+
+
+async def insert_piece(data, collection, prefix, source=None, **opts):
+    snapshot = await billing.parties(db, data, **opts)
+    doc = data.model_dump()
+    studio = await billing.issuer(db, **opts)
+    if studio.get("adresse") and studio.get("ice"):
+        doc["emetteur"] = studio
+    doc["identite"] = snapshot
+    if source:
+        doc.update(devis_id=str(source["_id"]), devis_numero=source["numero"])
+        doc["identite"] = source.get("identite") or snapshot
+    doc["numero"] = await next_numero(db, prefix, **opts)
+    await collection.insert_one(doc, **opts)
+    return serialize(doc)
+
+
+async def linked_bill(did, **opts):
+    return await db.factures.find_one({"devis_id": str(oid(did))}, **opts)
+
+
+async def editable_quote(did, **opts):
+    if await linked_bill(did, **opts):
+        raise HTTPException(409, "Ce devis est déjà associé à une facture.")
+    doc = await db.devis.find_one({"_id": oid(did)}, **opts)
+    if not doc:
+        raise HTTPException(404, "Devis introuvable")
+    return doc
 
 
 def _enrich_common(items, clients, projects):
@@ -204,70 +308,102 @@ def _enrich_common(items, clients, projects):
         tva, ttc = compute_tva(_num(it["montant_ht"]), _num(it.get("tva_pct", 20)))
         it["montant_tva"] = tva
         it["montant_ttc"] = ttc
-        it["client_nom"] = clients.get(it.get("client_id"), "—")
-        it["project_nom"] = projects.get(it.get("project_id"), "—")
+        identity = it.get("identite") or {}
+        it["client_nom"] = identity.get("client", {}).get("raison_sociale") or clients.get(it.get("client_id"), "—")
+        it["project_nom"] = identity.get("project", {}).get("nom") or projects.get(it.get("project_id"), "—")
     return items
 
 
 @router.get("/devis")
 async def list_devis(user=protect):
-    items = serialize_list(await db.devis.find().sort("numero", -1).to_list(2000))
-    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(2000))}
-    projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(2000))}
+    items = serialize_list(await db.devis.find().sort("numero", -1).to_list(None))
+    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(None))}
+    projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(None))}
+    links = {row["devis_id"]: row async for row in db.factures.find(
+        {"devis_id": {"$type": "string"}}, {"devis_id": 1, "numero": 1})}
+    for item in items:
+        if invoice := links.get(item["id"]):
+            item.update(facture_id=str(invoice["_id"]), facture_numero=invoice["numero"])
     return _enrich_common(items, clients, projects)
 
 
 @router.post("/devis")
 async def create_devis(data: DevisIn, user=protect):
-    await check_project_client(data)
-    doc = data.model_dump()
-    doc["numero"] = await next_numero(db, "DEV")
-    res = await db.devis.insert_one(doc)
-    return serialize(await db.devis.find_one({"_id": res.inserted_id}))
+    return await billing.write(db, lambda **opts: insert_piece(data, db.devis, "DEV", **opts))
 
 
 @router.put("/devis/{did}")
 async def update_devis(did: str, data: DevisIn, user=protect):
-    await check_project_client(data)
-    await db.devis.update_one({"_id": oid(did)}, {"$set": data.model_dump()})
-    return serialize(await db.devis.find_one({"_id": oid(did)}))
+    async def update(**opts):
+        quote = await editable_quote(did, **opts)
+        changes = dict(data.model_dump(), identite=await billing.parties(db, data, **opts))
+        doc = await db.devis.find_one_and_update({"_id": quote["_id"]}, {"$set": changes, "$inc": {"revision": 1}},
+                                                  return_document=True, **opts)
+        return serialize(doc)
+    return await billing.write(db, update)
 
 
 @router.delete("/devis/{did}")
 async def delete_devis(did: str, user=protect):
-    await db.devis.delete_one({"_id": oid(did)})
-    return {"ok": True}
+    async def remove(**opts):
+        await editable_quote(did, **opts)
+        await db.devis.delete_one({"_id": oid(did)}, **opts)
+        return {"ok": True}
+    return await billing.write(db, remove)
 
 
-# ----------------------------- Factures -----------------------------
-class FactureIn(BaseModel):
-    date_emission: str
-    client_id: str
-    project_id: Optional[str] = ""
-    type_facture: str = "Facture unique"
-    montant_ht: float = 0.0
-    tva_pct: float = 20.0
-    date_echeance: Optional[str] = ""
+@router.post("/devis/{did}/convertir")
+async def convert_quote(did: str, data: Conversion, user=protect):
+    # The invoice is the single source of the link. Never rewrite the original quote.
+    async def convert(**opts):
+        existing = await linked_bill(did, **opts)
+        if existing:
+            if (existing["date_emission"] != data.date_emission
+                    or (existing.get("date_echeance") or "") != (data.date_echeance or "")):
+                raise HTTPException(409, "Devis déjà facturé à une autre date. Actualisez la liste.")
+            return serialize(existing)
+        quote = await db.devis.find_one({"_id": oid(did)}, **opts)
+        if not quote:
+            raise HTTPException(404, "Devis introuvable")
+        if quote.get("revision", 0) != data.revision:
+            raise HTTPException(409, "Le devis a été modifié. Actualisez la liste avant de confirmer.")
+        if not quote.get("numero"):
+            raise HTTPException(422, "Vérifiez le numéro du devis.")
+        try:
+            invoice = FactureIn(date_emission=data.date_emission, date_echeance=data.date_echeance,
+                                client_id=quote["client_id"], project_id=quote.get("project_id"),
+                                objet=quote.get("objet"), montant_ht=quote["montant_ht"], tva_pct=quote["tva_pct"])
+        except (ValidationError, KeyError):
+            raise HTTPException(422, "Vérifiez les données du devis avant conversion.")
+        return await insert_piece(invoice, db.factures, "FA", source=quote, **opts)
+    return await billing.write(db, convert)
 
 
-async def _enrich_factures(factures):
-    paiements = serialize_list(await db.paiements.find().to_list(5000))
-    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(2000))}
-    projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(2000))}
+async def _enrich_factures(factures, paiements=None):
+    totals = defaultdict(Decimal)
+    if paiements is None:
+        ids = [f["id"] for f in factures]
+        paiements = db.paiements.find({"facture_id": {"$in": ids}}, {"facture_id": 1, "montant": 1})
+        paiements = await paiements.to_list(None)
+    for row in paiements:
+        totals[row.get("facture_id")] += money(row["montant"])
+    clients = {str(c["_id"]): c["raison_sociale"] async for c in db.clients.find({}, {"raison_sociale": 1})}
+    projects = {str(p["_id"]): p["nom"] async for p in db.projects.find({}, {"nom": 1})}
+
     today = date.today()
     for f in factures:
         tva, ttc = compute_tva(_num(f["montant_ht"]), _num(f.get("tva_pct", 20)))
-        encaisse = round(sum(_num(p["montant"]) for p in paiements if p.get("facture_id") == f["id"]), 2)
-        solde = round(ttc - encaisse, 2)
-        if encaisse <= 0.009:
+        encaisse = float(totals[f["id"]])
+        solde = float(money(ttc) - totals[f["id"]])
+        if encaisse <= 0:
             statut = "Impayée"
-        elif solde <= 0.01:
+        elif solde <= 0:
             statut = "Payée"
         else:
             statut = "Partiellement payée"
         retard = 0
         ech = f.get("date_echeance")
-        if solde > 0.01 and ech:
+        if solde > 0 and ech:
             try:
                 d = date.fromisoformat(ech)
                 if today > d:
@@ -281,45 +417,90 @@ async def _enrich_factures(factures):
         f["statut"] = statut
         f["jours_retard"] = retard
         f["en_retard"] = retard > 0
-        f["client_nom"] = clients.get(f.get("client_id"), "—")
-        f["project_nom"] = projects.get(f.get("project_id"), "—")
+        identity = f.get("identite") or {}
+        f["client_nom"] = identity.get("client", {}).get("raison_sociale") or clients.get(f.get("client_id"), "—")
+        f["project_nom"] = identity.get("project", {}).get("nom") or projects.get(f.get("project_id"), "—")
     return factures
 
 
 @router.get("/factures")
 async def list_factures(user=protect):
-    factures = serialize_list(await db.factures.find().sort("numero", -1).to_list(5000))
+    factures = serialize_list(await db.factures.find().sort("numero", -1).to_list(None))
     return await _enrich_factures(factures)
 
 
 @router.post("/factures")
 async def create_facture(data: FactureIn, user=protect):
-    await check_project_client(data)
-    doc = data.model_dump()
-    doc["numero"] = await next_numero(db, "FA")
-    res = await db.factures.insert_one(doc)
-    return serialize(await db.factures.find_one({"_id": res.inserted_id}))
+    return await billing.write(db, lambda **opts: insert_piece(data, db.factures, "FA", **opts))
 
 
 @router.put("/factures/{fid}")
 async def update_facture(fid: str, data: FactureIn, user=protect):
-    await check_project_client(data)
-    await db.factures.update_one({"_id": oid(fid)}, {"$set": data.model_dump()})
-    return serialize(await db.factures.find_one({"_id": oid(fid)}))
+    async def update(**opts):
+        invoice = await db.factures.find_one({"_id": oid(fid)}, **opts)
+        if not invoice:
+            raise HTTPException(404, "Facture introuvable")
+        if invoice.get("devis_id") or await db.paiements.find_one({"facture_id": str(oid(fid))}, **opts):
+            raise HTTPException(409, "Facture liée à un devis ou à un paiement. Modification bloquée.")
+        changes = dict(data.model_dump(), identite=await billing.parties(db, data, **opts))
+        updated = await db.factures.find_one_and_update({"_id": oid(fid)}, {"$set": changes},
+                                                         return_document=True, **opts)
+        return serialize(updated)
+    return await billing.write(db, update)
 
 
 @router.delete("/factures/{fid}")
 async def delete_facture(fid: str, user=protect):
-    await db.factures.delete_one({"_id": oid(fid)})
-    await db.paiements.delete_many({"facture_id": fid})
-    return {"ok": True}
+    raise HTTPException(409, "Suppression bloquée pour préserver la facture et ses règlements.")
+
+
+async def piece_pdf(kind, ref):
+    from billing_pdf import render
+    doc = serialize(await db[kind].find_one({"_id": oid(ref)}))
+    if not doc:
+        raise HTTPException(404, "Pièce introuvable")
+    if not doc.get("numero") or "montant_ht" not in doc or "tva_pct" not in doc:
+        raise HTTPException(422, "Données incomplètes. Vérifiez la pièce avant export.")
+    if not doc.get("emetteur"):
+        doc["emetteur"] = await billing.issuer(db)
+    snapshot = doc.get("identite") or {}
+    client = snapshot.get("client") or await db.clients.find_one({"_id": oid(doc.get("client_id"))})
+    if not client:
+        raise HTTPException(422, "Client introuvable. Vérifiez la pièce avant export.")
+    project = snapshot.get("project")
+    if project is None and doc.get("project_id"):
+        project = await db.projects.find_one({"_id": oid(doc["project_id"])})
+    try:
+        doc["montant_tva"], doc["montant_ttc"] = compute_tva(doc["montant_ht"], doc["tva_pct"])
+        if kind == "factures":
+            paid = sum([money(item["montant"]) async for item in db.paiements.find(
+                {"facture_id": doc["id"]}, {"montant": 1})], Decimal(0))
+            doc.update(montant_encaisse=paid, solde_du=money(doc["montant_ttc"]) - paid)
+    except (KeyError, ValueError, ArithmeticError):
+        raise HTTPException(422, "Vérifiez les montants de la pièce et des paiements avant export.") from None
+    content = await run_in_threadpool(render, kind, doc, client, project or {})
+    filename = re.sub("[^A-Za-z0-9_-]", "_", str(doc["numero"]))[:96]
+    return Response(content, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{filename}.pdf"',
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/devis/{did}/pdf")
+async def quote_pdf(did: str, user=protect):
+    return await piece_pdf("devis", did)
+
+
+@router.get("/factures/{fid}/pdf")
+async def invoice_pdf(fid: str, user=protect):
+    return await piece_pdf("factures", fid)
 
 
 # ----------------------------- Paiements -----------------------------
-class PaiementIn(BaseModel):
+class PaiementIn(Dated):
     date: str
     facture_id: str
     montant: float
+    request_id: Optional[UUID4] = None
     mode_paiement: str = "Virement"
     banque: Optional[str] = ""
     notes: Optional[str] = ""
@@ -327,9 +508,9 @@ class PaiementIn(BaseModel):
 
 @router.get("/paiements")
 async def list_paiements(user=protect):
-    paiements = serialize_list(await db.paiements.find().sort("date", -1).to_list(5000))
-    factures = {f["id"]: f for f in serialize_list(await db.factures.find().to_list(5000))}
-    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(2000))}
+    paiements = serialize_list(await db.paiements.find().sort("date", -1).to_list(None))
+    factures = {f["id"]: f for f in serialize_list(await db.factures.find().to_list(None))}
+    clients = {c["id"]: c["raison_sociale"] for c in serialize_list(await db.clients.find().to_list(None))}
     for p in paiements:
         f = factures.get(p.get("facture_id"))
         p["facture_numero"] = f["numero"] if f else "—"
@@ -340,35 +521,32 @@ async def list_paiements(user=protect):
 
 @router.post("/paiements")
 async def create_paiement(data: PaiementIn, user=protect):
-    f = await db.factures.find_one({"_id": oid(data.facture_id)})
-    doc = data.model_dump()
-    doc["client_id"] = f.get("client_id") if f else None
-    res = await db.paiements.insert_one(doc)
-    return serialize(await db.paiements.find_one({"_id": res.inserted_id}))
+    return await billing.payment(db, data)
 
 
 @router.put("/paiements/{pid}")
 async def update_paiement(pid: str, data: PaiementIn, user=protect):
-    f = await db.factures.find_one({"_id": oid(data.facture_id)})
-    doc = data.model_dump()
-    doc["client_id"] = f.get("client_id") if f else None
-    await db.paiements.update_one({"_id": oid(pid)}, {"$set": doc})
-    return serialize(await db.paiements.find_one({"_id": oid(pid)}))
+    return await billing.payment(db, data, pid)
 
 
 @router.delete("/paiements/{pid}")
 async def delete_paiement(pid: str, user=protect):
-    await db.paiements.delete_one({"_id": oid(pid)})
-    return {"ok": True}
+    async def remove(**opts):
+        result = await db.paiements.delete_one({"_id": oid(pid)}, **opts)
+        if not result.deleted_count:
+            raise HTTPException(404, "Paiement introuvable")
+        return {"ok": True}
+    return await billing.write(db, remove)
+
 
 
 @router.get("/relances")
 async def relances(user=protect):
-    factures = await _enrich_factures(serialize_list(await db.factures.find().to_list(5000)))
-    clients = {c["id"]: c for c in serialize_list(await db.clients.find().to_list(2000))}
+    factures = await _enrich_factures(serialize_list(await db.factures.find().to_list(None)))
+    clients = {c["id"]: c for c in serialize_list(await db.clients.find().to_list(None))}
     out = []
     for f in factures:
-        if f["solde_du"] > 0.01 and f["jours_retard"] > 0:
+        if f["solde_du"] > 0 and f["jours_retard"] > 0:
             r = f["jours_retard"]
             if r <= 15:
                 niveau = "1ère relance"
@@ -387,7 +565,7 @@ async def relances(user=protect):
 
 
 # ----------------------------- Dépenses -----------------------------
-class DepenseIn(BaseModel):
+class DepenseIn(Dated):
     date: str
     categorie: str
     fournisseur: Optional[str] = ""
@@ -396,13 +574,13 @@ class DepenseIn(BaseModel):
     montant_ht: float = 0.0
     tva_pct: float = 20.0
     mode_paiement: str = "Virement"
-    statut_paiement: str = "Payée"
+    statut_paiement: Literal["Payée", "Impayée"] = "Payée"
 
 
 @router.get("/depenses")
 async def list_depenses(user=protect):
-    items = serialize_list(await db.depenses.find().sort("date", -1).to_list(5000))
-    projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(2000))}
+    items = serialize_list(await db.depenses.find().sort("date", -1).to_list(None))
+    projects = {p["id"]: p["nom"] for p in serialize_list(await db.projects.find().to_list(None))}
     for d in items:
         tva, ttc = compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))
         d["montant_tva"] = tva
@@ -466,7 +644,7 @@ def _enrich_invest(items):
 
 @router.get("/investissements")
 async def list_invest(user=protect):
-    return _enrich_invest(serialize_list(await db.investissements.find().sort("date_acquisition", -1).to_list(2000)))
+    return _enrich_invest(serialize_list(await db.investissements.find().sort("date_acquisition", -1).to_list(None)))
 
 
 @router.post("/investissements")

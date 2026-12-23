@@ -1,4 +1,7 @@
-import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
+import { BillingScope } from "@/finance/components/BillingScope";
+import { useProjectScope } from "@/finance/components/ProjectScope";
+import { Link, useSearchParams } from "react-router-dom";
+import { InvoiceNumber } from "@/finance/components/BillingDocuments";
 import { CrudManager } from "@/finance/components/CrudManager";
 import { useRefData } from "@/finance/hooks/useRefData";
 import { StatusBadge } from "@/finance/components/StatusBadge";
@@ -7,13 +10,17 @@ import { AlertTriangle } from "lucide-react";
 
 export default function Factures() {
   const scope = useProjectScope();
+  const [params] = useSearchParams();
+  const invoice = params.get("invoice");
   const { clientOptions, projectOptions } = useRefData();
 
   const columns = [
-    { key: "numero", label: "N° Facture", render: (r) => <span className="font-medium text-[#451119]">{r.numero}</span> },
+    { key: "numero", label: "N° Facture", render: (r) => <InvoiceNumber row={r} /> },
     { key: "date_emission", label: "Émission", render: (r) => formatDate(r.date_emission) },
     { key: "client_nom", label: "Client" },
-    { key: "project_nom", label: "Projet" },
+    { key: "project_nom", label: "Projet", render: row => <div className="max-w-xs break-words">
+      {row.project_nom}{row.objet && <span className="mt-1 block line-clamp-2 text-xs text-slate-500" title={row.objet}>{row.objet}</span>}
+    </div> },
     { key: "montant_ttc", label: "TTC", align: "right", render: (r) => formatDH(r.montant_ttc) },
     { key: "montant_encaisse", label: "Encaissé", align: "right", render: (r) => formatDH(r.montant_encaisse) },
     { key: "solde_du", label: "Solde dû", align: "right", render: (r) => formatDH(r.solde_du) },
@@ -35,15 +42,23 @@ export default function Factures() {
     { name: "date_echeance", label: "Date d'échéance", type: "date", colSpan: 1 },
     { name: "client_id", label: "Client", type: "select", options: clientOptions, required: true, colSpan: 2 },
     { name: "project_id", label: "Projet", type: "select", options: projectOptions, colSpan: 2 },
+    { name: "objet", label: "Objet", type: "text", maxLength: 4000, colSpan: 2 },
     { name: "type_facture", label: "Type de facture", type: "select", options: TYPES_FACTURE, colSpan: 2 },
-    { name: "montant_ht", label: "Montant HT (DH)", type: "number", step: "0.01", colSpan: 1 },
-    { name: "tva_pct", label: "TVA (%)", type: "number", step: "0.01", colSpan: 1 },
+    { name: "montant_ht", label: "Montant HT (DH)", type: "number", min: 0, step: "0.01", colSpan: 1 },
+    { name: "tva_pct", label: "TVA (%)", type: "number", min: 0, step: "0.01", colSpan: 1 },
   ];
 
   return <div className="space-y-6">
-    <ProjectScope scope={scope} />
-    <CrudManager title="Factures" subtitle="Statut et retards calculés automatiquement — FA-AAAA-001" endpoint="/factures"
-    testid="factures" filterRow={scope.matches} disableCreate={scope.unavailable} columns={columns} fields={fields}
-    initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, type_facture: "Facture unique", tva_pct: 20 }} />
+    <BillingScope scope={scope} />
+    {invoice && <Link className="inline-block text-sm text-[#451119] underline underline-offset-4"
+      to={scope.project ? "/factures?project=" + encodeURIComponent(scope.project) : "/factures"}>
+      Afficher toutes les factures{scope.current ? " du projet" : ""}
+    </Link>}
+    <CrudManager key={invoice || "all"} title="Factures" subtitle="Statut et retards calculés automatiquement — FA-AAAA-001" endpoint="/factures"
+      canDelete={() => false} canModify={row => !row.devis_id && !row.montant_encaisse}
+      checkForm={form => form.date_echeance && form.date_echeance < form.date_emission ? "L’échéance précède la date d’émission." : ""}
+      testid="factures" filterRow={row => scope.matches(row) && (!invoice || row.id === invoice)}
+      disableCreate={scope.unavailable || !!invoice} columns={columns} fields={fields}
+      initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, type_facture: "Facture unique", tva_pct: 20 }} />
   </div>;
 }

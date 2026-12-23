@@ -52,18 +52,18 @@ export default function Dashboard() {
         <Kpi testid="kpi-ca-mois" label="CA du mois" value={formatDH(k.ca_mois)} icon={TrendingUp} accent="#A57945" />
         <Kpi testid="kpi-ca-trimestre" label="CA du trimestre" value={formatDH(k.ca_trimestre)} icon={Calendar} accent="#A57945" />
         <Kpi testid="kpi-ca-annee" label="CA de l'année" value={formatDH(k.ca_annee)} icon={TrendingUp} accent="#451119" />
-        <Kpi testid="kpi-benefice" label="Bénéfice net (annuel)" value={formatDH(k.benefice_net)} icon={Banknote} accent="#A57945" alert={k.benefice_net < 0} />
+        <Kpi testid="kpi-benefice" label="Résultat avant impôt (annuel)" value={formatDH(k.benefice_net)} icon={Banknote} accent="#A57945" alert={k.benefice_net < 0} />
         <Kpi testid="kpi-tresorerie" label="Trésorerie disponible" value={formatDH(k.tresorerie)} icon={Wallet} accent="#10B981" alert={k.tresorerie < 0} />
-        <Kpi testid="kpi-depenses" label="Dépenses de l'année" value={formatDH(k.depenses_annee)} icon={ArrowDownCircle} accent="#F97316" />
+        <Kpi testid="kpi-depenses" label="Dépenses TTC de l’année" value={formatDH(k.depenses_annee)} icon={ArrowDownCircle} accent="#F97316" />
         <Kpi testid="kpi-a-encaisser" label="À encaisser (créances)" value={formatDH(k.a_encaisser)} icon={ArrowUpCircle} accent="#A57945" />
         <Kpi testid="kpi-a-payer" label="À payer (dettes)" value={formatDH(k.a_payer)} icon={ArrowDownCircle} accent="#F97316" />
         <Kpi testid="kpi-factures-retard" label="Factures en retard" value={k.factures_retard} icon={AlertTriangle} accent="#EF4444" alert={k.factures_retard > 0} />
-        <Kpi testid="kpi-marge" label="Marge nette moyenne" value={`${k.marge_nette} %`} icon={Percent} accent="#A57945" alert={k.marge_nette < 0} />
+        <Kpi testid="kpi-marge" label="Marge avant impôt" value={`${k.marge_nette} %`} icon={Percent} accent="#A57945" alert={k.marge_nette < 0} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="border-slate-200 p-6 shadow-sm">
-          <h3 className="mb-4 text-lg font-medium text-[#451119]">CA vs Dépenses (12 mois)</h3>
+          <h3 className="mb-4 text-lg font-medium text-[#451119]">CA et dépenses HT (12 mois)</h3>
           <ResponsiveContainer width="100%" height={280}>
             <LineChart data={data.ca_depenses}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />

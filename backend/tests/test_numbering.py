@@ -7,6 +7,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from motor.motor_asyncio import AsyncIOMotorClient
+from bson import ObjectId
+from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
 
 with patch.dict(os.environ, MONGO_URL="mongodb://localhost", DB_NAME="test_fin", JWT_SECRET_ORG="test"):
@@ -27,6 +29,7 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
             ctx.start()
             self.addCleanup(ctx.stop)
         await numbering.prepare(self.db)
+        await fin.billing.prepare(self.db)
 
     async def asyncTearDown(self):
         for name in [self.name, *self.extra]:
@@ -37,19 +40,33 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
         self.extra.append(self.name + suffix)
         return self.client[self.name + suffix]
 
+    async def client_id(self):
+        customer = ObjectId("5" * 24)
+        await fin.db.clients.update_one({"_id": customer}, {"$setOnInsert": {"raison_sociale": "Essai"}}, upsert=True)
+        return str(customer)
+
+    async def removed_before_upgrade(self, fid, user):
+        # A previous release could delete invoices. Reproduce that data shape
+        # directly on this disposable database, without reopening the API.
+        with self.assertRaises(HTTPException) as blocked:
+            await fin.delete_facture(fid, user=user)
+        self.assertEqual(blocked.exception.status_code, 409)
+        self.assertTrue(await fin.db.factures.find_one({"_id": ObjectId(fid)}))
+        await fin.db.factures.delete_one({"_id": ObjectId(fid)})
+
     async def facture(self):
-        return await fin.create_facture(fin.FactureIn(date_emission="2026-12-01", client_id="c", montant_ht=100), user={})
+        return await fin.create_facture(fin.FactureIn(date_emission="2026-12-01", client_id=await self.client_id(), montant_ht=100), user={})
 
     async def devis(self):
-        return await fin.create_devis(fin.DevisIn(date="2026-12-01", client_id="c", montant_ht=100), user={})
+        return await fin.create_devis(fin.DevisIn(date="2026-12-01", client_id=await self.client_id(), montant_ht=100), user={})
 
     async def test_deleting_middle_and_last_never_reuses(self):
         a, b, c = [await self.facture() for _ in range(3)]
         self.assertEqual([x["numero"] for x in (a, b, c)], ["FA-2026-001", "FA-2026-002", "FA-2026-003"])
-        await fin.delete_facture(b["id"], user={})
+        await self.removed_before_upgrade(b["id"], user={})
         self.assertEqual((await self.facture())["numero"], "FA-2026-004")
         last = await self.facture()
-        await fin.delete_facture(last["id"], user={})
+        await self.removed_before_upgrade(last["id"], user={})
         self.assertEqual((await self.facture())["numero"], "FA-2026-006")
         d = await self.devis()
         await fin.delete_devis(d["id"], user={})
@@ -88,7 +105,7 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await create())["numero"], f"{prefix}-2026-006")
 
     async def test_upgrade_then_delete_last_facture(self):
-        await self.upgrade_then_delete_last("FA", "factures", self.facture, fin.delete_facture)
+        await self.upgrade_then_delete_last("FA", "factures", self.facture, self.removed_before_upgrade)
 
     async def test_upgrade_then_delete_last_devis(self):
         await self.upgrade_then_delete_last("DEV", "devis", self.devis, fin.delete_devis)
@@ -99,6 +116,7 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
         await self.db[numbering.COUNTERS].insert_one({"_id": "FA-2026-x", "seq": 0})
         await self.db[numbering.COUNTERS].update_one({"_id": "FA-2026"}, {"$set": {"seq": 20}}, upsert=True)
         await numbering.prepare(self.db)
+        await fin.billing.prepare(self.db)
         counters = {r["_id"]: r["seq"] async for r in self.db[numbering.COUNTERS].find()}
         self.assertEqual(counters["FA-2026"], 20)
         self.assertEqual(counters["DEV-2025"], 9)

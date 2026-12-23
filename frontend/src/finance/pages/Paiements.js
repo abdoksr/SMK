@@ -2,7 +2,8 @@ import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope
 import { useQuery } from "@tanstack/react-query";
 import { Mail, CalendarClock } from "lucide-react";
 import { CrudManager } from "@/finance/components/CrudManager";
-import { useRefData } from "@/finance/hooks/useRefData";
+import { useSearchParams } from "react-router-dom";
+import { availableCents, paymentError } from "@/finance/lib/payments";
 import { StatusBadge } from "@/finance/components/StatusBadge";
 import { api } from "@/finance/lib/api";
 import { formatDH, formatDate, MODES_PAIEMENT } from "@/finance/lib/format";
@@ -64,7 +65,7 @@ function Relances({ matches }) {
 
 function Echeancier({ scope }) {
   const { data: factures = [] } = useQuery({ queryKey: ["/factures"], queryFn: async () => (await api.get("/factures")).data });
-  const items = factures.filter(scope.matches).filter((f) => f.solde_du > 0.01 && f.date_echeance)
+  const items = factures.filter(scope.matches).filter((f) => f.solde_du > 0 && f.date_echeance)
     .sort((a, b) => new Date(a.date_echeance) - new Date(b.date_echeance));
 
   return (
@@ -99,14 +100,27 @@ function Echeancier({ scope }) {
 
 export default function Paiements() {
   const scope = useProjectScope();
-  const { factureOptions } = useRefData();
+  const [params] = useSearchParams();
   const { data: invoices = [], isPending, isError } = useQuery({
     queryKey: ["/factures"], queryFn: async () => (await api.get("/factures")).data,
   });
-  const ids = new Set(invoices.filter(scope.matches).map(f => f.id));
-  const matches = payment => !scope.project || ids.has(payment.facture_id);
-  const choices = factureOptions.filter(o => ids.has(o.value));
-  const invoice = new URLSearchParams(window.location.search).get("invoice");
+  const scoped = new Map(invoices.filter(scope.matches).map(f => [f.id, f]));
+  const matches = payment => !scope.project || scoped.has(payment.facture_id);
+  const optionsFor = editing => [...scoped.values()].flatMap(row => {
+    const amount = availableCents(row, editing);
+    if (!(amount > 0) && editing?.facture_id !== row.id) return [];
+    const due = amount === null ? "Solde à vérifier" : formatDH(amount / 100) + " dû";
+    return [{ value: row.id, label: `${row.numero} — ${row.client_nom} (${due})` }];
+  });
+  const choices = optionsFor(null);
+  const invoice = params.get("invoice");
+  const selected = choices.some(c => c.value === invoice) ? invoice : "";
+  const paymentNote = (form, editing) => {
+    const available = availableCents(scoped.get(form.facture_id), editing);
+    return available === null ? null : <p data-testid="paiements-available">
+      Montant disponible pour ce paiement · <strong>{formatDH(available / 100)}</strong>
+    </p>;
+  };
 
   const columns = [
     { key: "date", label: "Date", render: (r) => formatDate(r.date) },
@@ -119,7 +133,7 @@ export default function Paiements() {
 
   const fields = [
     { name: "date", label: "Date", type: "date", required: true, colSpan: 1 },
-    { name: "montant", label: "Montant reçu (DH)", type: "number", step: "0.01", required: true, colSpan: 1 },
+    { name: "montant", label: "Montant reçu (DH)", type: "number", step: "0.01", min: "0.01", required: true, colSpan: 1 },
     { name: "facture_id", label: "Facture", type: "select", options: choices, required: true, colSpan: 2 },
     { name: "mode_paiement", label: "Mode de paiement", type: "select", options: MODES_PAIEMENT, colSpan: 1 },
     { name: "banque", label: "Banque / Caisse", type: "text", colSpan: 1 },
@@ -134,7 +148,7 @@ export default function Paiements() {
       </div>
       <ProjectScope scope={scope} />
       {isError && <p role="alert" className="text-sm text-red-700">Impossible de charger les factures.</p>}
-      {!isPending && !isError && !choices.length && <p className="text-sm text-slate-600">Créez une facture avant de saisir un paiement.</p>}
+      {!isPending && !isError && !choices.length && <p className="text-sm text-slate-600">{scoped.size ? "Aucun solde à encaisser." : "Créez une facture avant de saisir un paiement."}</p>}
       <Tabs defaultValue="paiements">
         <TabsList data-testid="paiements-tabs">
           <TabsTrigger value="paiements" data-testid="tab-paiements">Paiements</TabsTrigger>
@@ -144,7 +158,11 @@ export default function Paiements() {
         <TabsContent value="paiements" className="mt-6">
           <CrudManager title="Paiements reçus" endpoint="/paiements" testid="paiements"
             filterRow={matches} disableCreate={scope.unavailable || !choices.length}
-            columns={columns} fields={fields} initialValues={{ facture_id: ids.has(invoice) ? invoice : "", mode_paiement: "Virement" }} />
+            columns={columns} fields={fields} identifyCreate formNote={paymentNote}
+            editFields={(row, all) => all.map(field => field.name === "facture_id" ?
+              { ...field, options: optionsFor(row) } : field)}
+            checkForm={(form, editing) => paymentError(scoped.get(form.facture_id), form.montant, editing)}
+            initialValues={{ facture_id: selected, mode_paiement: "Virement" }} />
         </TabsContent>
         <TabsContent value="relances" className="mt-6"><Relances matches={matches} /></TabsContent>
         <TabsContent value="echeancier" className="mt-6"><Echeancier scope={scope} /></TabsContent>

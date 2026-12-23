@@ -18,21 +18,21 @@ def current_year():
     return datetime.now().year
 
 
-async def highest(collection, prefix, year):
+async def highest(collection, prefix, year, **opts):
     pattern = re.compile(rf"^{prefix}-{year}-(\d+)$")
     top = 0
-    async for row in collection.find({"numero": {"$regex": pattern.pattern}}, {"numero": 1}):
+    async for row in collection.find({"numero": {"$regex": pattern.pattern}}, {"numero": 1}, **opts):
         top = max(top, int(pattern.match(row["numero"]).group(1)))
     return top
 
 
-async def next_numero(db, prefix):
+async def next_numero(db, prefix, **opts):
     year = current_year()
     counters = db[COUNTERS]
     key = {"_id": f"{prefix}-{year}"}
     # $max only raises the counter, so pieces created by an older version are always skipped.
-    await counters.update_one(key, {"$max": {"seq": await highest(db[SERIES[prefix]], prefix, year)}}, upsert=True)
-    row = await counters.find_one_and_update(key, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER)
+    await counters.update_one(key, {"$max": {"seq": await highest(db[SERIES[prefix]], prefix, year, **opts)}}, upsert=True, **opts)
+    row = await counters.find_one_and_update(key, {"$inc": {"seq": 1}}, return_document=ReturnDocument.AFTER, **opts)
     return f"{prefix}-{year}-{row['seq']:03d}"
 
 

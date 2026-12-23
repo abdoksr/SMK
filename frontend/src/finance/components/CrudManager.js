@@ -1,5 +1,5 @@
 import { useAuth } from "@/finance/context/AuthContext";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, Search } from "lucide-react";
@@ -10,7 +10,7 @@ import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import { Textarea } from "@/shared/components/ui/textarea";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/shared/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -32,7 +32,7 @@ function normalizeOptions(opts) {
 function SelectField({ field, testid, value, onChange }) {
   const opts = normalizeOptions(field.options);
   const hasNone = opts.some((o) => String(o.value) === NONE_VALUE);
-  const selectValue = value === "" || value == null ? (hasNone ? NONE_VALUE : undefined) : String(value);
+  const selectValue = value === "" || value == null ? (hasNone ? NONE_VALUE : "") : String(value);
   return (
     <Select value={selectValue} onValueChange={(v) => onChange(v === NONE_VALUE ? "" : v)}>
       <SelectTrigger data-testid={`${testid}-field-${field.name}`} className="mt-1 bg-white">
@@ -47,13 +47,18 @@ function SelectField({ field, testid, value, onChange }) {
   );
 }
 
-export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, filterRow, disableCreate, initialValues = {}, editFields, canDelete = () => true }) {
+export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, filterRow, disableCreate,
+  initialValues = {}, editFields, canDelete = () => true, canModify = () => true,
+  checkForm, formNote, identifyCreate = false }) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const canEdit = user?.role === "admin";
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
+  const [error, setError] = useState("");
+  const sending = useRef(false);
+  const requestId = useRef(null);
   const [search, setSearch] = useState("");
   const [deleteId, setDeleteId] = useState(null);
 
@@ -76,7 +81,11 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
       setOpen(false);
       invalidateAll();
     },
-    onError: (e) => toast.error(formatApiErrorDetail(e.response?.data?.detail) || e.message),
+    onError: (e) => {
+      setError(formatApiErrorDetail(e.response?.data?.detail));
+      if (e.response?.status === 409) invalidateAll();
+    },
+    onSettled: () => { sending.current = false; },
   });
 
   const delMut = useMutation({
@@ -90,6 +99,8 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
   });
 
   const openCreate = () => {
+    setError("");
+    requestId.current = identifyCreate ? crypto.randomUUID() : null;
     setEditing(null);
     const init = {};
     fields.forEach((f) => (init[f.name] = initialValues[f.name] ?? (f.type === "number" ? 0 : "")));
@@ -98,6 +109,8 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
   };
 
   const openEdit = (row) => {
+    setError("");
+    requestId.current = null;
     setEditing(row);
     const init = {};
     fields.forEach((f) => (init[f.name] = row[f.name] ?? (f.type === "number" ? 0 : "")));
@@ -108,6 +121,7 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
   const visibleFields = editing && editFields ? editFields(editing, fields) : fields;
   const submit = (e) => {
     e.preventDefault();
+    if (sending.current || !canEdit) return;
     const payload = {};
     fields.forEach((f) => {
       let v = form[f.name];
@@ -115,7 +129,12 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
       payload[f.name] = v;
     });
     const missing = visibleFields.find(f => f.required && f.type === "select" && !payload[f.name]);
-    if (missing) return toast.error("Veuillez renseigner le champ « " + missing.label + " ».");
+    if (missing) return setError("Veuillez renseigner le champ « " + missing.label + " ».");
+    const issue = checkForm?.(form, editing);
+    if (issue) return setError(issue);
+    if (!editing && requestId.current) payload.request_id = requestId.current;
+    sending.current = true;
+    setError("");
     saveMut.mutate(payload);
   };
 
@@ -179,10 +198,10 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
                     ))}
                     {canEdit && <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        <Button data-testid={`${testid}-edit-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
+                        {canModify(row) && <Button aria-label="Modifier" data-testid={`${testid}-edit-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
                           <Pencil className="h-4 w-4 text-slate-500" />
-                        </Button>
-                        {canDelete(row) && <Button data-testid={`${testid}-delete-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDeleteId(row.id)}>
+                        </Button>}
+                        {canDelete(row) && <Button aria-label="Supprimer" data-testid={`${testid}-delete-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDeleteId(row.id)}>
                           <Trash2 className="h-4 w-4 text-red-500" />
                         </Button>}
                       </div>
@@ -195,30 +214,33 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
         </div>
       </Card>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={next => { if (!sending.current) setOpen(next); }}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-[#451119]">{editing ? "Modifier" : "Ajouter"} — {title}</DialogTitle>
+            <DialogDescription className="sr-only">Vérifiez les informations avant de les enregistrer.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={submit} className="grid grid-cols-2 gap-4 py-2">
+          <form onSubmit={submit} onChange={() => setError("")} className="grid min-w-0 grid-cols-2 gap-4 py-2">
             {visibleFields.map((f) => (
-              <div key={f.name} className={f.colSpan === 1 ? "col-span-1" : "col-span-2"}>
+              <div key={f.name} className={f.colSpan === 1 ? "col-span-2 min-w-0 sm:col-span-1" : "col-span-2 min-w-0"}>
                 <Label className="text-xs font-medium text-slate-600">{f.label}</Label>
                 {f.type === "select" ? (
                   <SelectField field={f} testid={testid} value={form[f.name]}
-                    onChange={(val) => setForm({ ...form, [f.name]: val })} />
+                    onChange={(val) => { setError(""); setForm({ ...form, [f.name]: val }); }} />
                 ) : f.type === "textarea" ? (
                   <Textarea data-testid={`${testid}-field-${f.name}`} className="mt-1 bg-white" value={form[f.name] ?? ""}
                     onChange={(e) => setForm({ ...form, [f.name]: e.target.value })} />
                 ) : (
                   <Input data-testid={`${testid}-field-${f.name}`} type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}
-                    step={f.step} className="mt-1 bg-white" value={form[f.name] ?? ""} required={f.required}
+                    min={f.min} maxLength={f.maxLength} step={f.step} className="mt-1 bg-white" value={form[f.name] ?? ""} required={f.required}
                     onChange={(e) => setForm({ ...form, [f.name]: e.target.value })} />
                 )}
               </div>
             ))}
-            <DialogFooter className="col-span-2 mt-2">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>Annuler</Button>
+            {formNote && <div className="col-span-2 text-sm text-slate-600">{formNote(form, editing)}</div>}
+            {error && <p role="alert" data-testid={`${testid}-form-error`} className="col-span-2 text-sm text-red-700">{error}</p>}
+            <DialogFooter className="col-span-2 mt-2 gap-2">
+              <Button type="button" variant="outline" disabled={saveMut.isPending} onClick={() => setOpen(false)}>Annuler</Button>
               <Button data-testid={`${testid}-submit-btn`} type="submit" disabled={saveMut.isPending}
                 className="bg-[#A57945] hover:bg-[#451119]">
                 {saveMut.isPending ? "Enregistrement..." : "Enregistrer"}

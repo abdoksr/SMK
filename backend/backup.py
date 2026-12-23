@@ -8,7 +8,7 @@ from bson import BSON
 from cryptography.fernet import Fernet
 from pymongo import MongoClient
 
-TRANSIENT = {"auth_sessions", "login_attempts", "drive_states"}
+TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards"}
 
 
 def records(sources):
