@@ -38,7 +38,7 @@ async def next_numero(db, prefix):
 
 async def duplicates(db):
     found = {}
-    for prefix, name in SERIES.items():
+    for name in SERIES.values():
         rows = db[name].aggregate([
             {"$match": {"numero": {"$type": "string"}}},
             {"$group": {"_id": "$numero", "n": {"$sum": 1}}},
@@ -49,8 +49,22 @@ async def duplicates(db):
     return {k: v for k, v in found.items() if v}
 
 
+async def seed(db):
+    """Raise every counter to its highest historical number before any deletion can happen."""
+    for prefix, name in SERIES.items():
+        rows = db[name].aggregate([
+            {"$match": {"numero": {"$regex": rf"^{prefix}-\d{{4}}-\d+$"}}},
+            {"$project": {"parts": {"$split": ["$numero", "-"]}}},
+            {"$group": {"_id": {"$arrayElemAt": ["$parts", 1]},
+                        "top": {"$max": {"$toLong": {"$arrayElemAt": ["$parts", 2]}}}}},
+        ])
+        async for row in rows:
+            await db[COUNTERS].update_one({"_id": f"{prefix}-{row['_id']}"}, {"$max": {"seq": row["top"]}}, upsert=True)
+
+
 async def prepare(db):
-    """Create unique indexes only on clean data. Never renumbers anything."""
+    """Seed counters, then create unique indexes only on clean data. Never renumbers anything."""
+    await seed(db)
     found = await duplicates(db)
     if found:
         detail = "; ".join(f"{name}: " + ", ".join(f"{n} x{c}" for n, c in rows) for name, rows in found.items())

@@ -22,14 +22,20 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
         self.client = AsyncIOMotorClient(URL)
         self.name = "smk_numbering_test_" + uuid4().hex[:8]
         self.db = self.client[self.name]
+        self.extra = []
         for ctx in (patch.object(fin, "db", self.db), patch.object(numbering, "current_year", lambda: 2026)):
             ctx.start()
             self.addCleanup(ctx.stop)
         await numbering.prepare(self.db)
 
     async def asyncTearDown(self):
-        await self.client.drop_database(self.name)
+        for name in [self.name, *self.extra]:
+            await self.client.drop_database(name)
         self.client.close()
+
+    def scratch(self, suffix):
+        self.extra.append(self.name + suffix)
+        return self.client[self.name + suffix]
 
     async def facture(self):
         return await fin.create_facture(fin.FactureIn(date_emission="2026-12-01", client_id="c", montant_ht=100), user={})
@@ -72,6 +78,32 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.devis())["numero"], "DEV-2027-001")
         self.assertEqual((await self.facture())["numero"], "FA-2026-002")
 
+    async def upgrade_then_delete_last(self, prefix, name, create, delete):
+        db = self.scratch("_" + prefix.lower())
+        await db[name].insert_many([{"numero": f"{prefix}-2026-004"}, {"numero": f"{prefix}-2026-005"}])
+        await numbering.prepare(db)
+        last = await db[name].find_one({"numero": f"{prefix}-2026-005"})
+        with patch.object(fin, "db", db):
+            await delete(str(last["_id"]), user={})
+            self.assertEqual((await create())["numero"], f"{prefix}-2026-006")
+
+    async def test_upgrade_then_delete_last_facture(self):
+        await self.upgrade_then_delete_last("FA", "factures", self.facture, fin.delete_facture)
+
+    async def test_upgrade_then_delete_last_devis(self):
+        await self.upgrade_then_delete_last("DEV", "devis", self.devis, fin.delete_devis)
+
+    async def test_seed_keeps_higher_counters(self):
+        await self.db.factures.insert_one({"numero": "FA-2026-005"})
+        await self.db.devis.insert_one({"numero": "DEV-2025-009"})
+        await self.db[numbering.COUNTERS].insert_one({"_id": "FA-2026-x", "seq": 0})
+        await self.db[numbering.COUNTERS].update_one({"_id": "FA-2026"}, {"$set": {"seq": 20}}, upsert=True)
+        await numbering.prepare(self.db)
+        counters = {r["_id"]: r["seq"] async for r in self.db[numbering.COUNTERS].find()}
+        self.assertEqual(counters["FA-2026"], 20)
+        self.assertEqual(counters["DEV-2025"], 9)
+        self.assertEqual((await self.facture())["numero"], "FA-2026-021")
+
     async def test_unique_index_on_clean_data(self):
         await self.facture()
         with self.assertRaises(DuplicateKeyError):
@@ -79,8 +111,7 @@ class Numbering(unittest.IsolatedAsyncioTestCase):
         await self.db.factures.insert_many([{"montant_ht": 1}, {"montant_ht": 2}])
 
     async def test_existing_duplicates_are_reported_not_renumbered(self):
-        db = self.client[self.name + "_dup"]
-        self.addAsyncCleanup(self.client.drop_database, self.name + "_dup")
+        db = self.scratch("_dup")
         await db.factures.insert_many([{"numero": "FA-2026-003"}, {"numero": "FA-2026-003"}])
         await db.devis.insert_one({"numero": "DEV-2026-001"})
         found = await numbering.prepare(db)
