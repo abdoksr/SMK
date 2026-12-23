@@ -14,6 +14,8 @@ import jwt
 from db import client, db as finance_db
 import project_sync
 import site_visits
+import site_catalog
+from pydantic import ValidationError
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from site_pdf import render as render_site_pdf
@@ -728,7 +730,7 @@ async def dashboard(user: dict = Depends(get_current_user)):
     ])
 
     week_end = (studio_today() + timedelta(days=7)).isoformat()
-    meetings = await db.meetings.find({"owner_id": oid}, {"_id": 0}).to_list(3000)
+    meetings = await db.meetings.find({"owner_id": oid}, {"_id": 0, "site": 0}).to_list(3000)
     prochains_rendez_vous = len([
         m for m in meetings
         if m.get("date") and today <= m["date"][:10] <= week_end
@@ -811,7 +813,7 @@ async def get_contact(cid: str, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Contact introuvable")
     pids = c.get("project_ids", [])
     projects = await db.projects.find({"id": {"$in": pids}, "owner_id": user["id"]}, {"_id": 0}).to_list(500)
-    meetings = await db.meetings.find({"contact_id": cid, "owner_id": user["id"]}, {"_id": 0}).sort("date", -1).to_list(500)
+    meetings = await db.meetings.find({"contact_id": cid, "owner_id": user["id"]}, {"_id": 0, "site": 0}).sort("date", -1).to_list(500)
     notes = await db.notes.find({"contact_id": cid, "owner_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
     documents = await db.documents.find({"project_id": {"$in": pids}, "owner_id": user["id"]}, {"_id": 0}).to_list(500)
     return {"contact": c, "projects": projects, "meetings": meetings, "notes": notes, "documents": documents}
@@ -943,7 +945,7 @@ async def list_meetings(project_id: Optional[str] = None, type: Optional[str] = 
             q["date"]["$gte"] = date_from
         if date_to:
             q["date"]["$lte"] = date_to
-    return await db.meetings.find(q, {"_id": 0, "site.header": 0, "site.prior": 0, "site.follow": 0,
+    return await db.meetings.find(q, {"_id": 0, "site.photos": 0, "site.specialties": 0, "site.header": 0, "site.prior": 0, "site.follow": 0,
         "site.checks": 0, "site.points": 0, "site.participants": 0, "site.summary": 0}).sort("date", -1).to_list(2000)
 
 
@@ -967,25 +969,53 @@ async def create_meeting(body: MeetingBody, user: dict = Depends(get_current_use
 
 @org_router.get("/meetings/{mid}")
 async def get_meeting(mid: str, user: dict = Depends(get_current_user)):
-    m = await db.meetings.find_one({"id": mid, "owner_id": user["id"]}, {"_id": 0})
+    return await owned_meeting(mid, user, False)
+
+
+async def owned_meeting(mid, user, include_photos=True):
+    projection = {"_id": 0} if include_photos else {"_id": 0, "site.photos": 0}
+    m = await db.meetings.find_one({"id": mid, "owner_id": user["id"]}, projection)
     if not m:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
     return m
 
 
+@org_router.get("/site-templates")
+async def site_templates(user: dict = Depends(get_current_user)):
+    return {"can_review": site_catalog.reviewer(user), "items": await site_catalog.catalog(db, user)}
+
+
+@org_router.post("/site-templates/{code}/approve")
+async def approve_site_template(code: str, body: site_catalog.Approval, user: dict = Depends(get_current_user)):
+    await site_catalog.approve(db, code, body, user)
+    return await site_templates(user)
+
+
 @org_router.get("/meetings/{mid}/site")
-async def site_detail(mid: str, user: dict = Depends(get_current_user)):
-    return await site_visits.snapshot(db, await get_meeting(mid, user))
+async def site_detail(mid: str, response: Response, user: dict = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await site_visits.snapshot(db, await owned_meeting(mid, user))
 
 
 @org_router.put("/meetings/{mid}/site")
-async def save_site(mid: str, body: site_visits.Report, user: dict = Depends(get_current_user)):
-    return await site_visits.save(db, await get_meeting(mid, user), body, user)
+async def save_site(mid: str, request: Request, response: Response, user: dict = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    visit = await owned_meeting(mid, user)
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > 11_000_000:
+            raise HTTPException(413, "Trop de données pour cette visite")
+        payload.extend(chunk)
+    try:
+        body = site_visits.Report.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(422, "Contenu de visite invalide")
+    return await site_visits.save(db, visit, body, user)
 
 
 @org_router.get("/meetings/{mid}/site/pdf")
 async def site_pdf(mid: str, user: dict = Depends(get_current_user)):
-    report = (await get_meeting(mid, user)).get("site")
+    report = (await owned_meeting(mid, user)).get("site")
     if not report:
         raise HTTPException(409, "Enregistrez la visite avant export")
     content = await run_in_threadpool(render_site_pdf, mid, report)
@@ -1008,7 +1038,7 @@ async def update_meeting(mid: str, body: MeetingUpdate, user: dict = Depends(get
     res = await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": updates})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
-    return await db.meetings.find_one({"id": mid}, {"_id": 0})
+    return await get_meeting(mid, user)
 
 
 @org_router.delete("/meetings/{mid}")
@@ -1026,6 +1056,8 @@ async def meeting_action_to_task(mid: str, action_index: int, user: dict = Depen
     m = await db.meetings.find_one({"id": mid, "owner_id": user["id"]})
     if not m:
         raise HTTPException(status_code=404, detail="Réunion introuvable")
+    if m.get("site", {}).get("final"):
+        raise HTTPException(409, "Visite verrouillée")
     actions = m.get("actions", [])
     if action_index < 0 or action_index >= len(actions):
         raise HTTPException(status_code=404, detail="Action introuvable")
@@ -1036,7 +1068,7 @@ async def meeting_action_to_task(mid: str, action_index: int, user: dict = Depen
         existing = await db.tasks.find_one({"id": existing_id, "owner_id": user["id"]}, {"_id": 0})
         if existing:
             return {"ok": True, "task_id": existing_id, "already_converted": True,
-                    "meeting": await db.meetings.find_one({"id": mid}, {"_id": 0})}
+                    "meeting": await get_meeting(mid, user)}
     tid = new_id()
     await db.tasks.insert_one({
         "id": tid, "owner_id": user["id"], "title": action.get("text", "Action"),
@@ -1047,8 +1079,8 @@ async def meeting_action_to_task(mid: str, action_index: int, user: dict = Depen
         "responsible_id": user["id"], "created_at": now_iso(), "updated_at": now_iso(),
     })
     actions[action_index]["converted_to_task_id"] = tid
-    await db.meetings.update_one({"id": mid}, {"$set": {"actions": actions, "updated_at": now_iso()}})
-    return {"ok": True, "task_id": tid, "meeting": await db.meetings.find_one({"id": mid}, {"_id": 0})}
+    await db.meetings.update_one({"id": mid, "owner_id": user["id"], "site.final": {"$ne": True}}, {"$set": {"actions": actions, "updated_at": now_iso()}})
+    return {"ok": True, "task_id": tid, "meeting": await get_meeting(mid, user)}
 
 
 @org_router.post("/meetings/{mid}/convert-decision")

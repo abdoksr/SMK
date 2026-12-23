@@ -1,3 +1,5 @@
+import SitePhotos from "@/org/components/SitePhotos";
+import SitePhases from "@/org/components/SitePhases";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -29,6 +31,10 @@ function Form({ initial, id, path, close, changed, fr }) {
   const patchItem = (group, key, patch) => change({
     [group]: { ...form[group], [key]: { ...form[group][key], ...patch } },
   });
+  const photos = form.photos || [];
+  const pending = (form.specialties || []).some((item) => !item.approved_at);
+  const evidence = (target) => <SitePhotos {...{ target, photos, lock }} readOnly={form.final}
+    update={(next) => change({ photos: next })} />;
   const h = form.header;
   const rows = Object.values(form.checks);
   const completed = rows.filter((c) => c.result).length;
@@ -41,7 +47,10 @@ function Form({ initial, id, path, close, changed, fr }) {
     const { revision, participants, phase, summary, next_date, checks, follow } = form;
     lock(true);
     try {
-      const { data } = await api.put(path, { revision, participants, phase, summary, next_date, checks, follow, finalize });
+      const templates = Object.fromEntries((form.specialties || []).map((item) => [item.code, item.version]));
+      const attachments = photos.map((p) => p.digest ? { ...p, image: "" } : p);
+      const { data } = await api.put(path, { revision, participants, phase, summary, next_date,
+        checks, follow, templates, photos: attachments, finalize });
       set(data); mark(false); warn(""); changed();
       toast.success(tr("PV enregistré", "Minutes saved"));
     } catch (e) {
@@ -70,6 +79,11 @@ function Form({ initial, id, path, close, changed, fr }) {
       <p className="mt-2 font-semibold">{form.final ? tr("PV validé", "Final minutes") : tr("Brouillon", "Draft")} · {completed}/{rows.length} {tr("renseignés", "recorded")} · {issues} {tr("réserve(s) ouverte(s)", "open issue(s)")}</p>
     </div>
     <fieldset disabled={busy || form.final} className="flex min-w-0 flex-col gap-3">
+      <SitePhases {...{ form, change, lock, tr }} />
+      {pending && <p className="text-sm" style={{ color: "var(--danger)" }}>
+        {tr("Brouillon à valider par Khaoula · Validation du PV bloquée", "Khaoula must approve the checklist before finalization.")}
+      </p>}
+      <span className="text-xs" style={{ color: "var(--ink-muted)" }}>{photos.length}/12 photos</span>
       <Field label={tr("Phase ou lot", "Phase or trade")} {...bind("phase")} />
       <TextArea label={tr("Personnes présentes", "Attendees")} rows={2} {...bind("participants")} />
       {Object.entries(form.prior).map(([key, item]) => <div key={key} className="rounded-lg border p-3 text-sm" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
@@ -77,11 +91,13 @@ function Form({ initial, id, path, close, changed, fr }) {
         <p>{item.note}</p><p>{item.assignee} · {item.due}</p>
         <TextArea label={tr("Vérification et suites", "Verification and follow-up")} rows={2} value={form.follow[key].note}
           onChange={(note) => patchItem("follow", key, { note })} />
-        <label><input type="checkbox" checked={form.follow[key].closed}
-          onChange={(e) => patchItem("follow", key, { closed: e.target.checked })} /> {tr("Réserve levée", "Issue closed")}</label>
+        {evidence(key)}
+        <label><input type="checkbox" disabled={!!item.closed_elsewhere} checked={form.follow[key].closed}
+          onChange={(e) => patchItem("follow", key, { closed: e.target.checked })} /> {item.closed_elsewhere ? tr("Déjà levée dans un autre PV", "Closed in another report") : tr("Réserve levée", "Issue closed")}</label>
       </div>)}
-      {[["before", "Avant la visite", "Before"], ["during", "Sur le chantier", "On site"], ["after", "Après la visite", "After"]].map(([phase, french, english]) => {
+      {[["before", "Avant la visite", "Before"], ["during", "Sur le chantier", "On site"], ["special", "Contrôles spécialisés", "Trade checks"], ["after", "Après la visite", "After"]].map(([phase, french, english]) => {
         const controls = form.points.filter(([group]) => group === phase);
+        if (!controls.length) return null;
         return <details key={phase} className="rounded-[8px] border p-3" style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
           <summary data-testid={"stage-" + phase} className="cursor-pointer text-sm font-semibold">
             {tr(french, english)} · {controls.filter(([, key]) => form.checks[key].result).length}/{controls.length}
@@ -92,6 +108,7 @@ function Form({ initial, id, path, close, changed, fr }) {
             return <div key={key} className="mt-4 flex flex-col gap-2">
               <SelectField testId={"check-" + key} label={tr(caption, en)} options={options} value={item.result} onChange={(result) => update({ result })} />
               <TextArea testId={"note-" + key} label={tr("Observation et localisation", "Observation and location")} rows={2} value={item.note} onChange={(note) => update({ note })} />
+              {evidence(key)}
               {item.result === "issue" && <>
                 <Field label={tr("Responsable de la reprise", "Responsible party")} testId={"owner-" + key} value={item.assignee} onChange={(assignee) => update({ assignee })} />
                 <Field label={tr("Échéance", "Deadline")} type="date" testId={"due-" + key} value={item.due} onChange={(due) => update({ due })} />
@@ -109,7 +126,7 @@ function Form({ initial, id, path, close, changed, fr }) {
     <div className="flex flex-wrap gap-2">
       {!form.final && <>
         <PrimaryBtn testId="site-save" disabled={busy} onClick={() => save(false)}>{tr("Enregistrer", "Save")}</PrimaryBtn>
-        <PrimaryBtn testId="site-final" disabled={busy || dirty || !form.revision} onClick={() => save(true)}>{tr("Valider le PV", "Finalize")}</PrimaryBtn>
+        <PrimaryBtn testId="site-final" disabled={pending || busy || dirty || !form.revision} onClick={() => save(true)}>{tr("Valider le PV", "Finalize")}</PrimaryBtn>
       </>}
       <PrimaryBtn testId="site-pdf" disabled={busy || dirty || !form.revision} onClick={download}>PDF · FR</PrimaryBtn>
       <GhostBtn onClick={cancel}>{tr("Fermer", "Close")}</GhostBtn>
