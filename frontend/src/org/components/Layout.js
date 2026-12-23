@@ -1,3 +1,4 @@
+import { Alerts } from "./Agenda";
 import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useLang } from "@/org/context/LangContext";
@@ -135,6 +136,7 @@ export function Layout({ children }) {
           </a>
           <div className="flex-1" />
           <div className="flex items-center gap-1.5">
+            <Alerts />
             <button data-testid="lang-toggle" onClick={toggleLang} aria-label="language"
               className="flex items-center gap-1 rounded-[8px] border px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--bg)]"
               style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>

@@ -72,3 +72,20 @@ class Studio(unittest.TestCase):
         self.assertEqual(self.c.get(path+"?month=2026-13").status_code, 422)
         self.user["email"] = "other@example.org"
         self.assertEqual(self.c.get(path).status_code, 403)
+
+    def test_agenda(self):
+        body = dict(title="Plan", due_date="2020-01-02", reminder_at="2020-01-01T10:00", project_id=self.pid)
+        self.assertEqual(self.c.post("tasks", json=dict(body, reminder_at="bad")).status_code, 422)
+        task = self.c.post("tasks", json=body).json()
+        self.c.post("meetings", json=dict(title="Visite", date="2020-01-04", type="visite_chantier", project_id=self.pid))
+        rows = self.c.get("agenda").json()
+        self.assertEqual([x["kind"] for x in rows], ["reminder", "task", "visit"])
+        self.assertTrue(rows[0]["pending"])
+        path = "agenda/" + rows[0]["key"] + "/read"
+        self.user["id"] = "another"
+        self.assertEqual(self.c.post(path).status_code, 404)
+        self.user["id"] = "owner"
+        self.assertEqual(self.c.post(path).status_code, 200)
+        self.assertFalse(self.c.get("agenda").json()[0]["pending"])
+        self.c.put("tasks/" + task["id"], json={"status": "terminee"})
+        self.assertEqual(len(self.c.get("agenda").json()), 1)

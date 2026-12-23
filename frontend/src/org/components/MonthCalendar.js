@@ -11,7 +11,7 @@ import { PriorityBadge } from "@/org/components/PriorityBadge";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 // tasks with due_date -> placed on day cells. Drag task to another day => onChangeDate(taskId, 'YYYY-MM-DD')
-export function MonthCalendar({ tasks, onChangeDate, onTaskClick }) {
+export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTaskClick }) {
   const { t, lang } = useLang();
   const locale = lang === "fr" ? frLocale : enUS;
   const [cursor, setCursor] = useState(new Date());
@@ -98,6 +98,10 @@ export function MonthCalendar({ tasks, onChangeDate, onTaskClick }) {
                       </span>
                     </div>
                     <div className="flex flex-col gap-1">
+                      {events.filter(e => e.day === key).map(e =>
+                        <button key={e.key} title={e.label} className="truncate rounded px-1 text-left text-xs"
+                          style={{ backgroundColor: "var(--bg)", color: "var(--org-accent)" }}
+                          onClick={() => onEvent(e)}>{e.label}</button>)}
                       {dayTasks.map((tk, i) => (
                         <Draggable draggableId={tk.id} index={i} key={tk.id}>
                           {(dp, ds) => (

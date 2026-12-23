@@ -13,6 +13,7 @@ import jwt
 
 from db import client, db as finance_db
 import project_sync
+import agenda
 import site_visits
 import site_catalog
 from pydantic import ValidationError
@@ -528,6 +529,7 @@ def studio_today():
 
 
 async def validate_task(changes, user, existing=None):
+    agenda.validate(changes.get("reminder_at"))
     existing = existing or {}
     owner = user["id"]
     if "title" in changes:
@@ -671,7 +673,7 @@ async def get_task(tid: str, user: dict = Depends(get_current_user)):
 @org_router.put("/tasks/{tid}")
 async def update_task(tid: str, body: TaskUpdate, user: dict = Depends(get_current_user)):
     existing = await get_task(tid, user)
-    clearable = {"responsible_id", "project_id", "step_id", "due_date", "start_date"}
+    clearable = {"reminder_at", "responsible_id", "project_id", "step_id", "due_date", "start_date"}
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in clearable}
     await validate_task(updates, user, existing)
     if not updates:
@@ -1447,3 +1449,16 @@ async def project_ledger(pid: str, month: str = Query("", pattern=r"^(?:[0-9]{4}
                          user: dict = Depends(get_current_user)):
     await get_project(pid, user)
     return await studio_finance.ledger(finance_db, user, pid, month)
+
+
+@org_router.get("/agenda")
+async def agenda_items(user: dict = Depends(get_current_user)):
+    return await agenda.events(db, user["id"])
+
+
+@org_router.post("/agenda/{key}/read")
+async def read_reminder(key: str, user: dict = Depends(get_current_user)):
+    if not any(e["key"] == key and e["pending"] for e in await agenda.events(db, user["id"])):
+        raise HTTPException(404, "Rappel indisponible")
+    await db.read_alerts.update_one({"_id": key}, {"$setOnInsert": {"owner_id": user["id"], "at": now_iso()}}, upsert=True)
+    return {"ok": True}
