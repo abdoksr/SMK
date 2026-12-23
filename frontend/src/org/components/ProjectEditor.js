@@ -1,8 +1,9 @@
+import { projectCategories } from "@/org/lib/projectCategories";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useLang } from "@/org/context/LangContext";
-import { Modal, Field, GhostBtn, PrimaryBtn } from "@/org/components/kit";
+import { Modal, Field, SelectField, GhostBtn, PrimaryBtn } from "@/org/components/kit";
 import api from "@/org/lib/api";
 
 const fields = [
@@ -55,6 +56,10 @@ export function ProjectEditor({ project, close }) {
           onClick={() => save.mutate()}>{t("save")}</PrimaryBtn>
       </>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <SelectField testId="edit-category" label={fr ? "Catégorie du projet" : "Project category"}
+          value={current.drive_category || ""} onChange={v => setChanges(old => ({ ...old, drive_category: v }))}
+          options={[{ value: "", label: fr ? "Automatique selon le type" : "Automatic by type" },
+            ...projectCategories.map(([value, french, english]) => ({ value, label: fr ? french : english }))]} />
         {fields.map(([key, french, english, type, placeholder]) =>
           <Field key={key} testId={`edit-${key}`} label={fr ? french : english}
             type={type} value={current[key] ?? ""} placeholder={placeholder}

@@ -1,10 +1,17 @@
+import DocumentFile from "./DocumentFile";
+import { folderOptions } from "@/org/lib/documentFolders";
 import { StatusBadge } from "@/org/components/StatusBadge";
 import { useLang } from "@/org/context/LangContext";
 import { FileText, ExternalLink, Trash2, CheckCircle2, AlertTriangle } from "lucide-react";
 
-export function DocumentCard({ doc, isLatest, onEdit, onDelete }) {
-  const { t, label } = useLang();
+export function DocumentCard({ doc, isLatest, onDelete, onMove, moving, readonly }) {
+  const { t, label, lang } = useLang();
+  const fr = lang === "fr";
   const obsolete = doc.status === "obsolete";
+  const remove = () => {
+    const message = fr ? "Supprimer ce document et son éventuel fichier ?" : "Delete this document and its attached file?";
+    if (window.confirm(message)) onDelete(doc.id);
+  };
   return (
     <div data-testid={`document-card-${doc.id}`}
       className="rounded-[10px] border p-4 shadow-sm transition-shadow hover:shadow-md"
@@ -35,15 +42,15 @@ export function DocumentCard({ doc, isLatest, onEdit, onDelete }) {
           </div>
         </div>
         <div className="flex items-center gap-1">
-          {doc.external_link && (
+          {/^https?:\/\//i.test(doc.external_link) && (
             <a data-testid={`document-link-${doc.id}`} href={doc.external_link} target="_blank" rel="noreferrer"
               onClick={(e) => e.stopPropagation()} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label="open link">
               <ExternalLink size={15} strokeWidth={1.5} style={{ color: "var(--progress)" }} />
             </a>
           )}
-          <button data-testid={`document-delete-${doc.id}`} onClick={() => onDelete(doc.id)} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label="delete">
+          {!readonly && <button data-testid={`document-delete-${doc.id}`} onClick={remove} className="rounded-md p-1.5 hover:bg-[var(--bg)]" aria-label={t("delete")}>
             <Trash2 size={15} strokeWidth={1.5} style={{ color: "var(--danger)" }} />
-          </button>
+          </button>}
         </div>
       </div>
       {obsolete && (
@@ -51,6 +58,19 @@ export function DocumentCard({ doc, isLatest, onEdit, onDelete }) {
           <AlertTriangle size={12} strokeWidth={1.75} /> {t("obsolete_warning")}
         </p>
       )}
+      {onMove && !readonly && <label className="mt-3 flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--ink-muted)" }}>
+        {fr ? "Dossier" : "Folder"}
+        <select className="min-w-0 max-w-full rounded-lg border px-2 py-1.5" disabled={moving}
+          style={{ background: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}
+          value={doc.folder || "other"} data-testid={`move-document-${doc.id}`}
+          onChange={e => onMove({ id: doc.id, folder: e.target.value })}>
+          {folderOptions(lang).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>}
+      {doc.awaiting_file && <p className="mt-2 text-sm" style={{ color: "var(--danger)" }}>
+        {fr ? "Fichier en attente" : "File pending"}
+      </p>}
+      <DocumentFile documentId={doc.id} attachment={doc.attachment} readonly={readonly} />
       {doc.comment && <p className="mt-2 text-xs" style={{ color: "var(--ink-muted)" }}>{doc.comment}</p>}
     </div>
   );

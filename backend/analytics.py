@@ -1,4 +1,9 @@
-from fastapi import APIRouter, Depends
+from decimal import Decimal
+from typing import Annotated, Literal
+from xml.sax.saxutils import escape
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from datetime import datetime, date
 import io
@@ -293,37 +298,126 @@ async def budget_comparaison(annee: int, user=protect):
 
 
 # ----------------------------- Rapports -----------------------------
-async def _rapport_data(periode, annee, mois):
-    factures, depenses, paiements, projects, _ = await _load_all()
+Period = Literal["mensuel", "trimestriel", "annuel"]
+ReportYear = Annotated[int | None, Query(ge=1, le=9999)]
+ReportMonth = Annotated[int | None, Query(ge=1, le=12)]
 
-    def in_period(dstr):
-        if _year_of(dstr) != annee:
+
+def _report_amount(value):
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            raise ValueError
+        return amount
+    except (ValueError, ArithmeticError):
+        raise HTTPException(422, "Vérifiez les montants et la TVA dans Finance.") from None
+
+
+def _report_cost(item):
+    """Use the invoice-by-invoice VAT rounding applied by the Finance portal."""
+    ht = _report_amount(item.get("montant_ht"))
+    tax = _report_amount(item.get("tva_pct", 20))
+    return ht, _report_amount(compute_tva(float(ht), float(tax))[1])
+
+
+async def _rapport_data(periode, annee, mois, project_id=None):
+    """Dates apply independently to invoices, receipts and expenses.
+
+    A payment belongs to its invoice's project even when billed in another month.
+    As in the original report, outstanding balances include all dates. Use the
+    complete ledger rather than the limited result sets of the CRUD screens.
+    """
+    query = {}
+    project_name = "Tout le cabinet"
+    if project_id == "unassigned":
+        project_name = "Sans projet"
+        query = {"project_id": {"$in": [None, ""]}}
+    elif project_id:
+        if not ObjectId.is_valid(project_id):
+            raise HTTPException(422, "Identifiant de projet invalide.")
+        project = await db.projects.find_one({"_id": ObjectId(project_id)}, {"nom": 1})
+        if not project:
+            raise HTTPException(404, "Projet de facturation introuvable.")
+        project_id = str(project["_id"])
+        query = {"project_id": project_id}
+        project_name = project["nom"]
+
+    def in_period(day):
+        if _year_of(day) != annee:
             return False
+        if periode == "annuel":
+            return True
+        month = _month_of(day)
         if periode == "mensuel":
-            return _month_of(dstr) == mois
-        if periode == "trimestriel":
-            m = _month_of(dstr) or 1
-            return (m - 1) // 3 == (mois - 1) // 3
-        return True
+            return month == mois
+        return bool(month and (month - 1) // 3 == (mois - 1) // 3)
 
-    ca = sum(_num(f["montant_ht"]) for f in factures if in_period(f["date_emission"]))
-    dep = sum(compute_tva(_num(d["montant_ht"]), _num(d.get("tva_pct", 20)))[1] for d in depenses if in_period(d["date"]))
-    dep_ht = sum(_num(d["montant_ht"]) for d in depenses if in_period(d["date"]))
-    encaisse = sum(_num(p["montant"]) for p in paiements if in_period(p["date"]))
-    nb_factures = sum(1 for f in factures if in_period(f["date_emission"]))
-    a_encaisser = sum(f["solde_du"] for f in factures if f["solde_du"] > 0.01)
+    balances = {}
+    ca = billed = receipts = Decimal(0)
+    count = 0
+    async for invoice in db.factures.find(query, {"date_emission": 1, "montant_ht": 1, "tva_pct": 1}):
+        ht, ttc = _report_cost(invoice)
+        balances[str(invoice["_id"])] = ttc
+        if in_period(invoice.get("date_emission")):
+            ca += ht
+            billed += ttc
+            count += 1
+
+    payments = {"facture_id": {"$in": list(balances)}} if project_id else {}
+    async for payment in db.paiements.find(payments, {"date": 1, "facture_id": 1, "montant": 1}):
+        amount = _report_amount(payment.get("montant"))
+        invoice_id = payment.get("facture_id")
+        if invoice_id in balances:
+            balances[invoice_id] -= amount
+        if in_period(payment.get("date")):
+            receipts += amount
+    # Match studio_finance.ledger: keep every positive balance, including a single centime.
+    outstanding = sum(v for v in balances.values() if v > 0)
+
+    categories = {}
+    unassigned = Decimal(0)
+    async for expense in db.depenses.find(query):
+        if not in_period(expense.get("date")):
+            continue
+        ht, ttc = _report_cost(expense)
+        category = (expense.get("categorie") or "").strip() or "Sans catégorie"
+        item = categories.setdefault(category, dict(categorie=category, nombre=0,
+            ht=Decimal(0), payees=Decimal(0), impayees=Decimal(0), ttc=Decimal(0)))
+        item["nombre"] += 1
+        item["ht"] += ht
+        item["ttc"] += ttc
+        if expense.get("statut_paiement") == "Payée":
+            item["payees"] += ttc
+        elif expense.get("statut_paiement") == "Impayée":
+            item["impayees"] += ttc
+        else:
+            raise HTTPException(422, "Vérifiez le statut de paiement des dépenses de la période.")
+        if not expense.get("project_id"):
+            unassigned += ttc
+
+    def total(key):
+        return sum((item[key] for item in categories.values()), Decimal(0))
+
+    paid = total("payees")
     return {
         "periode": periode, "annee": annee, "mois": mois,
-        "chiffre_affaires": round(ca, 2), "depenses": round(dep, 2),
-        "benefice": round(ca - dep_ht, 2), "encaisse": round(encaisse, 2),
-        "nb_factures": nb_factures, "a_encaisser": round(a_encaisser, 2),
+        "project_id": project_id, "project_name": project_name,
+        "chiffre_affaires": round(ca, 2), "facture_ttc": billed,
+        "depenses": total("ttc"), "depenses_ht": round(total("ht"), 2),
+        "depenses_payees": paid, "depenses_impayees": total("impayees"),
+        "depenses_sans_projet": unassigned,
+        "depenses_par_categorie": [categories[name] for name in sorted(categories, key=str.casefold)],
+        "benefice": round(ca - total("ht"), 2), "encaisse": round(receipts, 2),
+        "solde_periode": round(receipts - paid, 2),
+        "nb_factures": count, "a_encaisser": round(outstanding, 2),
     }
 
 
 @analytics_router.get("/rapports")
-async def rapports(periode: str = "mensuel", annee: int = None, mois: int = None, user=protect):
+async def rapports(periode: Period = "mensuel", annee: ReportYear = None, mois: ReportMonth = None,
+                   project_id: str | None = None, user=protect):
     now = date.today()
-    return await _rapport_data(periode, annee or now.year, mois or now.month)
+    return await _rapport_data(periode, annee or now.year, mois or now.month, project_id)
 
 
 def _fmt(v):
@@ -331,7 +425,8 @@ def _fmt(v):
 
 
 @analytics_router.get("/rapports/pdf")
-async def rapport_pdf(periode: str = "mensuel", annee: int = None, mois: int = None, user=protect):
+async def rapport_pdf(periode: Period = "mensuel", annee: ReportYear = None, mois: ReportMonth = None,
+                      project_id: str | None = None, user=protect):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib import colors
     from reportlab.lib.units import mm
@@ -341,44 +436,60 @@ async def rapport_pdf(periode: str = "mensuel", annee: int = None, mois: int = N
     now = date.today()
     annee = annee or now.year
     mois = mois or now.month
-    data = await _rapport_data(periode, annee, mois)
-
-    label = {"mensuel": f"Mensuel — {MONTHS_FR_FULL[mois - 1]} {annee}",
-             "trimestriel": f"Trimestriel — T{(mois - 1) // 3 + 1} {annee}",
-             "annuel": f"Annuel — {annee}"}[periode]
+    data = await _rapport_data(periode, annee, mois, project_id)
+    label = {"mensuel": f"{MONTHS_FR_FULL[mois - 1]} {annee}",
+             "trimestriel": f"T{(mois - 1) // 3 + 1} {annee}",
+             "annuel": f"Année {annee}"}[periode]
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=25 * mm, leftMargin=20 * mm, rightMargin=20 * mm)
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=16 * mm, bottomMargin=16 * mm,
+                            leftMargin=15 * mm, rightMargin=15 * mm)
     styles = getSampleStyleSheet()
-    navy = colors.HexColor("#1F3864")
-    title_style = ParagraphStyle("t", parent=styles["Title"], textColor=navy, fontSize=20)
-    sub = ParagraphStyle("s", parent=styles["Normal"], textColor=colors.HexColor("#64748B"), fontSize=11)
-    elems = [Paragraph(f"{COMPANY_NAME} — Rapport Financier", title_style), Spacer(1, 4),
-             Paragraph(label, sub), Spacer(1, 16)]
+    burgundy = colors.HexColor("#451119")
+    title = ParagraphStyle("title", parent=styles["Heading1"], textColor=burgundy)
+    sub = ParagraphStyle("sub", parent=styles["Normal"], textColor=colors.HexColor("#475569"))
+    small = ParagraphStyle("small", parent=styles["Normal"], fontSize=9)
+
+    def table(rows, widths):
+        result = Table(rows, colWidths=[width * mm for width in widths], repeatRows=1)
+        result.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), burgundy),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#FAF7F1")]),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        return result
 
     rows = [
         ["Indicateur", "Valeur"],
-        ["Chiffre d'affaires (HT)", _fmt(data["chiffre_affaires"])],
-        ["Dépenses (TTC)", _fmt(data["depenses"])],
-        ["Bénéfice net", _fmt(data["benefice"])],
-        ["Montant encaissé", _fmt(data["encaisse"])],
-        ["Nombre de factures", str(data["nb_factures"])],
-        ["Créances à encaisser", _fmt(data["a_encaisser"])],
+        ["Factures émises", str(data["nb_factures"])],
+        ["Facturé HT", _fmt(data["chiffre_affaires"])],
+        ["Facturé TTC", _fmt(data["facture_ttc"])],
+        ["Dépenses HT", _fmt(data["depenses_ht"])],
+        ["Facturé HT - dépenses HT", _fmt(data["benefice"])],
+        ["Encaissements", _fmt(data["encaisse"])],
+        ["Dépenses payées TTC", _fmt(data["depenses_payees"])],
+        ["Encaissements - dépenses payées", _fmt(data["solde_periode"])],
+        ["Reste à encaisser (toutes dates)", _fmt(data["a_encaisser"])],
     ]
-    t = Table(rows, colWidths=[100 * mm, 60 * mm])
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), navy),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 11),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
-        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-        ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10),
-    ]))
-    elems += [t, Spacer(1, 20),
-              Paragraph(f"Généré le {now.strftime('%d/%m/%Y')} — Devise : Dirham marocain (DH)", sub)]
+    breakdown = [["Catégorie", "Nombre", "Payé TTC", "Impayé TTC", "Total TTC"]]
+    for row in data["depenses_par_categorie"]:
+        breakdown.append([Paragraph(escape(row["categorie"]), small), str(row["nombre"]),
+                          _fmt(row["payees"]), _fmt(row["impayees"]), _fmt(row["ttc"])])
+    breakdown.append(["Total", str(sum(row["nombre"] for row in data["depenses_par_categorie"])),
+                      _fmt(data["depenses_payees"]), _fmt(data["depenses_impayees"]), _fmt(data["depenses"])])
+    elems = [Paragraph(f"{escape(COMPANY_NAME)} — Rapport financier", title),
+             Paragraph(f"{label} · {escape(data['project_name'])}", sub), Spacer(1, 14),
+             table(rows, [115, 60]), Paragraph("Dépenses par catégorie", styles["Heading2"]),
+             table(breakdown, [54, 17, 34, 34, 36]), Spacer(1, 8)]
+    if not project_id:
+        elems.append(Paragraph("Dont dépenses sans projet : " + _fmt(data["depenses_sans_projet"]), sub))
+    elems += [Paragraph("Paiements à la date d’encaissement. Dépenses à leur date, selon le statut actuel.", sub),
+              Spacer(1, 10), Paragraph(f"Généré le {now.strftime('%d/%m/%Y')} · Dirham marocain (DH)", sub)]
     doc.build(elems)
     buf.seek(0)
     fname = f"rapport_{periode}_{annee}_{mois}.pdf"

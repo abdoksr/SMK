@@ -250,10 +250,11 @@ export const CONTACT_STATUSES = [
   "nouveau", "a_contacter", "contacte", "rdv_prevu", "besoin_analyse",
   "decision_attente", "projet_confirme", "non_retenu", "archive",
 ];
-export const CONTRACT_CATEGORIES = ["contrat_initial", "contrat_legalise", "contrat_vise"];
+export const CONTRACT_CATEGORIES = ["contrat_initial", "contrat_signe", "contrat_legalise", "contrat_vise"];
 export const DOCUMENT_CATEGORIES = [
   ...CONTRACT_CATEGORIES, "plan_cadastral", "titre_foncier", "cin", "pv_chantier",
-  "brief", "programme", "plan", "coupe", "facade", "detail", "rendu_3d",
+  "brief", "programme", "esquisse", "dwg", "plan", "coupe", "facade", "detail", "rendu_3d",
+  "maquette_3d", "planche_autorisation", "plan_execution",
   "presentation", "autorisation", "permis", "courrier", "compte_rendu",
   "rapport", "photographie", "document_chantier", "document_client",
 ];
@@ -389,11 +390,15 @@ Object.assign(translations.en, {
   no_contracts: "No agreements", all_contracts: "All copies", more: "More tools",
 });
 Object.assign(ENUM_LABELS.fr, {
+  contrat_signe: "Contrat signé", esquisse: "Esquisse", dwg: "Plan DWG", maquette_3d: "Maquette 3D",
+  planche_autorisation: "Planche d’autorisation", plan_execution: "Plan d’exécution",
   contrat_initial: "Contrat initial", contrat_legalise: "Contrat signé et légalisé",
   contrat_vise: "Contrat visé par l’Ordre des architectes", visite_chantier: "Visite de chantier",
   plan_cadastral: "Plan cadastral", titre_foncier: "Titre foncier", cin: "Carte nationale", pv_chantier: "PV de chantier",
 });
 Object.assign(ENUM_LABELS.en, {
+  contrat_signe: "Signed agreement", esquisse: "Sketch", dwg: "DWG drawing", maquette_3d: "3D model",
+  planche_autorisation: "Permit sheet", plan_execution: "Working drawing",
   contrat_initial: "Initial agreement", contrat_legalise: "Signed and legalized agreement",
   contrat_vise: "Agreement endorsed by the Order of Architects", visite_chantier: "Site visit",
   plan_cadastral: "Cadastral plan", titre_foncier: "Land title", cin: "National ID", pv_chantier: "Site report",

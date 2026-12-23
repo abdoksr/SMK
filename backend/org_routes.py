@@ -13,6 +13,7 @@ import hashlib
 from pymongo.errors import DuplicateKeyError
 import studio_security as security
 import contracts
+import document_files
 import studio_finance
 from fastapi import Query
 
@@ -26,6 +27,7 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from site_pdf import render as render_site_pdf
 import drive_sync
+import document_folders
 
 # ------------------------------------------------------------------ DB (org uses its own database on the same Atlas cluster)
 db = client[os.environ.get("DB_NAME_ORG", "smk_org")]
@@ -134,6 +136,7 @@ class ProjectBody(ProjectDetails):
 
 
 class ProjectUpdate(ProjectDetails):
+    drive_category: Optional[str] = None
     name: Optional[str] = None
     reference: Optional[str] = None
     type: Optional[str] = None
@@ -439,6 +442,8 @@ async def update_project(pid: str, body: ProjectUpdate, user: dict = Depends(get
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="Aucune donnée à mettre à jour")
+    if updates.get("drive_category") and updates["drive_category"] not in drive_sync.CATEGORIES:
+        raise HTTPException(422, "Catégorie de projet inconnue")
     if {"start_date", "target_date"} & updates.keys():
         check_dates({**await get_project(pid, user), **updates})
     updates["updated_at"] = now_iso()
@@ -863,8 +868,9 @@ async def delete_contact(cid: str, user: dict = Depends(get_current_user)):
 
 
 # ------------------------------------------------------------------ documents
-class DocumentBody(BaseModel):
+class DocumentFields(BaseModel):
     title: str
+    folder: Optional[document_folders.Folder] = None
     project_id: Optional[str] = None
     step_id: Optional[str] = None
     category: Optional[str] = "plan"
@@ -876,7 +882,11 @@ class DocumentBody(BaseModel):
     notes: Optional[str] = None
 
 
-class DocumentUpdate(DocumentBody):
+class DocumentBody(DocumentFields):
+    awaiting_file: bool = False
+
+
+class DocumentUpdate(DocumentFields):
     title: Optional[str] = None
 
 
@@ -890,45 +900,82 @@ async def list_documents(project_id: Optional[str] = None, category: Optional[st
         q["category"] = category
     if status:
         q["status"] = status
-    return await db.documents.find(q, {"_id": 0}).sort("updated_at", -1).to_list(3000)
+    rows = await db.documents.find(q, {"_id": 0}).sort("updated_at", -1).to_list(3000)
+    return [document_folders.classify(doc) for doc in rows]
+
+
+async def check_document_project(doc, user):
+    pid = doc.get("project_id")
+    if not pid:
+        if doc.get("category") in document_folders.CONTRACTS or doc.get("folder"):
+            raise HTTPException(422, "Projet requis pour ce classement")
+    elif not await db.projects.find_one({"id": pid, "owner_id": user["id"]}, {"_id": 1}):
+        raise HTTPException(422, "Projet introuvable")
 
 
 @org_router.post("/documents")
 async def create_document(body: DocumentBody, user: dict = Depends(get_current_user)):
-    if body.category in {"contrat_initial", "contrat_legalise", "contrat_vise"}:
-        if not body.project_id or not await db.projects.find_one({"id": body.project_id, "owner_id": user["id"]}):
-            raise HTTPException(status_code=422, detail="Projet requis pour ce contrat")
-    # Track separate versions of each document category, including signed and endorsed copies.
-    if body.project_id and body.status not in {"archive", "obsolete"}:
-        await db.documents.update_many(
-            {"owner_id": user["id"], "title": body.title, "project_id": body.project_id,
-             "category": body.category, "status": {"$nin": ["archive", "obsolete"]}},
-            {"$set": {"status": "obsolete", "updated_at": now_iso()}},
-        )
     doc = {
         "id": new_id(), "owner_id": user["id"], **body.model_dump(),
         "created_at": now_iso(), "updated_at": now_iso(),
     }
+    await check_document_project(doc, user)
     await db.documents.insert_one(doc)
-    return clean(doc)
+    await document_folders.promote(db.documents, doc, now_iso())
+    return document_folders.classify(clean(doc))
+
+
+async def complete_document_upload(did, user):
+    """Run once, after successful attachment storage. Failed uploads preserve the previous file."""
+    result = await db.documents.find_one_and_update(
+        {"id": did, "owner_id": user["id"], "awaiting_file": True,
+         "attachment": {"$exists": True}},
+        {"$set": {"awaiting_file": False}}, projection={"_id": 0},
+    )
+    if result:
+        result["awaiting_file"] = False
+        await document_folders.promote(db.documents, result, now_iso())
 
 
 @org_router.put("/documents/{did}")
 async def update_document(did: str, body: DocumentUpdate, user: dict = Depends(get_current_user)):
     updates = strip_none(body)
+    query = {"id": did, "owner_id": user["id"]}
+    if updates.keys() & {"project_id", "category", "folder"}:
+        current = await db.documents.find_one(query, {"category": 1, "project_id": 1, "folder": 1})
+        if not current:
+            raise HTTPException(404, "Document introuvable")
+        await check_document_project({**current, **updates}, user)
     updates["updated_at"] = now_iso()
-    res = await db.documents.update_one({"id": did, "owner_id": user["id"]}, {"$set": updates})
-    if res.matched_count == 0:
+    doc = await db.documents.find_one_and_update(
+        query, {"$set": updates}, projection={"_id": 0}, return_document=True,
+    )
+    if not doc:
         raise HTTPException(status_code=404, detail="Document introuvable")
-    return await db.documents.find_one({"id": did}, {"_id": 0})
+    return document_folders.classify(doc)
 
 
 @org_router.delete("/documents/{did}")
 async def delete_document(did: str, user: dict = Depends(get_current_user)):
-    res = await db.documents.delete_one({"id": did, "owner_id": user["id"]})
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Document introuvable")
+    key = {"id": did, "owner_id": user["id"]}
+    doc = await db.documents.find_one_and_delete(key)
+    if not doc:
+        raise HTTPException(404, "Document introuvable")
+    if doc.get("attachment"):
+        await db.document_files.delete_one({"_id": doc["attachment"]["blob_id"], **key})
     return {"ok": True}
+
+
+@org_router.put("/documents/{did}/file")
+async def attach_document(did: str, request: Request, user: dict = Depends(get_current_user)):
+    metadata = await document_files.upload(db, {"id": did, "owner_id": user["id"]}, request, now_iso())
+    await complete_document_upload(did, user)
+    return metadata
+
+
+@org_router.get("/documents/{did}/file")
+async def download_document(did: str, user: dict = Depends(get_current_user)):
+    return await document_files.download(db, {"id": did, "owner_id": user["id"]})
 
 
 # ------------------------------------------------------------------ meetings

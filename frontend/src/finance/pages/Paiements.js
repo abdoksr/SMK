@@ -1,3 +1,4 @@
+import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
 import { useQuery } from "@tanstack/react-query";
 import { Mail, CalendarClock } from "lucide-react";
 import { CrudManager } from "@/finance/components/CrudManager";
@@ -13,9 +14,10 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/shared/components/ui/table";
 
-function Relances() {
-  const { data: relances = [] } = useQuery({ queryKey: ["/relances"], queryFn: async () => (await api.get("/relances")).data });
+function Relances({ matches }) {
+  const { data: rows = [] } = useQuery({ queryKey: ["/relances"], queryFn: async () => (await api.get("/relances")).data });
 
+  const relances = rows.filter(matches);
   const sendReminder = (r) => {
     const subject = encodeURIComponent(`Rappel de paiement — Facture ${r.numero}`);
     const body = encodeURIComponent(
@@ -60,9 +62,9 @@ function Relances() {
   );
 }
 
-function Echeancier() {
+function Echeancier({ scope }) {
   const { data: factures = [] } = useQuery({ queryKey: ["/factures"], queryFn: async () => (await api.get("/factures")).data });
-  const items = factures.filter((f) => f.solde_du > 0.01 && f.date_echeance)
+  const items = factures.filter(scope.matches).filter((f) => f.solde_du > 0.01 && f.date_echeance)
     .sort((a, b) => new Date(a.date_echeance) - new Date(b.date_echeance));
 
   return (
@@ -96,7 +98,15 @@ function Echeancier() {
 }
 
 export default function Paiements() {
+  const scope = useProjectScope();
   const { factureOptions } = useRefData();
+  const { data: invoices = [], isPending, isError } = useQuery({
+    queryKey: ["/factures"], queryFn: async () => (await api.get("/factures")).data,
+  });
+  const ids = new Set(invoices.filter(scope.matches).map(f => f.id));
+  const matches = payment => !scope.project || ids.has(payment.facture_id);
+  const choices = factureOptions.filter(o => ids.has(o.value));
+  const invoice = new URLSearchParams(window.location.search).get("invoice");
 
   const columns = [
     { key: "date", label: "Date", render: (r) => formatDate(r.date) },
@@ -110,7 +120,7 @@ export default function Paiements() {
   const fields = [
     { name: "date", label: "Date", type: "date", required: true, colSpan: 1 },
     { name: "montant", label: "Montant reçu (DH)", type: "number", step: "0.01", required: true, colSpan: 1 },
-    { name: "facture_id", label: "Facture", type: "select", options: factureOptions, required: true, colSpan: 2 },
+    { name: "facture_id", label: "Facture", type: "select", options: choices, required: true, colSpan: 2 },
     { name: "mode_paiement", label: "Mode de paiement", type: "select", options: MODES_PAIEMENT, colSpan: 1 },
     { name: "banque", label: "Banque / Caisse", type: "text", colSpan: 1 },
     { name: "notes", label: "Notes", type: "textarea", colSpan: 2 },
@@ -122,6 +132,9 @@ export default function Paiements() {
         <h1 className="text-3xl font-semibold tracking-tight text-[#451119]">Paiements</h1>
         <p className="mt-1 text-sm text-slate-500">Encaissements, relances et échéancier</p>
       </div>
+      <ProjectScope scope={scope} />
+      {isError && <p role="alert" className="text-sm text-red-700">Impossible de charger les factures.</p>}
+      {!isPending && !isError && !choices.length && <p className="text-sm text-slate-600">Créez une facture avant de saisir un paiement.</p>}
       <Tabs defaultValue="paiements">
         <TabsList data-testid="paiements-tabs">
           <TabsTrigger value="paiements" data-testid="tab-paiements">Paiements</TabsTrigger>
@@ -130,10 +143,11 @@ export default function Paiements() {
         </TabsList>
         <TabsContent value="paiements" className="mt-6">
           <CrudManager title="Paiements reçus" endpoint="/paiements" testid="paiements"
-            columns={columns} fields={fields} initialValues={{ facture_id: new URLSearchParams(window.location.search).get("invoice") || "", mode_paiement: "Virement" }} />
+            filterRow={matches} disableCreate={scope.unavailable || !choices.length}
+            columns={columns} fields={fields} initialValues={{ facture_id: ids.has(invoice) ? invoice : "", mode_paiement: "Virement" }} />
         </TabsContent>
-        <TabsContent value="relances" className="mt-6"><Relances /></TabsContent>
-        <TabsContent value="echeancier" className="mt-6"><Echeancier /></TabsContent>
+        <TabsContent value="relances" className="mt-6"><Relances matches={matches} /></TabsContent>
+        <TabsContent value="echeancier" className="mt-6"><Echeancier scope={scope} /></TabsContent>
       </Tabs>
     </div>
   );

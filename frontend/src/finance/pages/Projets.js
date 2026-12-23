@@ -1,3 +1,5 @@
+import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
+import { Link } from "react-router-dom";
 import { CrudManager } from "@/finance/components/CrudManager";
 import { useRefData } from "@/finance/hooks/useRefData";
 import { StatusBadge } from "@/finance/components/StatusBadge";
@@ -5,11 +7,13 @@ import { formatDH, TYPES_PROJET, STATUTS_PROJET } from "@/finance/lib/format";
 import { AlertTriangle } from "lucide-react";
 
 export default function Projets() {
+  const scope = useProjectScope();
   const { clientOptions } = useRefData();
 
   const columns = [
     { key: "nom", label: "Projet", render: (r) => <span className="font-medium text-[#451119]">{r.nom}
       {r.org_project_key && <span className="block text-xs text-slate-500">Organisation</span>}
+      <Link className="block text-sm underline underline-offset-2" to={"/rapports?project=" + encodeURIComponent(r.id)}>Bilan du projet</Link>
     </span> },
     { key: "client_nom", label: "Client", render: (r) => r.org_project_key && !r.client_id
       ? <span className="text-amber-800">{r.org_client_name || "Client"} · À rattacher</span>
@@ -40,7 +44,9 @@ export default function Projets() {
     { name: "budget_previsionnel", label: "Budget prévisionnel (DH)", type: "number", step: "0.01", colSpan: 2 },
   ];
 
-  return <CrudManager title="Projets" subtitle="Pour un projet partagé, créez-le dans Organisation puis sélectionnez ici le client de facturation et le budget."
+  return <div className="space-y-6">
+    {scope.project && <ProjectScope scope={scope} />}
+    <CrudManager filterRow={scope.project ? row => row.id === scope.project : undefined} title="Projets" subtitle="Pour un projet partagé, créez-le dans Organisation puis sélectionnez ici le client de facturation et le budget."
     canDelete={(row) => !row.org_project_key}
     editFields={(row, all) => {
       if (!row.org_project_key) return all;
@@ -53,5 +59,6 @@ export default function Projets() {
         .map((f) => f.name === "client_id" ? { ...f, options } : f);
     }} endpoint="/projects"
     testid="projets" columns={columns} fields={fields}
-    initialValues={{ type_projet: "Architecture", statut: "En cours" }} />;
+    initialValues={{ type_projet: "Architecture", statut: "En cours" }} />
+  </div>;
 }

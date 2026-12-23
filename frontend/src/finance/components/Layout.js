@@ -1,8 +1,10 @@
+import { useState } from "react";
+import { Sheet, SheetTrigger, SheetContent, SheetTitle } from "@/shared/components/ui/sheet";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, FolderKanban, FileText, ReceiptText, Wallet,
   CreditCard, TrendingUp, BookOpenCheck, Landmark, Package, Scale,
-  CalendarRange, FileBarChart, LogOut, ArrowLeft,
+  CalendarRange, FileBarChart, LogOut, ArrowLeft, Menu,
 } from "lucide-react";
 import { useAuth } from "@/finance/context/AuthContext";
 import { Button } from "@/shared/components/ui/button";
@@ -27,12 +29,13 @@ const ADVANCED = [
   { to: "/budget", label: "Budget prévisionnel", icon: CalendarRange, testid: "budget" },
 ];
 
-function renderLink(item) {
+function renderLink(item, close) {
   return (
     <NavLink
       key={item.to}
       to={item.to}
       end={item.end}
+      onClick={close}
       data-testid={`sidebar-nav-${item.testid}`}
       className={({ isActive }) =>
         `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all ${
@@ -51,15 +54,16 @@ function renderLink(item) {
 export function Layout({ children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
 
   const handleLogout = async () => {
     await logout();
     navigate("/login");
   };
 
-  return (
-    <div className="flex min-h-screen bg-[#FAF7F1]">
-      <aside className="fixed left-0 top-0 z-30 flex h-screen w-64 flex-col bg-[#451119] text-white">
+  const close = () => setOpen(false);
+  const menu = (
+    <>
         <a
           href="/"
           data-testid="back-to-home"
@@ -73,10 +77,10 @@ export function Layout({ children }) {
           </div>
         </a>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
-          {NAV.map(renderLink)}
+          {NAV.map(item => renderLink(item, close))}
           <details>
             <summary className="cursor-pointer px-3 py-2.5 text-sm text-white/75">Gestion avancée</summary>
-            {ADVANCED.map(renderLink)}
+            {ADVANCED.map(item => renderLink(item, close))}
           </details>
         </nav>
         <div className="border-t border-white/10 px-3 py-4">
@@ -90,9 +94,25 @@ export function Layout({ children }) {
             <LogOut className="mr-2 h-4 w-4" /> Déconnexion
           </Button>
         </div>
+    </>
+  );
+  return (
+    <div className="flex min-h-screen bg-[#FAF7F1]">
+      <aside className="fixed left-0 top-0 z-30 hidden h-screen w-64 flex-col bg-[#451119] text-white md:flex">
+        {menu}
       </aside>
-      <main className="ml-64 flex-1">
-        <div className="min-h-screen p-6 md:p-8">{children}</div>
+      <main className="min-w-0 flex-1 md:ml-64">
+        <div className="flex items-center gap-3 bg-[#451119] p-3 text-sm text-white md:hidden">
+          <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger aria-label="Menu Finance" className="p-2"><Menu size={20} /></SheetTrigger>
+            <SheetContent side="left" aria-describedby={undefined} className="flex w-72 flex-col gap-0 bg-[#451119] p-0 text-white">
+              <SheetTitle className="sr-only">Menu Finance</SheetTitle>
+              {menu}
+            </SheetContent>
+          </Sheet>
+          {COMPANY_NAME}
+        </div>
+        <div className="min-h-screen p-4 md:p-8">{children}</div>
       </main>
     </div>
   );

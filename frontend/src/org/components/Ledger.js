@@ -20,7 +20,7 @@ export function Totals({ data }) {
     </div>
     <p className="text-xs">{fr ? "Dépenses classées à la date de saisie de la dépense, selon le statut actuel." :
       "Expenses grouped by expense date and current payment status."}</p>
-    {!!Object.keys(data.categories).length && <details><summary className="cursor-pointer">{fr ? "Dépenses payées par catégorie" : "Paid expenses by category"}</summary>
+    {!!Object.keys(data.categories).length && <details open><summary className="cursor-pointer">{fr ? "Dépenses payées par catégorie" : "Paid expenses by category"}</summary>
       {Object.entries(data.categories).map(([k,v]) => <p key={k}>{k} · {money(v)}</p>)}</details>}
     {data.lines.map(([day, type, ref, value, invoice], i) => <div className="flex flex-wrap justify-between gap-2 border-t py-2" key={i}>
       <span>{day} · {types[type]} · {ref}</span><strong>{money(value)}</strong>
@@ -38,8 +38,18 @@ export default function Ledger({ id }) {
     <div className="flex flex-wrap items-center gap-4">
       <input aria-label={fr ? "Mois" : "Month"} type="month" className="rounded border bg-transparent p-2" value={month} onChange={e => setMonth(e.target.value)} />
       <button onClick={() => setMonth("")}>{fr ? "Toutes les dates" : "All dates"}</button>
-      {data && [["factures", fr ? "Factures" : "Invoices"], ["depenses", fr ? "Dépenses" : "Expenses"]].map(([path, name]) =>
-        <a key={path} className="underline" href={"/finance/" + path + "?project=" + data.project_id}>{name} ↗</a>)}
+    </div>
+    {data && <nav aria-label="Finance" className="flex flex-wrap gap-2">
+      {[["devis", fr ? "Devis" : "Quotes"], ["factures", fr ? "Factures" : "Invoices"],
+        ["paiements", fr ? "Paiements" : "Payments"], ["depenses", fr ? "Dépenses" : "Expenses"],
+        ["rapports", fr ? "Bilan mensuel" : "Monthly report"]].map(([path, name]) =>
+        <a key={path} className="rounded-lg border px-3 py-2 hover:underline" style={{ borderColor: "var(--org-border)" }}
+          href={"/finance/" + path + "?project=" + encodeURIComponent(data.project_id) +
+          (month && path === "rapports" ? "&month=" + month : "")}>{name} ↗</a>)}
+    </nav>}
+    <div className="text-xs" style={{ color: "var(--ink-muted)" }}>
+      {fr ? "La saisie et les rapports PDF s’ouvrent dans l’espace Finance avec sa connexion dédiée." :
+        "Use the separate Finance login to record transactions and export reports."}
     </div>
     {error ? apiError(error.response?.data?.detail) : data ? <Totals data={data} /> : "…"}
   </section>;

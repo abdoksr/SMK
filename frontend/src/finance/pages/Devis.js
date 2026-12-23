@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
 import { CrudManager } from "@/finance/components/CrudManager";
 import { useRefData } from "@/finance/hooks/useRefData";
 import { StatusBadge } from "@/finance/components/StatusBadge";
@@ -7,9 +8,11 @@ import { formatDH, formatDate, STATUTS_DEVIS } from "@/finance/lib/format";
 import { Card } from "@/shared/components/ui/card";
 
 export default function Devis() {
+  const scope = useProjectScope();
   const { clientOptions, projectOptions } = useRefData();
-  const { data: devis = [] } = useQuery({ queryKey: ["/devis"], queryFn: async () => (await api.get("/devis")).data });
+  const { data: allDevis = [] } = useQuery({ queryKey: ["/devis"], queryFn: async () => (await api.get("/devis")).data });
 
+  const devis = allDevis.filter(scope.matches);
   const accepted = devis.filter((d) => d.statut === "Accepté").length;
   const refused = devis.filter((d) => d.statut === "Refusé").length;
   const decided = accepted + refused;
@@ -19,6 +22,7 @@ export default function Devis() {
     { key: "numero", label: "N° Devis", render: (r) => <span className="font-medium text-[#451119]">{r.numero}</span> },
     { key: "date", label: "Date", render: (r) => formatDate(r.date) },
     { key: "client_nom", label: "Client" },
+    { key: "project_nom", label: "Projet" },
     { key: "objet", label: "Objet" },
     { key: "montant_ht", label: "HT", align: "right", render: (r) => formatDH(r.montant_ht) },
     { key: "montant_ttc", label: "TTC", align: "right", render: (r) => formatDH(r.montant_ttc) },
@@ -38,6 +42,7 @@ export default function Devis() {
 
   return (
     <div className="space-y-6">
+      <ProjectScope scope={scope} />
       <Card data-testid="devis-transformation" className="border-l-4 border-l-[#A57945] bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-center gap-8">
           <div>
@@ -52,8 +57,8 @@ export default function Devis() {
       </Card>
 
       <CrudManager title="Devis" subtitle="Numérotation automatique DEV-AAAA-001" endpoint="/devis"
-        testid="devis" columns={columns} fields={fields}
-        initialValues={{ statut: "En attente", tva_pct: 20 }} />
+        testid="devis" filterRow={scope.matches} disableCreate={scope.unavailable} columns={columns} fields={fields}
+        initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, statut: "En attente", tva_pct: 20 }} />
     </div>
   );
 }

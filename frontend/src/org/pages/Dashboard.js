@@ -1,3 +1,5 @@
+import { useState } from "react";
+import ProjectActions from "@/org/components/ProjectActions";
 import Direction from "@/org/components/Direction";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -9,7 +11,14 @@ import { CalendarCheck, AlertTriangle, Flame, FolderKanban, Clock,
   FileSearch, FileClock, PhoneCall, CalendarClock, Gavel, Pin } from "lucide-react";
 
 export default function Dashboard() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const fr = lang === "fr";
+  const [selected, select] = useState("");
+  const { data: projects = [] } = useQuery({
+    queryKey: ["projects-min"], queryFn: async () => (await api.get("/projects")).data,
+  });
+  const active = projects.filter(p => p.status !== "archive");
+  const project = active.find(p => p.id === selected) || active[0];
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -41,6 +50,22 @@ export default function Dashboard() {
         <p className="mt-1 text-sm" style={{ color: "var(--ink-muted)" }}>{t("dashboard_subtitle")}</p>
       </div>
 
+      {project && <section className="mb-6">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <label htmlFor="quick-project" className="text-sm font-medium" style={{ color: "var(--ink)" }}>
+            {fr ? "Accès par projet" : "Project shortcuts"}
+          </label>
+          <select id="quick-project" data-testid="quick-project" className="min-w-0 max-w-full rounded-lg border px-3 py-2 text-sm"
+            style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}
+            value={project.id} onChange={e => select(e.target.value)}>
+            {active.map(p => <option key={p.id} value={p.id}>{[p.name, p.reference, p.client_name].filter(Boolean).join(" · ")}</option>)}
+          </select>
+          <button className="text-sm underline" style={{ color: "var(--org-accent)" }} onClick={() => navigate("/projects/" + project.id)}>
+            {fr ? "Ouvrir la fiche" : "Open project"}
+          </button>
+        </div>
+        <ProjectActions id={project.id} withFinance={user?.role === "direction"} />
+      </section>}
       {isLoading ? (
         <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
       ) : (

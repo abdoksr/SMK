@@ -1,4 +1,5 @@
 import SiteVisit from "@/org/components/SiteVisit";
+import { ChecklistLibrary } from "@/org/components/SitePhases";
 import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
@@ -13,8 +14,9 @@ import { toast } from "sonner";
 import { Plus, CalendarClock, CheckSquare, Gavel, Trash2, FileText } from "lucide-react";
 
 export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
-  const { t, label } = useLang();
+  const { t, lang } = useLang();
   const qc = useQueryClient();
+  const [projectFilter, setProjectFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [detailId, setDetailId] = useState(null);
 
@@ -23,31 +25,58 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
     queryKey: ["meetings", embeddedProjectId || ""],
     queryFn: async () => (await api.get("/meetings", { params: embeddedProjectId ? { project_id: embeddedProjectId } : {} })).data,
   });
-  const meetings = visitsOnly ? records.filter((m) => m.type === "visite_chantier") : records;
+  const meetings = visitsOnly ? records.filter((m) => m.type === "visite_chantier" && (!projectFilter || m.project_id === projectFilter)) : records;
   const projectName = (id) => projects.find((p) => p.id === id)?.name;
   const refetch = () => {
     qc.invalidateQueries({ queryKey: ["meetings"] });
     qc.invalidateQueries({ queryKey: ["meeting"] });
+    qc.invalidateQueries({ queryKey: ["direction"] });
+    qc.invalidateQueries({ queryKey: ["agenda"] });
   };
   const [siteId, setSiteId] = useState(null);
+  const created = (item) => {
+    refetch();
+    setOpen(false);
+    if (visitsOnly && item?.id) {
+      if (projectFilter) setProjectFilter(item.project_id);
+      setSiteId(item.id);
+    }
+  };
 
   return (
     <div className={embeddedProjectId ? "" : "mx-auto max-w-4xl"}>
       <div className={`mb-6 flex flex-wrap items-center ${embeddedProjectId ? "justify-end" : "justify-between"} gap-3`}>
         {!embeddedProjectId && <h1 className="text-[28px] font-semibold md:text-[32px]" style={{ color: "var(--ink)" }}>{t(visitsOnly ? "visits" : "meetings")}</h1>}
-        <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(visitsOnly ? "new_visit" : "new_meeting")}</PrimaryBtn>
+        <div className="flex flex-wrap gap-2">
+          {visitsOnly && <ChecklistLibrary />}
+          <PrimaryBtn testId="new-meeting-btn" onClick={() => setOpen(true)}><Plus size={16} /> {t(visitsOnly ? "new_visit" : "new_meeting")}</PrimaryBtn>
+        </div>
       </div>
+      {visitsOnly && !embeddedProjectId && <select data-testid="site-project-filter" value={projectFilter}
+        className="mb-4 max-w-full rounded-[8px] border px-3 py-2 text-sm"
+        style={{ background: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}
+        aria-label={t("project")} onChange={e => setProjectFilter(e.target.value)}>
+        <option value="">{t("all_projects")}</option>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>}
 
       {isLoading ? <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
         : meetings.length === 0 ? <EmptyState icon={CalendarClock} title={t(visitsOnly ? "no_visits" : "no_meetings")} description={visitsOnly ? "" : t("no_meetings_desc")} />
         : (
           <div className="flex flex-col gap-3">
-            {meetings.map((m) => <MeetingCard key={m.id} meeting={m} projectName={projectName(m.project_id)} onClick={() => (visitsOnly || m.site?.final) ? setSiteId(m.id) : setDetailId(m.id)} />)}
+            {meetings.map((m) => <div key={m.id} className={visitsOnly ? "grid items-center gap-2 sm:grid-cols-[1fr_auto]" : ""}>
+              <MeetingCard meeting={m} projectName={projectName(m.project_id)}
+                onClick={() => (visitsOnly || m.site?.final) ? setSiteId(m.id) : setDetailId(m.id)} />
+              {visitsOnly && <GhostBtn testId={"open-visit-" + m.id} onClick={() => setSiteId(m.id)}>
+                {m.site?.final ? (lang === "fr" ? "Consulter le PV" : "View minutes") :
+                  (lang === "fr" ? "Contrôles et photos" : "Checks and photos")}
+              </GhostBtn>}
+            </div>)}
           </div>
         )}
 
-      {open && <MeetingDialog visitsOnly={visitsOnly} projects={projects} defaultProject={embeddedProjectId} onClose={() => setOpen(false)}
-        onCreated={(item) => { refetch(); setOpen(false); if (visitsOnly && item?.id) setSiteId(item.id); }} />}
+      {open && <MeetingDialog visitsOnly={visitsOnly} projects={projects} defaultProject={embeddedProjectId || projectFilter}
+        onClose={() => setOpen(false)} onCreated={created} />}
       {siteId && <SiteVisit key={siteId} id={siteId} close={() => setSiteId(null)} changed={refetch} />}
       {detailId && <MeetingDetail id={detailId} projectName={projectName} onClose={() => setDetailId(null)} onChanged={refetch} />}
     </div>
@@ -55,24 +84,29 @@ export default function Meetings({ embeddedProjectId, visitsOnly = false }) {
 }
 
 function MeetingDialog({ visitsOnly, projects, defaultProject, onClose, onCreated }) {
-  const { t, label } = useLang();
+  const { t, label, lang } = useLang();
   const [form, setForm] = useState({ title: "", project_id: defaultProject || "", type: visitsOnly ? "visite_chantier" : "reunion_client", date: "", time: "", location: "" });
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const site = form.type === "visite_chantier";
   const mut = useMutation({
     mutationFn: () => api.post("/meetings", { ...form, project_id: form.project_id || null }),
     onSuccess: (res) => { toast.success(t("created")); onCreated(res.data); },
     onError: (e) => toast.error(apiError(e.response?.data?.detail)),
   });
   return (
-    <Modal open onClose={onClose} title={t(visitsOnly ? "new_visit" : "new_meeting")} testId="meeting-dialog"
-      footer={<><GhostBtn testId="cancel-meeting" onClick={onClose}>{t("cancel")}</GhostBtn>
-        <PrimaryBtn testId="submit-meeting" disabled={!form.title.trim() || (form.type === "visite_chantier" && (!form.project_id || !form.date)) || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
+    <Modal open onClose={() => !mut.isPending && onClose()} title={t(visitsOnly ? "new_visit" : "new_meeting")} testId="meeting-dialog"
+      footer={<><GhostBtn testId="cancel-meeting" onClick={() => !mut.isPending && onClose()}>{t("cancel")}</GhostBtn>
+        <PrimaryBtn testId="submit-meeting" disabled={!form.title.trim() || (site && (!form.project_id || !form.date)) || mut.isPending} onClick={() => mut.mutate()}>{t("create")}</PrimaryBtn></>}>
+      {site && <p className="text-sm" style={{ color: "var(--ink-muted)" }}>{lang === "fr"
+        ? "Indiquez le titre, le projet et la date pour préparer le PV de visite."
+        : "Enter the title, project and date to prepare the site report."}</p>}
       <Field label={t("title")} testId="meeting-title-input" value={form.title} onChange={set("title")} autoFocus />
-      <SelectField label={t("type")} testId="meeting-type-select" value={form.type} onChange={set("type")}
-        options={(visitsOnly ? ["visite_chantier"] : MEETING_TYPES).map((c) => ({ value: c, label: label(c) }))} />
+      {!visitsOnly && <SelectField label={t("type")} testId="meeting-type-select" value={form.type} onChange={set("type")}
+        options={MEETING_TYPES.map((c) => ({ value: c, label: label(c) }))} />}
       <SelectField label={t("project")} testId="meeting-project-select" value={form.project_id} onChange={set("project_id")}
-        options={[{ value: "", label: t("unassigned") }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
-      <div className="grid grid-cols-2 gap-3">
+        options={[{ value: "", label: site ? (lang === "fr" ? "Choisir un projet" : "Choose a project") : t("unassigned") },
+          ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("date")} testId="meeting-date-input" type="date" value={form.date} onChange={set("date")} />
         <Field label={t("time")} testId="meeting-time-input" type="time" value={form.time} onChange={set("time")} />
       </div>

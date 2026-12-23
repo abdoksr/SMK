@@ -1,9 +1,11 @@
+import ProjectActions, { WORKSPACES } from "@/org/components/ProjectActions";
+import { categoryLabel } from "@/org/lib/projectCategories";
 import Ledger from "@/org/components/Ledger";
 import Contracts from "@/org/components/Contracts";
 import { TaskEditor } from "@/org/components/TaskEditor";
 import { ProjectEditor, Delivery } from "@/org/components/ProjectEditor";
 import { useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
@@ -22,19 +24,22 @@ import { PROJECT_STATUSES } from "@/org/lib/i18n";
 import { toast } from "sonner";
 import { ArrowLeft, Plus, ListChecks, Archive, MapPin, User } from "lucide-react";
 
-const ACTIVE_TABS = ["overview", "steps", "tasks", "contracts", "finance", "documents", "visits", "meetings", "decisions", "notes"];
+const ACTIVE_TABS = ["overview", "steps", "tasks", "meetings", "decisions", "notes"];
 
 export default function ProjectDetail() {
   const { id } = useParams();
   const { t, label, lang } = useLang();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [tab, setTab] = useState("overview");
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("tab");
+  const tab = [...ACTIVE_TABS, ...WORKSPACES].includes(requested) ? requested : "overview";
+  const setTab = key => setParams(key === "overview" ? {} : { tab: key });
   const [editTask, setEditTask] = useState(null);
   const [editing, setEditing] = useState(false);
   const [newStep, setNewStep] = useState(false);
 
-  const { data: project, isLoading } = useQuery({
+  const { data: project, isLoading, isError } = useQuery({
     queryKey: ["project", id],
     queryFn: async () => (await api.get(`/projects/${id}`)).data,
   });
@@ -69,7 +74,8 @@ export default function ProjectDetail() {
   };
   const reorderSteps = async (reordered) => {
     qc.setQueryData(["steps", id], reordered);
-    await Promise.all(reordered.map((s, i) => api.put(`/steps/${s.id}`, { order: i })));
+    const results = await Promise.allSettled(reordered.map((s, i) => api.put(`/steps/${s.id}`, { order: i })));
+    if (results.some(r => r.status === "rejected")) toast.error(fr ? "Ordre incomplet. Vérifiez les étapes." : "Order partially saved. Check steps.");
     refetchSteps();
   };
   const changeStepStatus = async (sid, status) => {
@@ -92,6 +98,9 @@ export default function ProjectDetail() {
     navigate("/projects");
   };
 
+  if (isError) return <button className="underline" onClick={() => navigate("/projects")}>
+    {fr ? "Projet indisponible · Retour aux projets" : "Project unavailable · Back to projects"}
+  </button>;
   if (isLoading || !project) return <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>;
 
   return (
@@ -108,6 +117,7 @@ export default function ProjectDetail() {
             {project.client_name && <span className="inline-flex items-center gap-1"><User size={14} strokeWidth={1.5} />{project.client_name}</span>}
             {project.city && <span className="inline-flex items-center gap-1"><MapPin size={14} strokeWidth={1.5} />{project.city}</span>}
             <span>{label(project.type)}</span>
+            {project.drive_category && <span>{categoryLabel(project, lang)}</span>}
           </div>
           <Delivery project={project} />
         </div>
@@ -130,7 +140,8 @@ export default function ProjectDetail() {
       </div>
 
       {editing && <ProjectEditor key={id} project={project} close={() => setEditing(false)} />}
-      {/* progress */}
+      <ProjectActions id={id} active={tab} withFinance={project.finance_enabled} />
+      {tab === "overview" && (
       <div className="mb-6 rounded-[10px] border p-5 shadow-sm" style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)" }}>
         <div className="mb-1.5 flex items-center justify-between text-sm" style={{ color: "var(--ink-muted)" }}>
           <span>{t("progress")}</span><span className="tabular-nums font-medium" style={{ color: "var(--ink)" }}>{project.progress || 0}%</span>
@@ -140,13 +151,14 @@ export default function ProjectDetail() {
         </div>
       </div>
 
+      )}
       {/* tabs */}
       <div className="mb-6 flex flex-wrap gap-1 border-b" style={{ borderColor: "var(--org-border)" }}>
         {ACTIVE_TABS.map((tb) => (
           <button key={tb} data-testid={`tab-${tb}`} onClick={() => setTab(tb)}
-            className="relative px-4 py-2.5 text-sm font-medium transition-colors"
+            aria-pressed={tab === tb} className="relative px-2.5 py-2 text-sm font-medium transition-colors"
             style={{ color: tab === tb ? "var(--org-accent)" : "var(--ink-muted)", borderBottom: tab === tb ? "2px solid var(--org-accent)" : "2px solid transparent" }}>
-            {tb === "finance" ? "Finance" : t(tb)}
+            {t(tb)}
           </button>
         ))}
       </div>
@@ -224,10 +236,10 @@ export default function ProjectDetail() {
         </div>
       )}
 
-      {tab === "finance" && <Ledger id={id} />}
-      {tab === "contracts" && <><Contracts id={id} /><Documents contractsOnly embeddedProjectId={id} /></>}
+      {tab === "finance" && <Ledger key={id} id={id} />}
+      {tab === "contracts" && <><Contracts key={id} id={id} project={project} onEdit={() => setEditing(true)} /><Documents contractsOnly embeddedProjectId={id} /></>}
       {tab === "visits" && <Meetings visitsOnly embeddedProjectId={id} />}
-      {tab === "documents" && <Documents embeddedProjectId={id} />}
+      {tab === "documents" && <Documents key={id} embeddedProjectId={id} />}
       {tab === "meetings" && <Meetings embeddedProjectId={id} />}
       {tab === "decisions" && <Decisions embeddedProjectId={id} />}
       {tab === "notes" && <Notes embeddedProjectId={id} />}

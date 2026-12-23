@@ -31,6 +31,8 @@ export default function Direction() {
     </Link>)}
     <h2 className="text-xl font-semibold">{fr ? "Bilan du cabinet" : "Studio finances"}</h2>
     <input aria-label={fr ? "Mois" : "Month"} type="month" className="rounded border bg-transparent p-2" value={month} onChange={e => setMonth(e.target.value || currentMonth())} />
+    {data?.finance && <a className="ml-3 underline" href={"/finance/rapports?month=" + month}>
+      {fr ? "Bilan mensuel par catégorie · PDF" : "Monthly report by category · PDF"} ↗</a>}
     {!data ? "…" : data.finance ? <Totals data={data.finance} /> : (fr ? "Liaison Finance non configurée" : "Finance link not configured")}
   </section>;
 }

@@ -1,3 +1,4 @@
+import { projectCategories, categoryKey } from "@/org/lib/projectCategories";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -24,7 +25,7 @@ function Select({ testId, value, onChange, children }) {
 }
 
 export default function Projects() {
-  const { t, label } = useLang();
+  const { t, lang, label } = useLang();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -38,7 +39,7 @@ export default function Projects() {
     setParams(next);
   };
 
-  const { data: projects = [], isLoading } = useQuery({
+  const { data: allProjects = [], isLoading } = useQuery({
     queryKey: ["projects", status, type],
     queryFn: async () => {
       const q = {};
@@ -48,6 +49,8 @@ export default function Projects() {
     },
   });
 
+  const selectedCategory = params.get("category");
+  const projects = selectedCategory ? allProjects.filter(p => categoryKey(p) === selectedCategory) : allProjects;
   return (
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -70,6 +73,10 @@ export default function Projects() {
         <Select testId="filter-type" value={type} onChange={(v) => setFilter("type", v)}>
           <option value="">{t("all_types")}</option>
           {PROJECT_TYPES.map((s) => <option key={s} value={s}>{label(s)}</option>)}
+        </Select>
+        <Select testId="filter-category" value={selectedCategory || ""} onChange={v => setFilter("category", v)}>
+          <option value="">{lang === "fr" ? "Toutes les catégories" : "All categories"}</option>
+          {projectCategories.map(([key, fr, en]) => <option key={key} value={key}>{lang === "fr" ? fr : en}</option>)}
         </Select>
       </div>
 
@@ -95,7 +102,7 @@ export default function Projects() {
         </div>
       )}
 
-      {dialog && <NewProjectDialog onClose={() => setDialog(false)} onCreated={(id) => { qc.invalidateQueries({ queryKey: ["projects"] }); navigate(`/projects/${id}`); }} />}
+      {dialog && <NewProjectDialog onClose={() => setDialog(false)} onCreated={(id) => { qc.invalidateQueries({ queryKey: ["projects"] }); qc.invalidateQueries({ queryKey: ["projects-min"] }); qc.invalidateQueries({ queryKey: ["direction"] }); navigate(`/projects/${id}`); }} />}
     </div>
   );
 }
@@ -154,17 +161,12 @@ function NewProjectDialog({ onClose, onCreated }) {
             </select>
           </div>
           <label className="text-sm" style={{ color: "var(--ink-muted)" }}>
-            {lang === "fr" ? "Classement Google Drive" : "Google Drive category"}
+            {lang === "fr" ? "Catégorie du projet" : "Project category"}
             <select value={category} onChange={(e) => setCategory(e.target.value)} data-testid="drive-category"
               className="mt-1 block w-full rounded-[8px] border px-3 py-2 text-sm"
               style={{ backgroundColor: "var(--surface)", borderColor: "var(--org-border)", color: "var(--ink)" }}>
               <option value="">{lang === "fr" ? "Automatique selon le type" : "Automatic by type"}</option>
-              {[
-                ["r2", "Logement R+2", "Three-storey housing"], ["interieur", "Aménagement intérieur", "Interior design"],
-                ["villa", "Villa", "Villa"], ["consultation", "Consultation", "Consultation"],
-                ["prive", "Marché privé", "Private contract"], ["sport", "Salle de sport", "Gym"],
-                ["urbanisme", "Urbanisme", "Urban planning"], ["autre", "Autres projets", "Other projects"],
-              ].map(([key, fr, en]) => <option key={key} value={key}>{lang === "fr" ? fr : en}</option>)}
+              {projectCategories.map(([key, fr, en]) => <option key={key} value={key}>{lang === "fr" ? fr : en}</option>)}
             </select>
           </label>
           <div>

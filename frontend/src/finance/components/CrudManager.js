@@ -1,3 +1,4 @@
+import { useAuth } from "@/finance/context/AuthContext";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -46,15 +47,17 @@ function SelectField({ field, testid, value, onChange }) {
   );
 }
 
-export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, initialValues = {}, editFields, canDelete = () => true }) {
+export function CrudManager({ title, subtitle, endpoint, testid, columns, fields, filterRow, disableCreate, initialValues = {}, editFields, canDelete = () => true }) {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  const canEdit = user?.role === "admin";
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [search, setSearch] = useState("");
   const [deleteId, setDeleteId] = useState(null);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const { data: rows = [], isLoading, isError, refetch } = useQuery({
     queryKey: [endpoint],
     queryFn: async () => (await api.get(endpoint)).data,
   });
@@ -111,10 +114,13 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
       if (f.type === "number") v = Number(v) || 0;
       payload[f.name] = v;
     });
+    const missing = visibleFields.find(f => f.required && f.type === "select" && !payload[f.name]);
+    if (missing) return toast.error("Veuillez renseigner le champ « " + missing.label + " ».");
     saveMut.mutate(payload);
   };
 
   const filtered = rows.filter((r) => {
+    if (filterRow && !filterRow(r)) return false;
     if (!search) return true;
     return columns.some((c) => {
       const val = c.render ? "" : String(r[c.key] ?? "");
@@ -129,10 +135,10 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
           <h1 className="text-3xl font-semibold tracking-tight text-[#451119]">{title}</h1>
           {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
         </div>
-        <Button data-testid={`${testid}-add-btn`} onClick={openCreate}
+        {canEdit && <Button data-testid={`${testid}-add-btn`} disabled={disableCreate} onClick={openCreate}
           className="bg-[#A57945] hover:bg-[#451119] transition-all">
           <Plus className="mr-2 h-4 w-4" /> Ajouter
-        </Button>
+        </Button>}
       </div>
 
       <div className="relative max-w-sm">
@@ -151,11 +157,15 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
                     {c.label}
                   </TableHead>
                 ))}
-                <TableHead className="text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Actions</TableHead>
+                {canEdit && <TableHead className="text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? (
+              {isError ? (
+                <TableRow><TableCell colSpan={columns.length + 1} className="py-10 text-center text-red-700">
+                  Chargement impossible. <button className="underline" onClick={() => refetch()}>Réessayer</button>
+                </TableCell></TableRow>
+              ) : isLoading ? (
                 <TableRow><TableCell colSpan={columns.length + 1} className="py-10 text-center text-slate-400">Chargement...</TableCell></TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow><TableCell colSpan={columns.length + 1} className="py-10 text-center text-slate-400">Aucune donnée</TableCell></TableRow>
@@ -167,7 +177,7 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
                         {c.render ? c.render(row) : row[c.key] ?? "—"}
                       </TableCell>
                     ))}
-                    <TableCell className="text-right">
+                    {canEdit && <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
                         <Button data-testid={`${testid}-edit-btn`} variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(row)}>
                           <Pencil className="h-4 w-4 text-slate-500" />
@@ -176,7 +186,7 @@ export function CrudManager({ title, subtitle, endpoint, testid, columns, fields
                           <Trash2 className="h-4 w-4 text-red-500" />
                         </Button>}
                       </div>
-                    </TableCell>
+                    </TableCell>}
                   </TableRow>
                 ))
               )}

@@ -1,37 +1,105 @@
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Download, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import api, { apiError } from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
+import { CONTRACT_CATEGORIES } from "@/org/lib/i18n";
+import { DocumentDialog } from "./DocumentDialog";
 import { PrimaryBtn, GhostBtn } from "./kit";
 
-export default function Contracts({ id }) {
-  const fr = useLang().lang === "fr";
+// Keep the project mapping aligned with backend/contracts.py. Only fields present
+// in the uploaded template are required. The server checks them before saving.
+const mergeFields = {
+  client: ["client_name", "Client", "Client"],
+  adresse_client: ["client_address", "Adresse du client", "Client address"],
+  adresse_projet: ["address", "Adresse du terrain", "Site address"],
+  titre_foncier: ["land_title", "Titre foncier", "Land title"],
+  superficie_terrain: ["land_area", "Terrain (m²)", "Land area (m²)"],
+  superficie_projet: ["surface", "Superficies du projet", "Project areas"],
+  honoraires: ["fees_mad", "Honoraires (MAD)", "Fees (MAD)"],
+  projet: ["name", "Projet", "Project"],
+  reference: ["reference", "Référence", "Reference"],
+  ville: ["city", "Ville", "City"],
+};
+
+function MergeValues({ values, tags, tr }) {
+  async function copy(tag) {
+    try {
+      await navigator.clipboard.writeText(tag);
+      toast.success(tr("Balise copiée", "Tag copied"));
+    } catch {
+      toast.error(tr("Sélectionnez la balise et copiez-la manuellement.", "Select the tag and copy it manually."));
+    }
+  }
+  return <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+    {Object.entries(values).map(([key, value]) => {
+      const tag = "{{" + key + "}}";
+      const name = mergeFields[key] ? tr(mergeFields[key][1], mergeFields[key][2]) : key;
+      return <div key={key} className="min-w-0">
+        <dt className="text-xs" style={{ color: "var(--ink-muted)" }}>{name}</dt>
+        <dd className="break-words font-medium" data-testid={"merge-value-" + key}>
+          {value || <span style={{ color: "var(--org-accent)" }}>{tr("Non renseigné", "Not provided")}</span>}
+        </dd>
+        {tags && <dd className="flex items-center gap-2">
+          <code className="select-all break-all text-xs">{tag}</code>
+          <button type="button" className="rounded p-2 hover:bg-[var(--bg)]"
+            aria-label={tr("Copier la balise ", "Copy tag ") + tag} onClick={() => copy(tag)}>
+            <Copy size={14} />
+          </button>
+        </dd>}
+      </div>;
+    })}
+  </dl>;
+}
+
+export default function Contracts({ id, project, onEdit }) {
+  const { lang } = useLang();
+  const tr = (a, b) => lang === "fr" ? a : b;
+  const qc = useQueryClient();
   const file = useRef(null);
   const [busy, setBusy] = useState(false);
   const [selected, select] = useState(false);
+  const [attachment, attach] = useState(null);
+  const [failure, setFailure] = useState("");
   const path = "/projects/" + id + "/contracts";
   const { data, error, refetch } = useQuery({ queryKey: ["contracts", id],
     queryFn: async () => (await api.get(path)).data, retry: false, gcTime: 0 });
-  const states = { signed: fr ? "Signé" : "Signed", legalized: fr ? "Légalisé" : "Legalized",
-    endorsed: fr ? "Visé par l’Ordre" : "Endorsed by the Order" };
+  const states = { signed: tr("Signé", "Signed"), legalized: tr("Légalisé", "Legalized"),
+    endorsed: tr("Visé par l’Ordre", "Endorsed by the Order") };
+
   async function execute(action) {
     setBusy(true);
+    setFailure("");
     try { await action(); }
-    catch (e) { toast.error(apiError(e.response?.data?.detail)); }
+    catch (e) {
+      const detail = e.response?.data?.detail;
+      setFailure(detail ? apiError(detail) : tr("Opération impossible. Vérifiez la connexion et actualisez les versions.", "Check your connection and refresh versions."));
+    }
     finally { setBusy(false); }
   }
+
+  async function refresh() {
+    await refetch();
+    qc.invalidateQueries({ queryKey: ["direction"] });
+  }
+
   function create() {
     const upload = file.current.files[0];
-    if (upload && (!upload.size || upload.size > 5000000)) return toast.error("DOCX · 5 Mo max.");
-    if (upload && data.template && !window.confirm(fr ? "Remplacer le gabarit du studio pour les prochaines versions ?" : "Replace the studio template for future versions?")) return;
+    if (upload && (!/\.docx$/i.test(upload.name) || !upload.size || upload.size > 5000000)) {
+      setFailure(tr("Choisissez un fichier Word .docx non vide de 5 Mo maximum.", "Choose a non-empty Word .docx file up to 5 MB."));
+      return;
+    }
+    if (upload && data.template && !window.confirm(tr("Remplacer le gabarit du studio pour les prochaines versions de tous les projets ?", "Replace the studio template for all projects going forward?"))) return;
     execute(async () => {
-      await api.post(path, upload || null, { headers: { "Content-Type": "application/octet-stream" } });
-      file.current.value = "";
+      const { data: version } = await api.post(path, upload || null, { headers: { "Content-Type": "application/octet-stream" } });
+      if (file.current) file.current.value = "";
       select(false);
-      await refetch();
+      toast.success(tr("Contrat généré", "Agreement generated") + " · V" + version.version);
+      await refresh();
     });
   }
+
   function download(version, fmt) {
     execute(async () => {
       const result = await api.get(path + "/" + version + "/" + fmt, { responseType: "blob" });
@@ -42,29 +110,85 @@ export default function Contracts({ id }) {
       setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     });
   }
-  if (error) return <p>{apiError(error.response?.data?.detail)}</p>;
-  if (!data) return null;
-  return <fieldset disabled={busy} className="mb-6 min-w-0 space-y-3 rounded-[10px] border p-4 text-sm"
-    style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
-    <h3 className="font-semibold">{fr ? "Contrat d’architecte" : "Architect agreement"}</h3>
-    <p>{fr ? "Dans Word, insérez les balises utiles à la place des valeurs. Importez le gabarit vierge du studio." :
-      "Replace values with the required tags in Word and upload the blank studio template."}</p>
-    <p className="break-words text-xs">{data.fields.map(k => "{{" + k + "}}").join(" · ")}</p>
-    <input className="block max-w-full" type="file" accept=".docx" ref={file} onChange={e => select(!!e.target.files.length)} />
-    <PrimaryBtn disabled={busy || (!selected && !data.template)} onClick={create}>
-      {fr ? "Générer une nouvelle version" : "Generate a new version"}
-    </PrimaryBtn>
-    {data.versions.map(v => <div key={v.version} className="border-t pt-3">
-      <strong>V{v.version} · {v.created.slice(0, 10)}</strong>
-      {["docx", "pdf"].map(fmt => <GhostBtn key={fmt} onClick={() => download(v.version, fmt)}>{fmt.toUpperCase()}</GhostBtn>)}
-      <div className="flex flex-wrap gap-2">{Object.entries(states).map(([key, name]) => {
-        const event = v.events.find(e => e.state === key);
-        return event ? <span key={key}>✓ {name} · {event.at.slice(0, 10)}</span> :
-          <GhostBtn key={key} onClick={() => {
-            if (window.confirm((fr ? "Consigner définitivement ce statut sur V" : "Record this status permanently on V") + v.version + " · " + name + " ?"))
-              execute(async () => { await api.post(path + "/" + v.version + "/" + key); await refetch(); });
-          }}>{name}</GhostBtn>;
-      })}</div>
-    </div>)}
-  </fieldset>;
+
+  function record(version, key, name) {
+    if (!window.confirm(tr("Consigner définitivement ce statut sur V", "Permanently record this status on V") + version + " · " + name + " ?")) return;
+    execute(async () => {
+      await api.post(path + "/" + version + "/" + key);
+      await refresh();
+    });
+  }
+
+  if (error?.response?.status === 403) return <p className="mb-4 text-sm">
+    {tr("La génération des contrats est réservée à la direction.", "Only management can generate agreements.")}
+  </p>;
+  if (error) return <GhostBtn onClick={() => refetch()}>{tr("Recharger les contrats", "Reload agreements")}</GhostBtn>;
+  if (!data || !project) return <p role="status">{tr("Chargement du contrat…", "Loading agreement…")}</p>;
+  const values = Object.fromEntries(data.fields.map(key => [key, String(project[mergeFields[key]?.[0]] ?? "").trim()]));
+  const empty = Object.values(values).filter(v => !v).length;
+  const border = { borderColor: "var(--org-border)" };
+  return <>
+    <fieldset disabled={busy} className="mb-6 min-w-0 space-y-4 rounded-[10px] border p-4 text-sm"
+      style={{ ...border, color: "var(--ink)", backgroundColor: "var(--surface)" }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-semibold">{tr("Contrat d’architecte", "Architect agreement")}</h3>
+        <GhostBtn testId="edit-contract-data" onClick={onEdit}>{tr("Modifier les données", "Edit project details")}</GhostBtn>
+      </div>
+      <details className="rounded-lg border p-3" style={border} open={!data.template}>
+        <summary className="cursor-pointer font-medium">{tr("Données du projet et balises Word", "Project data and Word tags")}
+          {empty > 0 && <span className="ml-2 text-xs" style={{ color: "var(--ink-muted)" }}>
+            {empty} {tr("champ(s) vide(s)", "empty field(s)")}
+          </span>}
+        </summary>
+        <p className="my-3 text-xs" style={{ color: "var(--ink-muted)" }}>{tr(
+          "Dans une copie du gabarit Word, remplacez chaque valeur variable par sa balise. Seuls les champs utilisés doivent être renseignés.",
+          "In a copy of the Word template, replace each variable value with its tag. Only fields used by the template are required."
+        )}</p>
+        <MergeValues values={values} tags tr={tr} />
+      </details>
+      <label className="block space-y-2">
+        <span className="font-medium">{data.template ? tr("Gabarit du studio enregistré · Remplacement facultatif", "Saved studio template · Optional replacement") :
+          tr("Importer le gabarit du studio", "Upload the studio template")} · .docx · {tr("5 Mo max.", "5 MB max.")}</span>
+        <input className="block w-full text-sm" type="file" data-testid="contract-template" accept=".docx" ref={file}
+          onChange={e => { select(!!e.target.files.length); setFailure(""); }} />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={create}>
+          {tr("Générer une nouvelle version", "Generate a new version")} · Word &amp; PDF
+        </PrimaryBtn>
+        {selected && <GhostBtn onClick={() => { file.current.value = ""; select(false); setFailure(""); }}>
+          {tr("Retirer la sélection", "Clear selection")}
+        </GhostBtn>}
+      </div>
+      {failure && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
+        <p>{failure}</p>
+        <GhostBtn onClick={() => refetch()}>{tr("Actualiser les versions", "Refresh versions")}</GhostBtn>
+      </div>}
+      {data.versions.length > 0 && <h4 className="font-semibold">{tr("Versions et suivi", "Versions and status")}</h4>}
+      {data.versions.map(v => <section key={v.version} data-testid={"contract-version-" + v.version} className="space-y-3 border-t pt-3" style={border}>
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="mr-auto">V{v.version} · {v.created.slice(0, 10)}</strong>
+          {["docx", "pdf"].map(fmt => <GhostBtn key={fmt} testId={"contract-" + v.version + "-" + fmt} onClick={() => download(v.version, fmt)}>
+            <Download size={15} />{fmt === "docx" ? "Word" : "PDF"}
+          </GhostBtn>)}
+        </div>
+        {v.values && <details>
+          <summary className="mb-2 cursor-pointer text-xs">{tr("Données de cette version", "Data used for this version")}</summary>
+          <MergeValues values={v.values} tr={tr} />
+        </details>}
+        <div className="flex flex-wrap items-center gap-2">{Object.entries(states).map(([key, name]) => {
+          const event = v.events.find(e => e.state === key);
+          return event ? <span key={key} className="text-xs" style={{ color: "var(--success)" }}>✓ {name} · {event.at.slice(0, 10)}</span> :
+            <GhostBtn key={key} testId={"contract-" + v.version + "-" + key} onClick={() => record(v.version, key, name)}>{name}</GhostBtn>;
+        })}</div>
+        <GhostBtn testId={"attach-contract-" + v.version} onClick={() => attach(v)}>
+          <Paperclip size={15} />{tr("Joindre un exemplaire", "Attach a copy")} · V{v.version}
+        </GhostBtn>
+      </section>)}
+    </fieldset>
+    {attachment && <DocumentDialog contractsOnly lockProject categories={CONTRACT_CATEGORIES} defaultProject={id}
+      initialTitle={tr("Contrat d’architecte", "Architect agreement") + " · " + project.name}
+      initialVersion={"V" + attachment.version} defaultCategory="contrat_signe" onClose={() => attach(null)}
+      onCreated={() => { qc.invalidateQueries({ queryKey: ["documents"] }); attach(null); }} />}
+  </>;
 }

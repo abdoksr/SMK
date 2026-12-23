@@ -1,5 +1,5 @@
 import "@/org/App.css";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/org/context/AuthContext";
 import { LangProvider } from "@/org/context/LangContext";
@@ -18,16 +18,20 @@ import Decisions from "@/org/pages/Decisions";
 import Notes from "@/org/pages/Notes";
 
 function Protected({ children }) {
+  const location = useLocation();
   const { user, checking } = useAuth();
   if (checking) return <div className="flex h-screen items-center justify-center" style={{ backgroundColor: "var(--bg)", color: "var(--ink-muted)" }}>…</div>;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return <Layout>{children}</Layout>;
 }
 
 function PublicOnly({ children }) {
+  const from = useLocation().state?.from;
+  const target = typeof from === "string" && /^\/(projects(\/[a-zA-Z0-9_-]+)?|contracts|visits|documents|tasks|planning|dashboard|contacts|meetings|decisions|notes)(\?|$)/.test(from)
+    ? from : "/dashboard";
   const { user, checking } = useAuth();
   if (checking) return <div className="flex h-screen items-center justify-center" style={{ backgroundColor: "var(--bg)" }} />;
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to={target} replace />;
   return children;
 }
 

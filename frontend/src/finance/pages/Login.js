@@ -22,7 +22,7 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate(/^\/(factures|paiements|depenses)(\?|$)/.test(from || "") ? from : "/", { replace: true });
+      navigate(/^\/(projets|devis|factures|paiements|depenses|rapports)(\?|$)/.test(from || "") ? from : "/", { replace: true });
     } catch (err) {
       setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
     } finally {

@@ -1,3 +1,4 @@
+import { categoryLabel } from "@/org/lib/projectCategories";
 import { Delivery } from "@/org/components/ProjectEditor";
 import { motion } from "framer-motion";
 import { StatusBadge } from "@/org/components/StatusBadge";
@@ -6,7 +7,7 @@ import { useLang } from "@/org/context/LangContext";
 import { MapPin, User } from "lucide-react";
 
 export function ProjectCard({ project, onClick, delay = 0 }) {
-  const { t, label } = useLang();
+  const { t, label, lang } = useLang();
   const progress = project.progress || 0;
   return (
     <motion.div
@@ -45,7 +46,7 @@ export function ProjectCard({ project, onClick, delay = 0 }) {
       <Delivery project={project} />
       <div className="mt-4 flex items-center gap-2">
         <StatusBadge status={project.status} />
-        <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>{label(project.type)}</span>
+        <span className="text-[11px]" style={{ color: "var(--ink-muted)" }}>{project.drive_category ? categoryLabel(project, lang) : label(project.type)}</span>
       </div>
 
       <div className="mt-4">

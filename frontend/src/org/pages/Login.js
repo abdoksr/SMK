@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/org/context/AuthContext";
 import { useLang } from "@/org/context/LangContext";
 import { apiError } from "@/org/lib/api";
@@ -9,7 +8,6 @@ import { Loader2, ArrowLeft } from "lucide-react";
 export default function Login() {
   const { login } = useAuth();
   const { t, lang, toggleLang } = useLang();
-  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +19,6 @@ export default function Login() {
     setBusy(true);
     try {
       await login(email, password);
-      navigate("/dashboard");
     } catch (err) {
       const msg = apiError(err.response?.data?.detail) || err.message;
       setError(msg);

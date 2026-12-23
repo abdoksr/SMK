@@ -1,9 +1,13 @@
+import { useState } from "react";
+import { useProjectScope, ProjectScope } from "@/finance/components/ProjectScope";
 import { CrudManager } from "@/finance/components/CrudManager";
 import { useRefData } from "@/finance/hooks/useRefData";
 import { StatusBadge } from "@/finance/components/StatusBadge";
 import { formatDH, formatDate, CATEGORIES_DEPENSES, MODES_PAIEMENT, STATUTS_PAIEMENT_DEP } from "@/finance/lib/format";
 
 export default function Depenses() {
+  const scope = useProjectScope();
+  const [category, setCategory] = useState("");
   const { projectOptions } = useRefData();
 
   const columns = [
@@ -29,7 +33,20 @@ export default function Depenses() {
     { name: "statut_paiement", label: "Statut de paiement", type: "select", options: STATUTS_PAIEMENT_DEP, colSpan: 1 },
   ];
 
-  return <CrudManager title="Dépenses" subtitle="Charges et décaissements du cabinet" endpoint="/depenses"
-    testid="depenses" columns={columns} fields={fields}
-    initialValues={{ project_id: new URLSearchParams(window.location.search).get("project") || "", categorie: "Fournisseurs", tva_pct: 20, mode_paiement: "Virement", statut_paiement: "Payée" }} />;
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-end gap-4">
+      <ProjectScope scope={scope} />
+      <label className="flex w-full flex-col gap-1 text-xs font-medium text-slate-600 sm:w-56">
+        Catégorie de dépense
+        <select data-testid="expense-category-filter" value={category} onChange={e => setCategory(e.target.value)}
+          className="h-10 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900">
+          <option value="">Toutes les catégories</option>
+          {CATEGORIES_DEPENSES.map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+    </div>
+    <CrudManager title="Dépenses" subtitle="Charges et décaissements du cabinet" endpoint="/depenses"
+    testid="depenses" filterRow={row => scope.matches(row) && (!category || row.categorie === category)} disableCreate={scope.unavailable} columns={columns} fields={fields}
+    initialValues={{ project_id: scope.current?.id, categorie: category || "Fournisseurs", tva_pct: 20, mode_paiement: "Virement", statut_paiement: "Payée" }} />
+  </div>;
 }

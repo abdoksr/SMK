@@ -34,7 +34,7 @@ function Shape({ mark }) {
   return <line {...style} x1={x} y1={y} x2={x2} y2={y2} />;
 }
 
-const button = "rounded-[8px] border px-2 py-1.5 text-xs disabled:opacity-50";
+const button = "rounded-[8px] border px-3 py-2 text-sm disabled:opacity-50";
 
 function Photo({ photo, patch, remove, readOnly, tr }) {
   const [tool, toolSet] = useState("");
@@ -84,7 +84,7 @@ function Photo({ photo, patch, remove, readOnly, tr }) {
       </div>
       {drawing && <p className="text-xs">{tr("Faites glisser le doigt sur la photo.", "Drag across the photo.")}</p>}
       <input className="w-full rounded border bg-transparent p-2 text-sm" data-testid="photo-caption" maxLength={250}
-        placeholder={tr("Légende et localisation", "Caption and location")} value={photo.caption}
+        aria-label={tr("Légende et localisation", "Caption and location")} placeholder={tr("Légende et localisation", "Caption and location")} value={photo.caption}
         onChange={(e) => patch({ caption: e.target.value })} />
     </>}
   </figure>;
@@ -115,8 +115,8 @@ export default function SitePhotos({ target, photos, update, readOnly, lock }) {
     {!readOnly && photos.length < 12 && <div className="flex flex-wrap gap-2">
       <input type="file" hidden ref={capture} capture="environment" accept="image/*" onChange={add} />
       <input type="file" hidden ref={picker} data-testid={"import-" + target} accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onChange={add} />
-      <button className={button} onClick={() => capture.current.click()}>{tr("Prendre une photo", "Take photo")}</button>
-      <button className={button} onClick={() => picker.current.click()}>{tr("Importer", "Import")}</button>
+      <button type="button" className={button} onClick={() => capture.current.click()}>{tr("Prendre une photo", "Take photo")}</button>
+      <button type="button" className={button} onClick={() => picker.current.click()}>{tr("Importer une photo", "Upload a photo")}</button>
     </div>}
   </div>;
 }
