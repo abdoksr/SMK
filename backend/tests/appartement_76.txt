@@ -1,0 +1,22 @@
+Crée une esquisse 2D d'un appartement de plain-pied à deux chambres, à exporter en DXF
+pour l'ouvrir dans Archicad.
+
+Enveloppe extérieure : rectangle de 11 m x 8 m. Unité : mètre.
+Murs extérieurs : 25 cm. Cloisons : 10 cm.
+
+Programme (surfaces utiles) :
+- Entrée : 4 m²
+- Séjour : 24 m²
+- Cuisine : 10 m²
+- Chambre 1 : 14 m²
+- Chambre 2 : 11 m²
+- Salle de bain : 5 m²
+- WC : 2 m²
+- Dégagement : 6 m²
+Total : 76 m²
+
+Contraintes :
+- Entrée au nord.
+- Séjour au sud.
+- Cuisine ouverte sur le séjour.
+- Les deux chambres sont desservies par le dégagement.

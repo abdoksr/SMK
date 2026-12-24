@@ -118,12 +118,24 @@ _COUNTS = {word: i for names in ("un deux trois quatre cinq six sept huit neuf d
 _COUNTS.update(une=1, a=1, an=1, vingt=20, thirty=30, trente=30, twenty=20)
 _FLAGS = re.I
 # Keep decimal commas and decimal points. Split only outside a pair of digits.
-_BREAK = re.compile(r"[;!?\n\r•]+|(?<!\d)[,.]|[,.](?!\d)|\s+(?:et|and|[+&])\s+", _FLAGS)
-_WITH = re.compile(r"\s+(?:avec|with)\s+", _FLAGS)
+_BREAK = re.compile(r"[;!?\n\r•]+|(?<!\d)[,.]|[,.](?!\d)|\s+[+&]\s+", _FLAGS)
+_WITH = re.compile(r"\s+(?:avec|with|et|and)\s+", _FLAGS)
+# A small, explicit list prevents autocorrection of unfamiliar architectural terms.
+_SPELLING = {
+    "cuissine": "cuisine", "cuisne": "cuisine", "cuisinne": "cuisine", "cuisinee": "cuisine",
+    "cuisnie": "cuisine", "chmbre": "chambre", "chamrbe": "chambre", "chambr": "chambre",
+    "sejouur": "séjour", "sejor": "séjour", "entreee": "entrée", "degagementt": "dégagement",
+    "deggagement": "dégagement", "kithcen": "kitchen", "bedrom": "bedroom", "bathrom": "bathroom",
+}
+_INLINE = re.compile(r"\b(?:au nord|au sud|a l['’](?:est|ouest)|(?:to the |facing )(?:north|south|east|west)|"
+                     r"accessible depuis|ouverte? sur|open to|desservies? par|wc separe|chaque chambre|"
+                     r"sans acces|no direct access|sans vue|aucune?|obligatoire|must|interdit|proscrire|"
+                     r"fenetres?|windows?|portes?|doors?|passage libre|clear opening)\b")
+
 _BULLET = re.compile(r"^(?:[-–—*•]\s+|\d{1,2}[.)]\s+)")
 _SECTION = re.compile(
-    r"^(?:(?P<constraints>contraintes?|constraints?|requirements?)|"
-    r"(?:program(?:me)?|pièces|rooms?|room schedule|surfaces?)(?:\s*\([^)]*\))?)"
+    r"^(?:(?P<constraints>contraintes?|contrantes?|constraints?|requirements?)|"
+    r"(?:program(?:me)?|pi[èe]ces|rooms?|room schedule|surfaces?)(?:\s*\([^)]*\))?)"
     r"\s*(?::\s*|$)", _FLAGS)
 _REVIEW = re.compile(r"^(?:avant de|before|attends? (?:ma|la)|wait for|présente(?:-moi)?|"
                      r"montre-moi|present|show me|first present)\b", _FLAGS)
@@ -162,6 +174,7 @@ _CLEAN = re.compile(r"\s+(?:de|of|[àa]|mesurant|measuring|sur|pour|for)\s*$", _
 # overlooking a garden is still a bedroom, never an outdoor space.
 _RELATION = re.compile(r"\s+(?:donnant|orient[ée]e?s?|ouvert(?:e)?s? sur|attenant(?:e)?s? [àa]|"
                        r"proche|adoss[ée]e?s?|face [àa]|vers|[àa] c[oô]t[ée]|sur le|"
+                       r"au (?:nord|sud)|[aà] l['’](?:est|ouest)|accessible depuis|accessible from|"
                        r"facing|overlooking|near|next to|adjacent to|opening onto)\b", _FLAGS)
 _DIRECTION = re.compile(r"\b(?:nord|sud|ouest|est|north|south|east|west|pmr|accessible)\b")
 
@@ -267,6 +280,10 @@ def _read(source):
         return None, True
     # Classify a compound space by its head. The sleeping area belongs to
     # the living room; it must not turn the room into a separate bedroom.
+    head = label.split()[0]
+    correction = _SPELLING.get(_fold(head))
+    if correction:
+        label = (correction.capitalize() if head[0].isupper() else correction) + label[len(head):]
     group = _MODEL.predict(_WITH.split(label, maxsplit=1)[0])
     if not group:
         return None, True
@@ -276,7 +293,8 @@ def _read(source):
     if len(measures) != 1 or _QUALIFIER.search(folded) or (count > 1 and not per_room):
         area = None
     extra = bool(before and after and _EACH.sub("", _fold(after)).strip(_TRIM))
-    review = extra or len(pieces) > 1 or area is None or bool(_DIRECTION.search(folded))
+    review = (bool(correction) or extra or len(pieces) > 1 or area is None
+              or bool(_DIRECTION.search(folded) or _INLINE.search(folded)))
     return dict(name=label, count=count, group=group, area=area), review
 
 
@@ -326,9 +344,16 @@ def _fragments(clean):
             # Wraps inside clauses are common in pasted briefs. Never let an
             # export instruction or a new bullet become part of the clause.
             pending = (pending + " " + _BULLET.sub("", line)).strip()
+        elif (re.match(r"^(?:wc separe|separate (?:toilet|wc))\b", _fold(item))
+              and not _AREA.search(item) and not _DIMS.search(item)):
+            # Keep a dependent clause attached to its subject even without a heading.
+            yield "constraint", item
         else:
             for part in _candidates(line):
-                yield "candidate", part
+                if not _AREA.search(part) and not _DIMS.search(part) and _INLINE.search(_fold(part)):
+                    yield "constraint", _BULLET.sub("", part)
+                else:
+                    yield "candidate", part
     if pending:
         yield "constraint", pending
 

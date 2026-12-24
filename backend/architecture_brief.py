@@ -1,0 +1,231 @@
+"""SMK 2.8. Local architectural brief, no network, billing or persistence.
+
+Only whole clauses matched by the grammar can become executable rules. Any
+unrecognised clause stays visible as a review request with its original text.
+"""
+from decimal import Decimal
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from brief_interpreter import _AREA, _BULLET, _DIMS, _DOOR, _INLINE, _fold, _metres, analyse
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Room(Record):
+    name: str
+    count: int
+    area: float | None
+    group: Literal["living", "private", "service", "circulation", "outdoor", "other"]
+
+
+class Envelope(Record):
+    width: float | None
+    depth: float | None
+    wall: float | None
+    partition: float | None
+    min_door: float | None
+
+
+class Requirement(Record):
+    id: str
+    source: str
+    kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door", "review"]
+    mandatory: bool
+    subject: str | None
+    target: str | None
+    direction: Literal["north", "south", "east", "west"] | None
+    value_mm: int | None
+
+
+class Program(Record):
+    version: Literal["2.8"]
+    building_type: Literal["studio", "apartment", "house", "villa", "office", "unknown"]
+    levels: int | None
+    rooms: list[Room]
+    envelope: Envelope
+    requirements: list[Requirement]
+    missing: list[str]
+
+
+def structured_format() -> dict:
+    """Strict JSON schema only. There is intentionally no model invocation."""
+    schema = Program.model_json_schema()
+    version = schema["properties"]["version"]
+    version["enum"] = [version.pop("const")]
+    return {"type": "json_schema", "name": "smk_program_28", "strict": True, "schema": schema}
+
+
+def _normalize(text):
+    return " ".join(_fold(text).replace("’", "'").split())
+
+
+_SUBJECTS = {
+    "entree": "entry", "entree principale": "entry", "entry": "entry", "entrance": "entry",
+    "sejour": "living", "salon": "living", "living room": "living", "living": "living",
+    "chambre parentale": "master", "suite parentale": "master", "master bedroom": "master",
+    "main bedroom": "master", "chambres": "bedroom", "chaque chambre": "bedroom",
+    "bedrooms": "bedroom", "each bedroom": "bedroom", "every bedroom": "bedroom",
+    "grande fenetre": "large_window", "large window": "large_window",
+    "cuisine": "kitchen", "kitchen": "kitchen", "wc": "wc", "toilet": "wc",
+    "salle de bain": "bath", "salle de bains": "bath", "salle d'eau": "bath", "bathroom": "bath",
+    "degagement": "corridor", "couloir": "corridor", "corridor": "corridor", "hallway": "corridor",
+}
+_DIRECTIONS = {"nord": "north", "sud": "south", "est": "east", "ouest": "west",
+               "north": "north", "south": "south", "east": "east", "west": "west"}
+_FACING = re.compile(r"(.+?) (?:oriente[es]* |orient[es]* |faces? |facing )?"
+                     r"(?:au |a l'|vers le |to the |on the )?(" + "|".join(_DIRECTIONS) + r")(?: side)?")
+_BEDROOMS = r"(?:(?:les |toutes les |chaque )?chambres?|(?:the |all |each |every )?bedrooms?)"
+_CORRIDOR = r"(?:(?:le )?(?:degagement|couloir)|(?:the )?(?:corridor|hallway))"
+_WINDOW = r"(?:(?:a|ont|avec) (?:une|des) fenetres?|(?:has|have|with|needs?) (?:a )?windows?)"
+_ACCESS = (r"(?:(?:un )?acces (?:par|depuis|via)|(?:sont |est )?(?:desservies? par|accessibles? depuis)|"
+           r"(?:is |are )?(?:accessible|reached|accessed) from|(?:an )?access (?:via|from)) " + _CORRIDOR)
+_BATH = (r"(?:salle (?:d'eau|de bains?)|bathroom|shower room)(?: (?:avec|with) wc)? "
+         r"(?:(?:est )?accessible (?:depuis|par) (?:l')?entree|(?:is )?(?:accessible|reached|accessed) "
+         r"from (?:the )?(?:entry|entrance))")
+_OPEN = (r"(?:cuisine ouverte (?:sur|vers) (?:le )?(?:sejour|salon)|"
+         r"kitchen (?:is )?open (?:to|onto) (?:the )?living room)")
+_WC = r"(?:wc (?:separe|independant)s?|(?:separate|independent) (?:wc|toilet))"
+_NO_ACCESS = re.compile(r"(?:sans acces(?: direct)? (?:depuis|par)|no (?:direct )?access from) (.+)")
+# Never split the decimal part of a measurement.
+_SEPARATORS = re.compile(r"[;!?]+|(?<!\d)[,.]|[,.](?!\d)")
+_AND = re.compile(r"\s+(?:et|and)\s+", re.I)
+
+
+def _subject(text):
+    return _SUBJECTS.get(re.sub(r"^(?:(?:les?|la|the|une?|a) |l')", "", text))
+
+
+def _rule(kind, subject=None, target=None, *, direction=None, value_mm=None):
+    return dict(kind=kind, subject=subject, target=target, direction=direction, value_mm=value_mm)
+
+
+def _match(clause, context, bedroom_count):
+    value = re.sub(r"^(?:(?:le|la|the) |l')", "", _normalize(clause))
+    if match := _FACING.fullmatch(value):
+        subjects = [_subject(s) for s in _AND.split(match[1])]
+        if all(subjects):
+            return [_rule("orientation", s, direction=_DIRECTIONS[match[2]]) for s in subjects]
+    if re.fullmatch(_OPEN, value):
+        return [_rule("open_to", "kitchen", "living")]
+    if re.fullmatch(_BATH, value):
+        return [_rule("access", "bath", "entry")]
+    if re.fullmatch(_WC, value):
+        return [_rule("separate", "wc")]
+    if context == "wc" and (match := _NO_ACCESS.fullmatch(value)):
+        targets = [_subject(s) for s in re.split(r" (?:ou|or|et|and|ni) ", match[1])]
+        if all(t in ("living", "kitchen") for t in targets):
+            return [_rule("no_access", "wc", t) for t in targets]
+    if match := _DOOR.fullmatch(value):
+        mm = _metres(match["value"], match["unit"]) * 1000
+        if (match["before"] or match["mid"] or match["after"]) and mm > 0 and mm == int(mm):
+            return [_rule("min_door", value_mm=int(mm))]
+    if match := re.fullmatch(r"(?:les )?(deux|trois|two|three|\d{1,2}) (chambres|bedrooms) (.+)", value):
+        n = {"deux": 2, "two": 2, "trois": 3, "three": 3}.get(match[1], match[1])
+        if int(n) != bedroom_count:
+            return []
+        value = match[2] + " " + match[3]
+    if match := re.fullmatch(_BEDROOMS + r" (.+)", value):
+        rules = []
+        for part in _AND.split(match[1]):
+            if re.fullmatch(_WINDOW, part):
+                rules.append(_rule("window", "bedroom"))
+            elif re.fullmatch(_ACCESS, part):
+                rules.append(_rule("access", "bedroom", "corridor"))
+            else:
+                return []
+        return rules
+    return []
+
+
+def _requirements(result):
+    rules = []
+    count = sum(r["count"] for r in result["rooms"] if re.search(
+        r"\b(?:chambres?|bedrooms?|suite parentale)\b", _normalize(r["name"])))
+
+    def append(source, matched):
+        for rule in matched or [_rule("review")]:
+            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source, mandatory=True, **rule))
+
+    for line in result["constraints"]:
+        context = None
+        for clause in _SEPARATORS.split(line):
+            clause = clause.strip()
+            if not clause:
+                continue
+            matched = _match(clause, context, count)
+            if matched:
+                append(clause, matched)
+                context = matched[-1]["subject"]
+            else:
+                # Retry independent coordinated clauses only after attempting a
+                # shared subject or direction. Never drop the unmatched parts.
+                for fragment in _AND.split(clause):
+                    matched = _match(fragment, context, count)
+                    append(fragment, matched)
+                    context = matched[-1]["subject"] if matched else None
+    # Explicit directives outside a constraints section also require attention.
+    for source in result["notes"]:
+        if source in result["constraints"]:
+            continue
+        if source in result["instructions"] or _INLINE.search(_normalize(source)):
+            # An orientation can precede or follow the area on a room line.
+            # Keep the original for display, strip only a single measurement.
+            line = _BULLET.sub("", source)
+            measures = [m for pattern in (_AREA, _DIMS) for m in pattern.finditer(line)]
+            if len(measures) == 1:
+                m = measures[0]
+                line = line[:m.start()].rstrip(" :") + " " + line[m.end():].lstrip(" :")
+            append(source, _match(line, None, count))
+    for room in result["rooms"]:
+        if _normalize(room["name"]) in ("cuisine ouverte", "open kitchen", "open-plan kitchen"):
+            if not any(r.kind == "open_to" for r in rules):
+                append(room["name"], [_rule("open_to", "kitchen", "living")])
+    return rules
+
+
+def _metadata(text):
+    kinds = {"studio": "studio", "appartement": "apartment", "apartment": "apartment",
+             "house": "house", "maison": "house", "villa": "villa", "office building": "office"}
+    found = {kinds[k] for k in re.findall(r"\b(?:" + "|".join(kinds) + r")\b", text)}
+    levels = {1 + int(s) for s in re.findall(r"\br\s*\+\s*(\d{1,2})\b", text)}
+    levels.update(int(s) for s in re.findall(r"\b([1-9]\d?) (?:niveaux?|levels?|storeys?|stories)\b", text))
+    if re.search(r"\b(?:plain[ -]pied|single[ -](?:stor(?:e)?y|level)|one[ -]level)\b", text):
+        levels.add(1)
+    return (found.pop() if len(found) == 1 else "unknown", levels.pop() if len(levels) == 1 else None)
+
+
+def interpret(text, lang="fr"):
+    """Preserve the legacy editor payload and attach its validated, structured program."""
+    result = analyse(text, lang)
+    source = _normalize(text) if isinstance(text, str) and len(text) <= 4000 else ""
+    kind, levels = _metadata(source)
+    envelope = result.get("envelope", {})
+    missing = [k for k in ("width", "depth", "wall", "partition") if k not in envelope]
+    if not result["rooms"]:
+        missing.append("rooms")
+    missing.extend("area:" + r["name"] for r in result["rooms"] if r["area"] is None)
+    program = Program(version="2.8", building_type=kind, levels=levels, rooms=result["rooms"],
+                      envelope=Envelope(**{k: envelope.get(k) for k in Envelope.model_fields}),
+                      missing=missing, requirements=_requirements(result))
+    result["program"] = program.model_dump()
+    return result
+
+
+def parse_edit(text):
+    """Return a proposed operation only. Callers must resolve the room unambiguously."""
+    if not isinstance(text, str) or not 0 < len(text) <= 160:
+        return None
+    line = text.strip().rstrip(".")
+    if m := re.fullmatch(r"(?:passe[r]?|modifie[r]?|fixe[r]?|set|change) (?:le |la |the |l['’])?"
+                         r"(.{1,64}?) (?:à|a|to) (\d{1,5}(?:[.,]\d{1,2})?)\s*(?:m²|m2|sqm)", line, re.I):
+        area = Decimal(m[2].replace(",", "."))
+        if 0 < area <= 10000:
+            return {"action": "set_area", "name": m[1], "area": float(area)}
+    if m := re.fullmatch(r"(verrouille[r]?|déverrouille[r]?|unlock|lock) (?:le |la |the |l['’])?(.{1,64})", line, re.I):
+        return {"action": "unlock" if _normalize(m[1]).startswith(("de", "un")) else "lock", "name": m[2]}
+    return None
