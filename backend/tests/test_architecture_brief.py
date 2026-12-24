@@ -109,3 +109,50 @@ class ArchitecturalBrief(unittest.TestCase):
         self.assertEqual(parse_edit("Unlock the bathroom"), dict(action="unlock", name="bathroom"))
         for edit in ("Supprime le bureau", "Change the kitchen to -10 sqm", "Passe la cuisine à 0 m²"):
             self.assertIsNone(parse_edit(edit))
+
+    def test_access_verbs_and_coordination(self):
+        for clause in (
+            "Chaque chambre a un accès par le dégagement",
+            "Chaque chambre dispose d'un accès depuis le couloir",
+            "Les chambres ont chacune un accès par le dégagement",
+            "Toutes les chambres doivent être accessibles depuis le couloir",
+            "Each bedroom has access from the corridor",
+            "All bedrooms must have access via the hallway",
+            "Bedrooms are reached through the hallway",
+        ):
+            with self.subTest(clause=clause):
+                items = interpret("Contraintes : " + clause)["program"]["requirements"]
+                self.assertEqual([(r["kind"], r["subject"], r["target"]) for r in items],
+                                 [("access", "bedroom", "corridor")])
+        for line in ("Chaque chambre dispose d’un accès par le couloir et une fenêtre.",
+                     "Every bedroom has access to the corridor and a window."):
+            items = interpret(line)["program"]["requirements"]
+            self.assertEqual([r["kind"] for r in items], ["access", "window"])
+
+    def test_professional_premises_keep_contradictory_constraints(self):
+        data = interpret("Cabinet professionnel de 48 m².\nProgramme :\n"
+                         "Accueil : 9 m²\nSalle d’attente : 15 m²\nBureau : 24 m²\n"
+                         "Contraintes : accueil au nord, cuisine ouverte sur le séjour.")
+        self.assertEqual(data["program"]["building_type"], "office")
+        self.assertEqual([r["name"] for r in data["rooms"]], ["Accueil", "Salle d’attente", "Bureau"])
+        self.assertEqual([(r["kind"], r["subject"]) for r in data["program"]["requirements"]],
+                         [("orientation", "reception"), ("open_to", "kitchen")])
+
+    def test_descriptors_have_no_effect_on_dimensions(self):
+        data = interpret("Maison contemporaine sur une parcelle de 456,5 m² avec patio central.\n"
+                         "Patio : 12 m²\nSéjour : 30 m²\n"
+                         "Contraintes : patio central à ciel ouvert. Éviter le vis-à-vis.")
+        self.assertNotIn("envelope", data)
+        self.assertEqual([r["name"] for r in data["rooms"]], ["Patio", "Séjour"])
+        self.assertEqual({(r["kind"], r["subject"]) for r in data["program"]["requirements"]},
+                         {("patio", "central"), ("style", "contemporary"), ("site", "456.5"), ("review", None)})
+        self.assertEqual(interpret("Maison avec une chambre")["rooms"][0]["name"], "chambre")
+
+    def test_soft_preference_is_explicit_and_local(self):
+        for clause in ("Si possible, séjour à l’ouest", "De préférence séjour à l’ouest",
+                       "Living room facing west if possible", "Preferably living room to the west"):
+            items = interpret("Contraintes : " + clause + ". Entrée au nord. Façade sans vis-à-vis.")["program"]["requirements"]
+            self.assertEqual([(r["kind"], r["mandatory"]) for r in items],
+                             [("orientation", False), ("orientation", True), ("review", True)])
+        items = interpret("Constraints: ideally protect the patio from wind.")["program"]["requirements"]
+        self.assertEqual([(r["kind"], r["mandatory"]) for r in items], [("review", False)])

@@ -70,7 +70,7 @@ def _hundredths(area):
     return (area+5000)//10000
 
 
-def _fit(iw, ih, t, door, main, wants):
+def _fit(iw, ih, t, door, main, wants, detailed=False):
     """Bounded search over compact bathroom shapes and open-zone splits.
 
     Prefer a nearly square bathroom and equal kitchen / bath depths. Fit the
@@ -78,9 +78,13 @@ def _fit(iw, ih, t, door, main, wants):
     floor goes to the living space and any change needs the user's consent.
     """
     best = None
-    for bw in range(1900, min(iw-4100-t, 3100)+1, 10):
+    # Derive compact bounds from kitchen and entrance clearances. Full size
+    # footprints are retained and rechecked by the independent audit.
+    reserve = 2080 + main + 940 if detailed else 4100
+    night_depth = 2200 if detailed else 2450
+    for bw in range(1900, min(iw-reserve-t, 3100)+1, 10):
         bh = round(wants["bath"]/bw)
-        if not max(1950, 2*door+275-t) <= bh <= min(3000, ih-t-2450):
+        if not max(1950, 2*door+275-t) <= bh <= min(3000, ih-t-night_depth):
             continue
         available = iw-bw-t
         target = round(wants["kitchen"]/bh)
@@ -103,7 +107,7 @@ def _fit(iw, ih, t, door, main, wants):
     return best[1] if best else None
 
 
-def generate(rooms, envelope, lang="fr"):
+def generate(rooms, envelope, lang="fr", *, detailed=False):
     """Single source of geometry for the SVG, PDF, measured areas and DXF."""
     def bad(fr, en):
         raise ValueError(fr if lang == "fr" else en)
@@ -120,12 +124,12 @@ def generate(rooms, envelope, lang="fr"):
     main = max(900, door)
     R, N = W-a, H-a
     iw, ih = R-a, N-a
-    if not (6000 <= iw <= 11000 and 4400 <= ih <= 8000 and 120 <= a <= 450 and
+    if not (6000 <= iw <= 11000 and (4250 if detailed else 4400) <= ih <= 8000 and 120 <= a <= 450 and
             60 <= t <= 250 and door <= 1200):
         bad("Ces cotes dépassent les possibilités de cette disposition de studio.",
             "These dimensions are outside the range of this studio layout.")
     wants = {k: int(Decimal(str(v["area"]))*1000000) for k, v in rows.items()}
-    fit = _fit(iw, ih, t, door, main, wants)
+    fit = _fit(iw, ih, t, door, main, wants, detailed)
     if not fit:
         bad("Impossible de loger les pièces et les passages dans cette disposition. Vérifiez les cotes.",
             "The spaces and door clearances do not fit this layout. Check the dimensions.")
@@ -220,9 +224,37 @@ def generate(rooms, envelope, lang="fr"):
         (1, E, N, K+80, K+80), (1, L, N, K-110, K-110),
         (1, a, Y, bed-280, bed-280),
     ]
-    return dict(kind="studio", width=W/1000, depth=H/1000, envelope=envelope, area=_hundredths(actual)/100,
+    plan = dict(kind="studio", width=W/1000, depth=H/1000, envelope=envelope, area=_hundredths(actual)/100,
                 requested_area=sum(wants.values())/1e6, outdoor=0, entrance=main, door=door, south_window=south,
                 threshold_area=(door+100)*t/1e6, internal_area=iw*ih/1e6, cells=cells,
                 geometry=dict(walls=walls, partitions=partitions, doors=doors, windows=windows,
                               limits=limits, fixtures=fixtures, sanitary=sanitary),
                 dimensions=dimensions, north=(P-425, N-125), stamp=((K+P)//2, (E+Y)//2))
+    if detailed:
+        from plan_geometry import opening, add_limits
+        # Keep legacy exports byte-compatible by adding the audit model only
+        # to new studies. A second opening gives the sleeping area its own bay.
+        lft, rgt = bed+100, bed+1300
+        if lft <= s1+100:
+            bad("Trumeau insuffisant côté nuit.", "Insufficient pier near the bed.")
+        walls[3:4] = [rect(s1, 0, lft, a), rect(rgt, 0, W, a)]
+        for z in (a//4, a//2, a-a//4):
+            windows.append([(lft, z), (rgt, z)])
+        for x in (lft+30, rgt-30, (lft+rgt)//2):
+            windows.append([(x, a//4), (x, a-a//4)])
+        dimensions.append((0, lft, rgt, a+85, a))
+        plan["openings"] = [
+            opening("door", 1, 0, [hinge-50, N, end+50, H], main, [(hinge, N)]+doors[3]),
+            opening("door", 1, 4, [P, lower-50, X, upper+50], door, sliding=True),
+            opening("window", 2, 0, [s0, 0, s1, a]),
+            opening("window", 2, 0, [lft, 0, rgt, a]),
+            opening("window", 3, 0, [k0, N, k0+1100, H]),
+            opening("window", 4, 0, [b0, N, b0+600, H]),
+        ]
+        plan["objects"] = [dict(cell=cell, kind=kind, polygon=p) for cell, kind, p in (
+            (2, "bed", fixtures[0]), (2, "wardrobe", fixtures[4]), (2, "sofa", fixtures[6]),
+            (2, "table", fixtures[9]), (3, "counter", fixtures[10]), (3, "counter", fixtures[11]),
+            (4, "shower", sanitary[0]), (4, "basin", sanitary[3]),
+            (4, "toilet", rect(R-605, N-795, R, N-235)))]
+        add_limits(plan)
+    return plan

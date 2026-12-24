@@ -34,7 +34,8 @@ class Envelope(Record):
 class Requirement(Record):
     id: str
     source: str
-    kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door", "review"]
+    kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door",
+                  "style", "site", "patio", "review"]
     mandatory: bool
     subject: str | None
     target: str | None
@@ -65,6 +66,7 @@ def _normalize(text):
 
 
 _SUBJECTS = {
+    "accueil": "reception", "reception": "reception", "reception area": "reception",
     "entree": "entry", "entree principale": "entry", "entry": "entry", "entrance": "entry",
     "sejour": "living", "salon": "living", "living room": "living", "living": "living",
     "chambre parentale": "master", "suite parentale": "master", "master bedroom": "master",
@@ -81,9 +83,14 @@ _FACING = re.compile(r"(.+?) (?:oriente[es]* |orient[es]* |faces? |facing )?"
                      r"(?:au |a l'|vers le |to the |on the )?(" + "|".join(_DIRECTIONS) + r")(?: side)?")
 _BEDROOMS = r"(?:(?:les |toutes les |chaque )?chambres?|(?:the |all |each |every )?bedrooms?)"
 _CORRIDOR = r"(?:(?:le )?(?:degagement|couloir)|(?:the )?(?:corridor|hallway))"
-_WINDOW = r"(?:(?:a|ont|avec) (?:une|des) fenetres?|(?:has|have|with|needs?) (?:a )?windows?)"
-_ACCESS = (r"(?:(?:un )?acces (?:par|depuis|via)|(?:sont |est )?(?:desservies? par|accessibles? depuis)|"
-           r"(?:is |are )?(?:accessible|reached|accessed) from|(?:an )?access (?:via|from)) " + _CORRIDOR)
+_HAS_FR = r"(?:(?:a|ont|avec|possede(?:nt)?|doi(?:t|vent) avoir) (?:chacune )?|dispose(?:nt)? d')"
+_HAS_EN = r"(?:has|have|with|needs?|must have|requires?)"
+_WINDOW = (r"(?:" + _HAS_FR + r"(?:une|des) fenetres?|"
+           + _HAS_EN + r" (?:a )?windows?)(?: chacune?| each)?")
+_ACCESS = (r"(?:(?:" + _HAS_FR + r")?(?:(?:un|des) )?acces(?: directs?)? (?:par|depuis|via|au)|"
+           r"(?:(?:sont|est|doi(?:t|vent) etre) )?(?:desservies? par|accessibles? (?:depuis|par|via))|"
+           r"(?:is |are |must be )?(?:accessible|reached|accessed) (?:from|via|through)|"
+           r"(?:" + _HAS_EN + r" )?(?:an )?(?:direct )?access (?:via|from|to|through)) " + _CORRIDOR)
 _BATH = (r"(?:salle (?:d'eau|de bains?)|bathroom|shower room)(?: (?:avec|with) wc)? "
          r"(?:(?:est )?accessible (?:depuis|par) (?:l')?entree|(?:is )?(?:accessible|reached|accessed) "
          r"from (?:the )?(?:entry|entrance))")
@@ -94,6 +101,24 @@ _NO_ACCESS = re.compile(r"(?:sans acces(?: direct)? (?:depuis|par)|no (?:direct 
 # Never split the decimal part of a measurement.
 _SEPARATORS = re.compile(r"[;!?]+|(?<!\d)[,.]|[,.](?!\d)")
 _AND = re.compile(r"\s+(?:et|and)\s+", re.I)
+_OPTION = (r"(?:si possible|de preference|idealement|facultati(?:f|ve)|optionnel(?:le)?|preference|"
+           r"if possible|preferably|ideally|optional)")
+_PREFIX_OPTION = re.compile(r"^"+_OPTION+r"(?:\s*:\s*|\s+)")
+_SUFFIX_OPTION = re.compile(r"\s+\(?"+_OPTION+r"\)?$")
+_STYLES = {
+    "moderne": "modern", "modern": "modern", "marocain": "moroccan", "marocaine": "moroccan",
+    "moroccan": "moroccan", "traditionnel": "traditional", "traditionnelle": "traditional",
+    "traditional": "traditional", "contemporain": "contemporary", "contemporaine": "contemporary",
+    "contemporary": "contemporary", "classique": "classic", "classic": "classic",
+    "minimaliste": "minimalist", "minimalist": "minimalist",
+}
+_STYLE = re.compile(r"(?:style|architecture|design)\s*(?::|=)?\s*("+"|".join(_STYLES)+r")\b")
+_SITE = re.compile(r"(?:(?:(?:implanter|inscrire|placer|integrer) (?:l'|le |la )?"
+                   r"(?:enveloppe|batiment|maison|construction) )?(?:sur|dans) (?:un |une |le |la )?)?"
+                   r"(?:terrain|parcelle|site|plot|lot)(?: area)?\s*(?:de|of|:|=)?\s*"
+                   r"(\d{1,8}(?:[.,]\d{1,4})?)\s*(?:m2|sqm|sq m|metres? carres?|square met(?:er|re)s?)\b")
+_PATIO = re.compile(r"(?:(?:un |le )?patio (?:central|au centre)(?: a ciel ouvert)?|"
+                    r"(?:a )?central (?:open[- ]air )?(?:patio|courtyard))")
 
 
 def _subject(text):
@@ -106,6 +131,12 @@ def _rule(kind, subject=None, target=None, *, direction=None, value_mm=None):
 
 def _match(clause, context, bedroom_count):
     value = re.sub(r"^(?:(?:le|la|the) |l')", "", _normalize(clause))
+    if match := _STYLE.fullmatch(value):
+        return [_rule("style", _STYLES[match[1]])]
+    if (match := _SITE.fullmatch(value)) and (number := Decimal(match[1].replace(",", "."))) > 0:
+        return [_rule("site", format(number.normalize(), "f"))]
+    if _PATIO.fullmatch(value):
+        return [_rule("patio", "central")]
     if match := _FACING.fullmatch(value):
         subjects = [_subject(s) for s in _AND.split(match[1])]
         if all(subjects):
@@ -124,15 +155,15 @@ def _match(clause, context, bedroom_count):
         mm = _metres(match["value"], match["unit"]) * 1000
         if (match["before"] or match["mid"] or match["after"]) and mm > 0 and mm == int(mm):
             return [_rule("min_door", value_mm=int(mm))]
-    if match := re.fullmatch(r"(?:les )?(deux|trois|two|three|\d{1,2}) (chambres|bedrooms) (.+)", value):
-        n = {"deux": 2, "two": 2, "trois": 3, "three": 3}.get(match[1], match[1])
+    if match := re.fullmatch(r"(?:les )?(deux|trois|quatre|two|three|four|\d{1,2}) (chambres|bedrooms) (.+)", value):
+        n = {"deux": 2, "two": 2, "trois": 3, "three": 3, "quatre": 4, "four": 4}.get(match[1], match[1])
         if int(n) != bedroom_count:
             return []
         value = match[2] + " " + match[3]
     if match := re.fullmatch(_BEDROOMS + r" (.+)", value):
         rules = []
         for part in _AND.split(match[1]):
-            if re.fullmatch(_WINDOW, part):
+            if re.fullmatch(_WINDOW, part) or (rules and re.fullmatch(r"(?:une fenetre|des fenetres|a window|windows)", part)):
                 rules.append(_rule("window", "bedroom"))
             elif re.fullmatch(_ACCESS, part):
                 rules.append(_rule("access", "bedroom", "corridor"))
@@ -147,32 +178,55 @@ def _requirements(result):
     count = sum(r["count"] for r in result["rooms"] if re.search(
         r"\b(?:chambres?|bedrooms?|suite parentale)\b", _normalize(r["name"])))
 
-    def append(source, matched):
+    def append(source, matched, mandatory=True):
         for rule in matched or [_rule("review")]:
-            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source, mandatory=True, **rule))
+            if rule["kind"] in ("site", "style", "patio") and any(
+                    r.kind == rule["kind"] and r.subject == rule["subject"] and r.mandatory == mandatory
+                    for r in rules):
+                continue
+            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source, mandatory=mandatory, **rule))
+
+    def parse(source, context):
+        value = _normalize(source)
+        core = _SUFFIX_OPTION.sub("", _PREFIX_OPTION.sub("", value))
+        return _match(core, context, count), core == value
 
     for line in result["constraints"]:
         context = None
+        pending = ""
         for clause in _SEPARATORS.split(line):
             clause = clause.strip()
+            if re.fullmatch(_OPTION, _normalize(clause)):
+                pending = clause
+                continue
+            if pending and clause:
+                clause = pending + " " + clause
+                pending = ""
             if not clause:
                 continue
-            matched = _match(clause, context, count)
+            matched, required = parse(clause, context)
             if matched:
-                append(clause, matched)
+                append(clause, matched, required)
                 context = matched[-1]["subject"]
             else:
                 # Retry independent coordinated clauses only after attempting a
                 # shared subject or direction. Never drop the unmatched parts.
                 for fragment in _AND.split(clause):
-                    matched = _match(fragment, context, count)
-                    append(fragment, matched)
+                    matched, required = parse(fragment, context)
+                    append(fragment, matched, required)
                     context = matched[-1]["subject"] if matched else None
+        if pending:
+            append(pending, [], False)
     # Explicit directives outside a constraints section also require attention.
     for source in result["notes"]:
         if source in result["constraints"]:
             continue
-        if source in result["instructions"] or _INLINE.search(_normalize(source)):
+        normalized = _normalize(source)
+        if (_STYLE.fullmatch(normalized) or _SITE.fullmatch(normalized)
+                or _PATIO.fullmatch(normalized)):
+            append(source, *parse(source, None))
+        elif (source in result["instructions"] or _INLINE.search(normalized)
+              or _PREFIX_OPTION.match(normalized) or _SUFFIX_OPTION.search(normalized)):
             # An orientation can precede or follow the area on a room line.
             # Keep the original for display, strip only a single measurement.
             line = _BULLET.sub("", source)
@@ -180,8 +234,21 @@ def _requirements(result):
             if len(measures) == 1:
                 m = measures[0]
                 line = line[:m.start()].rstrip(" :") + " " + line[m.end():].lstrip(" :")
-            append(source, _match(line, None, count))
+            append(source, *parse(line, None))
+        else:
+            # A site or stylistic descriptor in a project introduction never
+            # supplies the building envelope or a synthetic room.
+            intro = re.search(r"\b(?:villa|maison|appartement|house|apartment|studio)\b", normalized)
+            if intro and not re.search(r"\b(?:sans|pas|non|no|without|not)\b", normalized):
+                for fact in (_STYLE, _SITE, _PATIO):
+                    for match in fact.finditer(normalized):
+                        append(source, _match(match[0], None, count))
+                modifier = normalized[intro.end():].strip().split()
+                if modifier and modifier[0] in _STYLES:
+                    append(source, [_rule("style", _STYLES[modifier[0]])])
     for room in result["rooms"]:
+        if _PATIO.fullmatch(_normalize(room["name"])) and not any(r.kind == "patio" for r in rules):
+            append(room["name"], [_rule("patio", "central")])
         if _normalize(room["name"]) in ("cuisine ouverte", "open kitchen", "open-plan kitchen"):
             if not any(r.kind == "open_to" for r in rules):
                 append(room["name"], [_rule("open_to", "kitchen", "living")])
@@ -190,7 +257,9 @@ def _requirements(result):
 
 def _metadata(text):
     kinds = {"studio": "studio", "appartement": "apartment", "apartment": "apartment",
-             "house": "house", "maison": "house", "villa": "villa", "office building": "office"}
+             "house": "house", "maison": "house", "villa": "villa", "office building": "office",
+             "cabinet professionnel": "office", "professional practice": "office",
+             "professional office": "office", "medical office": "office", "cabinet medical": "office"}
     found = {kinds[k] for k in re.findall(r"\b(?:" + "|".join(kinds) + r")\b", text)}
     levels = {1 + int(s) for s in re.findall(r"\br\s*\+\s*(\d{1,2})\b", text)}
     levels.update(int(s) for s in re.findall(r"\b([1-9]\d?) (?:niveaux?|levels?|storeys?|stories)\b", text))

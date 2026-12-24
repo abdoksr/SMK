@@ -1,0 +1,202 @@
+"""Convert solver decisions to one closed, measured, format-neutral 2D model."""
+from itertools import combinations
+from math import cos, radians, sin
+
+from shapely import Polygon, box, get_parts, union_all
+from shapely.ops import polylabel
+
+from studio_plan import rect, outline, ellipse
+
+
+def opening(kind, a, b, bounds, clear=None, swing=None, sliding=False):
+    x, y, r, u = bounds
+    return dict(kind=kind, a=a, b=b, box=bounds, clear=clear or max(r-x, u-y),
+                sliding=sliding, swing=swing or [])
+
+
+def add_limits(plan):
+    limits = plan["geometry"]["limits"] = []
+    for a, b in combinations(plan["cells"], 2):
+        common = Polygon(a["polygon"]).boundary.intersection(Polygon(b["polygon"]).boundary)
+        for part in get_parts(common):
+            if part.length:
+                pts = [(round(x), round(y)) for x, y in part.coords]
+                for p, q in zip(pts, pts[1:]):
+                    limits.append([p, q])
+                    plan["openings"].append(opening("open", a["number"], b["number"],
+                                                    [min(p[0], q[0]), min(p[1], q[1]),
+                                                     max(p[0], q[0]), max(p[1], q[1])]))
+
+
+def reflect(plan, east=False, south=False):
+    """Reflect every primitive, including hinge sectors, clearances and dimensions."""
+    if not east and not south:
+        return plan
+    w, h = round(plan["width"]*1000), round(plan["depth"]*1000)
+
+    def point(p):
+        x, y = p
+        return (w-x if east else x, h-y if south else y)
+
+    def path(pts):
+        return [point(p) for p in pts]
+
+    for c in plan["cells"]:
+        c["polygon"], c["label"] = path(c["polygon"]), point(c["label"])
+    for shape in plan["objects"]:
+        shape["polygon"] = path(shape["polygon"])
+    for op in plan["openings"]:
+        op["swing"] = path(op["swing"])
+        a, b = point(op["box"][:2]), point(op["box"][2:])
+        op["box"] = [min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])]
+    for k, paths in plan["geometry"].items():
+        plan["geometry"][k] = [path(p) for p in paths]
+    dims = []
+    for v, start, end, axis, ref in plan["dimensions"]:
+        along, across = (h if south else 0, w if east else 0) if v else (w if east else 0, h if south else 0)
+        if along:
+            start, end = along-end, along-start
+        if across:
+            axis, ref = across-axis, across-ref
+        dims.append((v, start, end, axis, ref))
+    plan["dimensions"] = dims
+    for tag in ("north", "stamp"):
+        if tag in plan:
+            plan[tag] = point(plan[tag])
+    return plan
+
+
+def apartment(rows, envelope, size, sol):
+    W, H, a, t, door = size
+    R, N = W-a, H-a
+    D, U = a+sol["sd"], N-sol["nd"]
+    cells = {r["number"]: {k: v for k, v in r.items() if k != "target"} for r in rows}
+    ids = {c["role"]: i for i, c in cells.items()}
+    living, entry, kitchen, corridor = (ids[r] for r in ("living", "entry", "kitchen", "corridor"))
+    g = {k: [] for k in ("walls", "partitions", "doors", "windows", "limits", "fixtures", "sanitary")}
+    dims = [(0, 0, W, a//2, a//2), (1, 0, H, a//2, a//2)]
+    ops, objects = [], []
+    plan = dict(kind="architecture", width=W/1000, depth=H/1000, envelope=envelope, cells=list(cells.values()),
+                geometry=g, openings=ops, objects=objects, dimensions=dims, door=door, entrance=max(900, door),
+                internal_area=(R-a)*(N-a)/1e6, requested_area=sum(r["target"] for r in rows)/1e6, outdoor=0)
+
+    def space(i, x, y, r, u):
+        cells[i]["polygon"] = rect(x, y, r, u)
+        dims.extend([(0, x, r, y+140, y), (1, y, u, r-125, r)])
+
+    def item(i, kind, x, y, r, u, sanitary=False):
+        objects.append(dict(cell=i, kind=kind, polygon=rect(x, y, r, u)))
+        layer = g["sanitary" if sanitary else "fixtures"]
+        layer.append(outline(x, y, r, u))
+        if kind == "shower":
+            layer.extend([[(x, y), (r, u)], [(x, u), (r, y)]])
+        elif kind in ("basin", "toilet"):
+            layer.append(ellipse((x+r)//2, (y+u)//2, (r-x)//3, (u-y)//3))
+        elif kind == "bed":
+            for mid in ((3*y+u)//4, (y+3*u)//4):
+                layer.append(outline(r-420, mid-235, r-75, mid+235))
+            layer.append([(r-485, y), (r-485, u)])
+        elif kind == "wardrobe":
+            layer.append([(x, y+55), (r, y+55)])
+        elif kind == "sofa":
+            layer.extend([[(x+170, y), (x+170, u)], [(x+170, (y+u)//2), (r, (y+u)//2)]])
+
+    def window(i, center, width, north):
+        x, r, y = center-width//2, center+width//2, N if north else 0
+        ops.append(opening("window", i, 0, [x, y, r, y+a]))
+        for k in (a//4, a//2, 3*a//4):
+            g["windows"].append([(x, y+k), (r, y+k)])
+        for k in (x+25, center, r-25):
+            g["windows"].append([(k, y+a//4), (k, y+3*a//4)])
+        dims.append((0, x, r, y+a//2, y))
+
+    def hinged(i, adjacent, left, y, direction, clear):
+        # Jamb width 50 mm per side. The sector is checked in its entirety.
+        thick = t if adjacent else a
+        right = left+clear+100
+        hinge = left+50
+        base = y+thick if direction == 1 else y
+        arc = [(hinge+round(clear*cos(radians(j))), base+direction*round(clear*sin(radians(j))))
+               for j in range(0, 91, 3)]
+        ops.append(opening("door", i, adjacent, [left, y, right, y+thick], clear, [(hinge, base)]+arc))
+        g["doors"].extend([outline(left, y, hinge, y+thick), outline(right-50, y, right, y+thick),
+                           outline(hinge-36, min(base, base+direction*clear), hinge, max(base, base+direction*clear)),
+                           arc])
+        dims.append((0, hinge, hinge+clear, base+direction*165, base))
+        return right
+
+    space(corridor, R-sol["cw"], D+t, R, U-t)
+    for north, band in enumerate(("south", "north")):
+        edge = U if north else D
+        x = R
+        for i, width, depth in sol[band]:
+            lft = x-width
+            y, u = (edge, edge+depth) if north else (edge-depth, edge)
+            space(i, lft, y, x, u)
+            base = U-t if north else D
+            first = lft+min(125, (width-door-100)//2)
+            end = hinged(i, corridor, first, base, 1 if north else -1, door)
+            g["partitions"].extend([rect(lft-t, y, lft, u), rect(lft-t, base, first, base+t),
+                                    rect(end, base, x, base+t)])
+            if not north and y > a:
+                g["partitions"].append(rect(lft-t, y-t, x, y))
+            role = cells[i]["role"]
+            if role == "bedroom":
+                window(i, lft+width//3, min(1600, width//2), north)
+                by = u-1750 if north else y+350
+                item(i, "bed", x-1900, by, x, by+1400)
+                fy = y if north else u-565
+                item(i, "wardrobe", x-1250, fy, x, fy+565)
+            elif role == "bath":
+                sy = u-850 if north else y
+                item(i, "shower", x-850, sy, x, sy+850, True)
+                item(i, "basin", lft+40, sy+180, lft+555, sy+600, True)
+            else:
+                item(i, "toilet", (x+lft)//2-195, y, (x+lft)//2+195, y+655, True)
+            x = lft-t
+
+    K = a+sol["kw"]
+    L = N-sol["day"]
+    space(kitchen, a, L, K, N)
+    space(entry, K, L, K+sol["ew"], N)
+    hinged(entry, 0, K+100, N, -1, plan["entrance"])
+    window(kitchen, a+sol["kw"]//2, 1100, True)
+    item(kitchen, "counter", a, N-600, K, N)
+    item(kitchen, "counter", a, L+100, a+600, N-600)
+    g["fixtures"].append(outline(a+sol["kw"]//2-325, N-480, a+sol["kw"]//2+325, N-110))
+    for dx in (160, 410):
+        for dy in (780, 1020):
+            g["fixtures"].append(ellipse(a+dx, N-dy, 84, 84))
+
+    occupied = [Polygon(c["polygon"]) for i, c in cells.items() if i != living]
+    occupied += [Polygon(p) for p in g["partitions"]]
+    occupied += [box(*o["box"]) for o in ops if o["b"]]
+    floor = box(a, a, R, N).difference(union_all(occupied)).simplify(0)
+    if floor.geom_type != "Polygon" or floor.interiors or not floor.is_valid:
+        raise ValueError("Disconnected living area")
+    cells[living]["polygon"] = [(int(x), int(y)) for x, y in list(floor.exterior.coords)[:-1]]
+    yspan = L-a
+    xspan = R-a-sum(width+t for _, width, _ in sol["south"])
+    dims.extend([(0, a, a+xspan, D-170, D), (1, a, L, a+880, a)])
+    window(living, a+xspan//2, min(2800, xspan-430), False)
+    item(living, "sofa", a+35, a+475, a+785, a+min(2295, yspan-80))
+    item(living, "table", a+1240, a+990, a+1860, a+1810)
+    g["walls"] = [rect(0, a, a, N), rect(R, a, W, N)]
+    for y in (0, N):
+        cursor = 0
+        for left, _, right, _ in sorted(o["box"] for o in ops if o["b"] == 0 and o["box"][1] == y):
+            if left < cursor:
+                raise ValueError("Overlapping façade openings")
+            g["walls"].append(rect(cursor, y, left, y+a))
+            cursor = right
+        g["walls"].append(rect(cursor, y, W, y+a))
+    for i, c in cells.items():
+        p = Polygon(c["polygon"])
+        free = p.difference(union_all([Polygon(o["polygon"]) for o in objects if o["cell"] == i]+
+                                      [Polygon(o["swing"]) for o in ops if o["a"] == i and o["swing"]]))
+        largest = max(get_parts(free), key=lambda r: r.area)
+        label = polylabel(largest, tolerance=60)
+        c.update(area_mm2=int(p.area), area=round(p.area/1e6, 2), label=(round(label.x), round(label.y)))
+    plan["area"] = round(sum(c["area_mm2"] for c in cells.values())/1e6, 2)
+    add_limits(plan)
+    return plan

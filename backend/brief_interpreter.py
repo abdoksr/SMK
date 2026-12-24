@@ -33,6 +33,7 @@ EXAMPLES = {
         "entrée", "hall", "hall d'entrée", "couloir", "dégagement", "escalier", "sas", "palier",
         "cage d'escalier", "circulation", "ascenseur", "vestibule", "entrée principale", "entry", "entrance hall",
         "entrance", "foyer", "corridor", "lobby", "hallway", "stairs", "staircase", "landing", "lift",
+        "accueil", "hall d'accueil", "réception", "reception", "reception area",
     ),
     "outdoor": (
         "jardin", "terrasse", "balcon", "patio", "cour", "piscine", "loggia", "pergola", "toit terrasse",
@@ -130,6 +131,8 @@ _SPELLING = {
 _INLINE = re.compile(r"\b(?:au nord|au sud|a l['’](?:est|ouest)|(?:to the |facing )(?:north|south|east|west)|"
                      r"accessible depuis|ouverte? sur|open to|desservies? par|wc separe|chaque chambre|"
                      r"sans acces|no direct access|sans vue|aucune?|obligatoire|must|interdit|proscrire|"
+                     r"acces (?:depuis|par|via|au (?:degagement|couloir))|access (?:from|via|to)|accessed from|accessibles? par|"
+                     r"si possible|de preference|idealement|if possible|preferably|ideally|"
                      r"fenetres?|windows?|portes?|doors?|passage libre|clear opening)\b")
 
 _BULLET = re.compile(r"^(?:[-–—*•]\s+|\d{1,2}[.)]\s+)")
@@ -158,6 +161,7 @@ _COUNT = re.compile(r"^(?:([0-9]+)(?:\s*[x×]\s*|\s+)|(" + "|".join(_COUNTS) + r
 _CONTEXT = re.compile(r"\b(?:terrain|parcelle|lotissement|villa|maison|appartement|riad|logement|immeuble|"
                       r"batiment|emprise|constructible|surface totale|superficie|projet|r[+]\d+|rdc|"
                       r"site|plot|house|apartment|building|footprint|floor area|project|budget|ground floor|etage|"
+                      r"cabinet professionnel|professional (?:practice|office)|"
                       r"sans|sauf|pas de|aucun|aucune|no|without|avoid|exclude)\b")
 _DIRECTIVE = re.compile(r"^(?:acces|prevoir|orientation|orienter|placer|garder|conserver|eviter|relier|"
                         r"entree par|vue|access|keep|locate|facing|orient|allow|connect|place|avoid|"
@@ -252,7 +256,10 @@ def _read(source):
     item = _BULLET.sub("", source)
     item = _PREFIX.sub("", item).strip()
     folded = _fold(item)
-    if _CONTEXT.search(folded) or _DIRECTIVE.match(folded):
+    if (_CONTEXT.search(folded) or _DIRECTIVE.match(folded)
+            or re.match(r"^(?:style|architecture|preference|optional|optionnel)\b", folded)
+            or (not _AREA.search(item) and not _DIMS.search(item) and re.search(
+                r"\b(?:cabinet medical|medical office)\b", folded))):
         return None, True
     areas = list(_AREA.finditer(item))
     rectangles = list(_DIMS.finditer(item))
@@ -298,10 +305,10 @@ def _read(source):
     return dict(name=label, count=count, group=group, area=area), review
 
 
-def _candidates(line):
+def _candidates(line, declared):
     """Keep a single area with its compound label, not a second room.
 
-    'Salon 20 m² avec terrasse 8 m²' and 'Maison avec une chambre' still
+    'Salon 20 m² avec terrasse 8 m²' and 'Maison avec une chambre 12 m²' still
     introduce distinct candidates, as do lists joined by punctuation.
     """
     for part in _BREAK.split(line):
@@ -311,7 +318,14 @@ def _candidates(line):
             head = part[cursor:match.start()]
             cursor = match.end()
             separate_areas = last_measure >= cursor and (_AREA.search(head) or _DIMS.search(head))
-            if separate_areas or _CONTEXT.search(_fold(head)) or re.search(r"\bstudio\b", head, _FLAGS):
+            context = _CONTEXT.search(_fold(head)) or re.search(r"\bstudio\b", head, _FLAGS)
+            if context and last_measure < cursor:
+                # "House with a patio" followed by an explicit, measured Patio
+                # row describes one space. An unmatched mention is still shown.
+                mention = re.sub(r"^(?:un |une |a |an )", "", _fold(part[cursor:]).strip())
+                if mention in declared or re.sub(r" central$", "", mention) in declared:
+                    continue
+            if separate_areas or context:
                 yield part[start:match.start()].strip()
                 start = cursor
         if part[start:].strip():
@@ -322,6 +336,12 @@ def _fragments(clean):
     """Separate explicit constraints before splitting lists of spaces and areas."""
     constraints = False
     pending = ""
+    declared = set()
+    for raw in clean.splitlines():
+        if _AREA.search(raw) or _DIMS.search(raw):
+            room, _ = _read(_SECTION.sub("", raw.strip()))
+            if room and room["area"] is not None:
+                declared.add(_fold(room["name"]))
     for line in clean.splitlines():
         # A copied Markdown hard break is not part of the heading or constraint.
         line = line.strip().removesuffix("\\").rstrip()
@@ -349,7 +369,7 @@ def _fragments(clean):
             # Keep a dependent clause attached to its subject even without a heading.
             yield "constraint", item
         else:
-            for part in _candidates(line):
+            for part in _candidates(line, declared):
                 if not _AREA.search(part) and not _DIMS.search(part) and _INLINE.search(_fold(part)):
                     yield "constraint", _BULLET.sub("", part)
                 else:
