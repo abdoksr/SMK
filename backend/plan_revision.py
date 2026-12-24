@@ -1,4 +1,4 @@
-"""Versioned, atomic local edits for SMK 2.10. No API calls and no browser geometry."""
+"""Versioned, atomic local edits for SMK. No API calls and no browser geometry."""
 from copy import deepcopy
 from decimal import Decimal
 from itertools import islice, zip_longest
@@ -7,9 +7,11 @@ import re
 
 from shapely.errors import GEOSException
 
+import direct_edit
 from architecture_brief import interpret, parse_edit
 from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
+from plan_quality import audit
 from revision_geometry import partitions, storage_access, wardrobes
 from studio_plan import folded
 from redistribution import at_destination, office, relocate
@@ -147,7 +149,7 @@ def _alternative(plan, locks, routes_only):
 
 
 def _describe(source, plan, event, tr):
-    lines = []
+    lines = list(event[1]) if event[0] == "direct" else []
     if event[0] == "window":
         _, n, side, width = event
         direction = tr({"north": "nord", "south": "sud", "west": "ouest", "east": "est"}[side], side)
@@ -227,6 +229,9 @@ _LOCKS = ("lock", "unlock", "shell")
 def instructions(value):
     """Split before a known operation, never on decimal commas or within a room name."""
     sentence = clean(value.replace("\n", "; "))
+    handles = direct_edit.parse(sentence)
+    if handles:
+        return [handles]
     single = command(sentence)
     if single and single["action"] == "interior":
         return [single]
@@ -425,7 +430,14 @@ def revise(source, source_id, text, request):
         kitchen = kitchen or choice == "kitchen"
         seen, valid = set(), []
         violations, warnings = [], []
-        options = _round_robin(approved, step, active_locks, shell)
+        if choice == "direct":
+            try:
+                result, event = direct_edit.apply(source, step["moves"], locks, shell, tr)
+            except direct_edit.Blocked as exc:
+                return reject(*exc.reason)
+            options = [(source, [], result, event)]
+        else:
+            options = _round_robin(approved, step, active_locks, shell)
         for before, notes, candidate, event in islice(options, MAX_TRIALS):
             report["attempts"] += 1
             shape_id = digest([candidate["cells"], candidate["openings"], candidate["objects"]])
@@ -439,6 +451,11 @@ def revise(source, source_id, text, request):
             try:
                 candidate["issues"] = validated(candidate, text, lang, refresh=True)
             except (ValueError, GEOSException):
+                if choice == "direct":
+                    reason = [i for i in audit(candidate, lang) if i["severity"] == "critical"]
+                    if reason:
+                        report["issues"] = reason
+                        return report, []
                 continue
             below, outside = _area_limits(candidate, initial, minima, tr)
             if below:
@@ -507,8 +524,8 @@ def revise(source, source_id, text, request):
                         action=action, changes=lines, original_targets=original, tradeoffs=tradeoffs,
                         protected_minima={str(n): v for n, v in minima.items()}, protect_initial=protect)
         shape_id = digest([p["cells"], p["openings"], p["objects"]])
-        p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score, engine_version="2.10",
-                 reasons=reasons)
+        p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score,
+                 engine_version="2.11" if action == "direct" else "2.10", reasons=reasons)
         plans.append(p)
     report.update(feasible=True, token=digest([source_id, request, plans]))
     for p in plans:
