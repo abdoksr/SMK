@@ -1,0 +1,329 @@
+"""SMK technical CAD layers, A3 layout and mandatory in-memory read-back.
+
+Model and sheet units are millimetres. The sheet and all labels outside the
+footprint live in paper space, leaving model space usable for 1:1 imports.
+"""
+from collections import Counter
+from io import StringIO
+from math import isclose
+
+import ezdxf
+from ezdxf import units
+from ezdxf.enums import TextEntityAlignment as Align
+from ezdxf.lldxf.const import VSF_LOCK_ZOOM
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from shapely import LineString, Polygon, box, get_parts, union_all
+from shapely.ops import polylabel
+
+from studio_dxf import _path
+
+SHEET, FRAME, TABLE = "SMK-A3", "SMK-CARTOUCHE", "SMK-TABLEAU"
+HATCH, AXES, NORTH, VIEW = "SMK-HACHURES", "SMK-AXES", "SMK-NORD", "SMK-VUE"
+RIGHT, CENTRE = Align.MIDDLE_RIGHT, Align.MIDDLE_CENTER
+
+
+def denominator(width, depth):
+    for n in (25, 50, 75, 100, 150, 200, 250, 500, 1000):
+        if width/n <= 280 and depth/n <= 200:
+            return n
+    raise ValueError("Plan exceeds available drawing scales")
+
+
+def revision(plan):
+    number = (plan.get("revision") or {}).get("number")
+    return f"R{number:02d}" if type(number) is int and number >= 0 else "—"
+
+
+def _axes(plan, width, depth):
+    """Actual wall centres. No structural grid assumed."""
+    wall = round(plan["envelope"]["wall"]*1000)
+    part = round(plan["envelope"]["partition"]*1000)
+    xs, ys = {wall/2, width-wall/2}, {wall/2, depth-wall/2}
+    for path in plan["geometry"]["partitions"]:
+        x, y, r, u = Polygon(path).bounds
+        if r-x == part and u-y != part:
+            xs.add((x+r)/2)
+        if u-y == part and r-x != part:
+            ys.add((y+u)/2)
+    return sorted(xs), sorted(ys)
+
+
+def _note(dst, layer, x, y, value, height=2.1, align=Align.MIDDLE_LEFT, limit=94, color=7):
+    height = min(height, limit*.65/max(.01, stringWidth(value, "Helvetica", 1)))
+    dst.add_text(value, height=height, dxfattribs={
+        "layer": layer, "style": "SMK-Arial", "color": color,
+    }).set_placement((x, y), align=align)
+
+
+def _furniture(model, plan, layer, paths):
+    """Group symbol strokes by their measured footprint, exactly once."""
+    remain = list(paths)
+    for index, obj in enumerate(plan.get("objects", ()), 1):
+        if (obj["kind"] in {"shower", "basin", "toilet"}) != (layer == "SMK-SANITAIRES"):
+            continue
+        shape = Polygon(obj["polygon"])
+        assigned, rest = [], []
+        for stroke in remain:
+            (assigned if shape.covers(LineString(stroke)) else rest).append(stroke)
+        if assigned:
+            remain = rest
+            x, y, *_ = shape.bounds
+            name = f"{layer}-{index:02d}"
+            block = model.doc.blocks.new(name)
+            block.units = units.MM
+            for stroke in assigned:
+                _path(block, "0", [(u-x, v-y) for u, v in stroke])
+            model.add_blockref(name, (x, y), dxfattribs={"layer": layer})
+    # Legacy studies have no object metadata. Keep all remaining strokes.
+    for stroke in remain:
+        _path(model, layer, stroke)
+
+
+def _north(doc, plan):
+    """Always show the north arrow on paper. Use free space for a model copy."""
+    block = doc.blocks.new(NORTH)
+    block.units = units.MM
+    _note(block, "0", 0, 6, "N", 2.3, CENTRE)
+    _path(block, "0", [(0, 3.5), (-2.8, -6.5), (0, -4), (2.8, -6.5)], closed=True)
+    block.add_solid([(0, 3.5), (-2.8, -6.5), (0, -4)])
+    used = [Polygon(o["polygon"]) for o in plan.get("objects", ())]
+    used.extend(Polygon(o["swing"]) for o in plan.get("openings", ()) if o.get("swing"))
+    for cell in plan["cells"]:
+        x, y = cell["label"]
+        used.append(box(x-920, y-195, x+920, y+195))
+    for v, lo, hi, line, _ in plan["dimensions"]:
+        used.append(box(line-80, lo, line+80, hi) if v else box(lo, line-80, hi, line+80))
+    free = union_all([Polygon(c["polygon"]) for c in plan["cells"]]).difference(union_all(used))
+    choices = [polylabel(piece, tolerance=50) for piece in get_parts(free)
+               if piece.geom_type == "Polygon" and piece.area > 220_000]
+    for centre in sorted(choices, key=lambda p: p.distance(free.boundary), reverse=True):
+        x, y = centre.x, centre.y
+        if free.covers(box(x-120, y-230, x+120, y+230)):
+            doc.modelspace().add_blockref(NORTH, (x, y), dxfattribs={"layer": NORTH}).set_scale(29)
+            break
+
+
+def model_layers(doc, plan, paths):
+    model = doc.modelspace()
+    width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
+    scale = denominator(width, depth)
+    doc.linetypes.add("SMK-CENTRE", pattern=[320, 230, -35, 20, -35], description="Wall centre")
+    doc.layers.add(AXES, color=253, lineweight=9, linetype="SMK-CENTRE")
+    doc.layers.add(HATCH, color=252, lineweight=9)
+    doc.layers.add(NORTH, color=7, lineweight=20)
+    xs, ys = _axes(plan, width, depth)
+    for x in xs:
+        model.add_line((x, 0), (x, depth), dxfattribs={"layer": AXES})
+    for y in ys:
+        model.add_line((0, y), (width, y), dxfattribs={"layer": AXES})
+
+    for key, suffix, color, weight in paths:
+        layer = "SMK-"+suffix
+        doc.layers.add(layer, color=color, lineweight=weight,
+                       linetype="SMK-DASH" if key == "limits" else "Continuous")
+        strokes = plan["geometry"].get(key, ())
+        if key in ("fixtures", "sanitary"):
+            _furniture(model, plan, layer, strokes)
+            continue
+        closed = key in ("walls", "partitions")
+        for points in strokes:
+            if closed:
+                hatch = model.add_hatch(dxfattribs={"layer": HATCH})
+                hatch.set_pattern_fill("ANSI31", color=256, angle=90 if key == "partitions" else 0,
+                                       scale=scale*.47)
+                hatch.paths.add_polyline_path(points, is_closed=True)
+            _path(model, layer, points, closed=closed)
+    _north(doc, plan)
+
+
+def _cartouche(doc, sheet, plan, fr, scale):
+    """Real block attributes can be edited after import."""
+    block = doc.blocks.new(FRAME)
+    block.units = units.MM
+    _path(block, "0", [(0, 0), (96, 0), (96, 56), (0, 56)], closed=True)
+    for y in (20, 39):
+        _path(block, "0", [(0, y), (96, y)])
+    for x in (32, 64):
+        _path(block, "0", [(x, 0), (x, 20)])
+    _note(block, "0", 4, 47.5, "SMK", 5, color=14)
+    _note(block, "0", 22, 47.5, "STUDIO MADAJI KHAOULA", 2.75)
+    fields = [
+        ("DOCUMENT", 4, 25, "DOCUMENT", "Plan de niveau • Esquisse" if fr else "Floor plan • Sketch"),
+        ("FORMAT", 4, 6, "FORMAT", "A3 / mm"),
+        ("ECHELLE", 36, 6, "ÉCHELLE" if fr else "SCALE", f"1/{scale}"),
+        ("INDICE", 68, 6, "INDICE" if fr else "REVISION", revision(plan)),
+    ]
+    for tag, x, y, title, value in fields:
+        _note(block, "0", x, y+9, title, 1.8, color=32)
+        block.add_attdef(tag, (x, y), text=value, height=2.9, dxfattribs={"style": "SMK-Arial"})
+    ref = sheet.add_blockref(FRAME, (310, 16), dxfattribs={"layer": FRAME})
+    ref.add_auto_attribs({tag: value for tag, *_, value in fields})
+
+
+def _schedule(sheet, plan, lang, area):
+    fr = lang == "fr"
+    _note(sheet, TABLE, 310, 248, "Surfaces utiles" if fr else "Net areas", 3.6, color=14)
+    _note(sheet, TABLE, 406, 248, "m²", 2.6, RIGHT)
+    _note(sheet, TABLE, 310, 238, "Espace" if fr else "Room", color=32)
+    _note(sheet, TABLE, 386, 238, "Demandé" if fr else "Target", 2.1, RIGHT, 18, 32)
+    _note(sheet, TABLE, 406, 238, "Obtenu" if fr else "Drawn", 2.1, RIGHT, 18, 32)
+    row = min(10, 120 / len(plan["cells"]))
+    for i, cell in enumerate(plan["cells"]):
+        top = 233-i*row
+        y = top-row/2
+        sheet.add_line((310, top), (406, top), dxfattribs={"layer": TABLE, "color": 253})
+        _note(sheet, TABLE, 310, y, f'{cell["number"]:02d}', 2.1, color=32)
+        _note(sheet, TABLE, 317, y, cell["name"], 2.1, limit=49)
+        _note(sheet, TABLE, 386, y, area(cell["requested"], lang), 2.1, RIGHT, 18)
+        _note(sheet, TABLE, 406, y, area(cell["area"], lang), 2.1, RIGHT, 18, 14)
+    line = 233-row*len(plan["cells"])
+    sheet.add_line((310, line), (406, line), dxfattribs={"layer": TABLE, "color": 14})
+    _note(sheet, TABLE, 310, line-6, "Total utile" if fr else "Net total", 2.4)
+    _note(sheet, TABLE, 386, line-6, area(plan["requested_area"], lang), 2.4, RIGHT, 18)
+    _note(sheet, TABLE, 406, line-6, area(plan["area"], lang), 2.4, RIGHT, 18, 14)
+
+
+def _markers(sheet, xs, ys, width, depth, scale):
+    for is_x, positions, span in ((True, xs, width), (False, ys, depth)):
+        prev = -1e9
+        for i, coordinate in enumerate(positions):
+            at = (158 if is_x else 148)+(coordinate-span/2)/scale
+            offset = max(at, prev+6.4)
+            prev = offset
+            if is_x:
+                y = 148+depth/(2*scale)
+                start, end, centre = (at, y), (offset, y+3), (offset, y+5.8)
+                label = str(i+1)
+            else:
+                x = 158-width/(2*scale)
+                start, end, centre = (x, at), (x-2.2, offset), (x-5, offset)
+                label = chr(65+i)
+            sheet.add_line(start, end, dxfattribs={"layer": FRAME, "color": 8})
+            sheet.add_circle(centre, radius=2.8, dxfattribs={"layer": FRAME, "color": 8})
+            _note(sheet, FRAME, *centre, label, 1.9, CENTRE, 4.1)
+
+
+def layout(doc, plan, lang, area):
+    width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
+    scale = denominator(width, depth)
+    doc.layers.add(VIEW, plot=False, color=253)
+    doc.layers.add(FRAME, color=7, lineweight=18)
+    doc.layers.add(TABLE, color=7, lineweight=13)
+    doc.layouts.rename("Layout1", SHEET)
+    sheet = doc.layouts.get(SHEET)
+    sheet.page_setup(size=(420, 297), units="mm", scale=(1, 1), name="SMK-A3")
+    sheet.dxf.extmin, sheet.dxf.extmax = (0, 0, 0), (420, 297, 0)
+    vp = sheet.add_viewport((158, 148), (284, 204), (width/2, depth/2), 204*scale,
+                            dxfattribs={"layer": VIEW})
+    vp.dxf.flags |= VSF_LOCK_ZOOM
+    vp.freeze(NORTH)
+    sheet.add_blockref(NORTH, (294, 274), dxfattribs={"layer": FRAME})
+    _path(sheet, FRAME, [(9, 9), (411, 9), (411, 288), (9, 288)], closed=True)
+    for a, b in (((9, 260), (411, 260)), ((305, 9), (305, 288)), ((9, 38), (305, 38))):
+        sheet.add_line(a, b, dxfattribs={"layer": FRAME, "color": 14})
+    fr = lang == "fr"
+    _note(sheet, FRAME, 16, 277, "SMK   /   STUDIO MADAJI KHAOULA", 2.3, color=32)
+    _note(sheet, FRAME, 16, 268, "Esquisse de plain-pied" if fr else "Single-storey sketch", 4.9, color=14)
+    _note(sheet, FRAME, 310, 277, "SURFACE UTILE" if fr else "NET AREA", 2.3, color=32)
+    _note(sheet, FRAME, 310, 268, area(plan["area"], lang)+" m²", 4.9, color=14)
+    _note(sheet, FRAME, 16, 28, "Esquisse préliminaire • Hors exécution" if fr
+          else "Preliminary sketch • Not for construction", 3.1, color=14)
+    _note(sheet, FRAME, 16, 18, "Axes des parois à titre indicatif. Structure et réseaux à étudier." if fr
+          else "Indicative wall axes. Structure and services require further design.", 2.2, limit=163)
+    _note(sheet, FRAME, 310, 95, "Modèle en millimètres · 1/1" if fr else "Model in millimetres · 1/1", 2.4)
+    _note(sheet, FRAME, 310, 87, "Imprimer la présentation A3 à 100 %." if fr else "Print the A3 layout at 100%.")
+    _note(sheet, FRAME, 310, 79, "Contours sur SMK-SURFACES." if fr else "Outlines on SMK-SURFACES.")
+    for i in range(3):
+        x = 245+(i-1)*1000/scale
+        _note(sheet, FRAME, x, 18, str(i) if i < 2 else "2 m", 2, CENTRE)
+        sheet.add_line((x, 23), (x, 27), dxfattribs={"layer": FRAME})
+    sheet.add_line((245-1000/scale, 25), (245+1000/scale, 25), dxfattribs={"layer": FRAME})
+    _markers(sheet, *_axes(plan, width, depth), width, depth, scale)
+    _schedule(sheet, plan, lang, area)
+    _cartouche(doc, sheet, plan, fr, scale)
+
+
+def _strokes(entities):
+    """Expand editable block references before comparing world coordinates."""
+    for item in entities:
+        if item.dxftype() == "INSERT":
+            yield from _strokes(item.virtual_entities())
+        elif item.dxftype() == "LINE":
+            yield tuple(item.dxf.start)[:2], tuple(item.dxf.end)[:2]
+        elif item.dxftype() == "LWPOLYLINE" and not item.has_arc:
+            points = item.get_points("xy")
+            yield tuple(points + points[:1] if item.closed else points)
+        else:
+            raise ValueError("Unexpected DXF symbol")
+
+
+def _matches(doc, plan):
+    width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
+    model = doc.modelspace()
+    layers = model.groupby("layer")
+    if (doc.header.get("$INSUNITS") != units.MM or not layers.get(AXES)
+            or not layers.get(HATCH) or not doc.layers.get("SMK-SURFACES").is_off()):
+        return False
+    for key, layer in (("doors", "SMK-PORTES"), ("windows", "SMK-FENETRES"),
+                       ("fixtures", "SMK-MOBILIER"), ("sanitary", "SMK-SANITAIRES")):
+        expected = Counter(tuple(map(tuple, path)) for path in plan["geometry"].get(key, ()))
+        if Counter(_strokes(layers.get(layer, ()))) != expected:
+            return False
+    regions = plan["geometry"]["walls"] + plan["geometry"]["partitions"]
+    if len(layers[HATCH]) != len(regions):
+        return False
+    for entity, region in zip(layers[HATCH], regions):
+        boundary, = entity.paths
+        if (not boundary.is_closed or not Polygon([p[:2] for p in boundary.vertices]).equals(Polygon(region))):
+            return False
+    for key, layer in (("walls", "SMK-MURS"), ("partitions", "SMK-CLOISONS")):
+        source = plan["geometry"][key]
+        actual = layers.get(layer, [])
+        if len(actual) != len(source):
+            return False
+        for path, entity in zip(source, actual):
+            if (entity.dxftype() != "LWPOLYLINE" or not entity.closed or entity.has_arc
+                    or not Polygon(entity.get_points("xy")).equals(Polygon(path))):
+                return False
+    if union_all([Polygon(e.get_points("xy")) for e in layers["SMK-MURS"]]).bounds != (0, 0, width, depth):
+        return False
+    surfaces = layers.get("SMK-SURFACES", [])
+    if len(surfaces) != len(plan["cells"]):
+        return False
+    for entity, cell in zip(surfaces, plan["cells"]):
+        if entity.dxftype() != "LWPOLYLINE" or not entity.closed or entity.has_arc:
+            return False
+        name, area, unit = entity.get_xdata("SMK")
+        shape = Polygon(entity.get_points("xy"))
+        if (name.value != cell["name"] or unit.value != "m²" or not shape.is_valid
+                or not shape.equals(Polygon(cell["polygon"])) or abs(area.value*1e6-shape.area) > .001):
+            return False
+    dims = layers.get("SMK-COTES", [])
+    if len(dims) != len(plan["dimensions"]):
+        return False
+    for dim, (_, start, end, _, _) in zip(dims, plan["dimensions"]):
+        if (dim.dxftype() != "DIMENSION" or dim.dxf.geometry not in doc.blocks
+                or not isclose(dim.get_measurement(), abs(end-start), abs_tol=.001)):
+            return False
+    sheet = doc.layouts.get(SHEET)
+    views = [v for v in sheet.query("VIEWPORT") if v.dxf.id != 1]
+    blocks = {e.dxf.name for e in sheet.query("INSERT")}
+    return (len(views) == 1 and isclose(views[0].get_scale(), 1/denominator(width, depth))
+            and tuple(views[0].dxf.view_center_point)[:2] == (width/2, depth/2)
+            and views[0].dxf.flags & VSF_LOCK_ZOOM and {FRAME, NORTH}.issubset(blocks)
+            and sheet.dxf.paper_width == 420 and sheet.dxf.paper_height == 297)
+
+
+def checked_bytes(doc, plan):
+    """Only return the bytes we re-read. Never return a repaired substitute."""
+    stream = StringIO()
+    doc.write(stream)
+    data = doc.encode(stream.getvalue())
+    try:
+        copy = ezdxf.read(StringIO(data.decode("utf-8")))
+        audit = copy.audit()
+        if audit.errors or audit.fixes or not _matches(copy, plan):
+            raise ValueError("DXF contents differ from the approved layout")
+    except (ezdxf.DXFError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        raise ValueError("DXF validation failed") from exc
+    return data

@@ -1,10 +1,10 @@
 """In-memory sketch exports. One model-space millimetre is one DXF unit.
 
-A3 and PNG use the same drawing routine. Only the PDF has a print scale.
+PDF and DXF paper space share a print scale. PNG is for screen use.
 The exporter receives reviewed geometry, never a project or the source prompt.
 """
 from functools import lru_cache
-from io import BytesIO, StringIO
+from io import BytesIO
 from math import hypot
 
 import ezdxf
@@ -17,6 +17,7 @@ from reportlab.pdfgen import canvas
 from shapely import LineString, Point, Polygon, box, get_parts, union_all
 from shapely.ops import polylabel
 
+import architecture_cad as cad
 from studio_dxf import _PATHS, _dimensions, _path, _text, _text_offset
 
 INK, WINE, GOLD, SOFT, GREEN = "#342E2D", "#561F2E", "#935F33", "#DCD2C6", "#365F5B"
@@ -125,12 +126,7 @@ def dxf(plan, lang="fr"):
     doc.layers.add("SMK-COTES", color=124, lineweight=13)
     doc.layers.add("SMK-SURFACES", color=3, lineweight=13).off()
     doc.linetypes.add("SMK-DASH", pattern=[140, 75, -65], description="Open boundaries")
-    for key, suffix, color, weight in _PATHS:
-        layer = "SMK-" + suffix
-        doc.layers.add(layer, color=color, lineweight=weight,
-                       linetype="SMK-DASH" if key == "limits" else "Continuous")
-        for points in plan["geometry"].get(key, ()):
-            _path(model, layer, points, closed=key in ("walls", "partitions"))
+    cad.model_layers(doc, plan, _PATHS)
     for cell in plan["cells"]:
         name = _clean(cell["name"])
         contour = _path(model, "SMK-SURFACES", cell["polygon"], closed=True)
@@ -140,19 +136,9 @@ def dxf(plan, lang="fr"):
         available = max(100, min(x-min(xs), max(xs)-x) * 1.65)
         _text(model, x, y+70, name, 94, available)
         _text(model, x, y-70, _area(cell["area"], lang)+" m²", 78, available)
-    if plan.get("north"):
-        x, y = plan["north"]
-        _text(model, x, y, "N", 78, 115)
-        _path(model, "SMK-TEXTES", [(x, y-255), (x, y-75)])
-        _path(model, "SMK-TEXTES", [(x-48, y-155), (x, y-75), (x+48, y-155)])
-    if plan.get("stamp"):
-        x, y = plan["stamp"]
-        _text(model, x, y+57, "SMK • " + ("Esquisse" if lang == "fr" else "Sketch"), 75, 930)
-        _text(model, x, y-57, _area(plan["area"], lang)+" m²", 75, 930)
     _dimensions(doc, model, plan["dimensions"])
-    stream = StringIO()
-    doc.write(stream)
-    return doc.encode(stream.getvalue())
+    cad.layout(doc, plan, lang, _area)
+    return cad.checked_bytes(doc, plan)
 
 
 class _Vector:
@@ -251,7 +237,7 @@ def _sheet(sheet, plan, lang):
         sheet.path([(x, y), (end, y)], color, weight)
 
     w, h = (round(plan[k]*1000, 6) for k in ("width", "depth"))
-    scale = next(n for n in (25, 50, 75, 100, 150, 200, 250, 500, 1000) if w/n <= 280 and h/n <= 200)
+    scale = cad.denominator(w, h)
     ox, oy = 158-w/(2*scale), 145-h/(2*scale)
 
     def pos(x, y):
@@ -259,7 +245,10 @@ def _sheet(sheet, plan, lang):
 
     label(15, 282, "SMK     /     STUDIO MADAJI KHAOULA", 10, BOLD, GOLD)
     label(14.6, 271, tr("Esquisse de plain-pied", "Single-storey sketch"), 25, TITLE, WINE)
-    label(275, 280, tr("PLAN COTÉ", "DIMENSIONED PLAN"), 9, BOLD, GOLD, "right")
+    caption = tr("PLAN COTÉ", "DIMENSIONED PLAN")
+    if plan.get("revision"):
+        caption += "   ·   " + cad.revision(plan)
+    label(275, 280, caption, 9, BOLD, GOLD, "right")
     label(275, 271, f"1/{scale}    ·    A3    ·    mm" if isinstance(sheet, _Vector)
           else tr("Aperçu    ·    mm", "Preview    ·    mm"), 11, BOLD, INK, "right")
     label(294, 282, "N", 10, BOLD, WINE, "center")
