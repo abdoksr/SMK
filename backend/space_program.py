@@ -1,4 +1,4 @@
-"""Private concept studies and parametric studio sketches. No BIM or project edits."""
+"""Authenticated concept studies. All geometry is derived from validated inputs."""
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -246,14 +246,22 @@ async def propose_edit(pid: str, body: Edit, user=Depends(director)):
 @router.post("/feasibility")
 async def feasibility(pid: str, body: Study, user=Depends(director)):
     await access(pid, user)
-    report, _ = await run_in_threadpool(evaluate, body)
+    report, plans = await run_in_threadpool(evaluate, body)
+    if report.get("feasible"):
+        # Review each option before drawing. Never reveal outlines until consent.
+        from comfort import review
+        for row, plan in zip(report["variants"], plans, strict=True):
+            if row["id"] != plan["id"]:
+                raise HTTPException(409, "Variantes incohérentes / Inconsistent variants")
+            row["usage"] = await run_in_threadpool(review, plan, body.lang)
     return report
 
 
 @router.post("/preview")
 async def preview(pid: str, body: Study, user=Depends(director)):
     await access(pid, user)
-    return await run_in_threadpool(diagram, body)
+    plan = await run_in_threadpool(diagram, body)
+    return await run_in_threadpool(display_plan, plan, body.lang)
 
 
 @router.get("/history")
@@ -269,6 +277,22 @@ async def restore_study(pid: str, key: str, user=Depends(director)):
     item = await org.db.design_studies.find_one({**scope, "id": key}, {"_id": 0, "study": 1, "plan": 1})
     if not item:
         raise HTTPException(404, "Étude introuvable")
+    study, plan = item["study"], item["plan"]
+    lang = study.get("lang", "fr")
+    if plan.get("kind") in ("levels", "dxf"):
+        if key != study_id(scope, study, plan):
+            raise HTTPException(409, "Intégrité de l’étude / Study integrity")
+        if plan["kind"] == "levels":
+            item["plan"] = await run_in_threadpool(display_stack, plan, lang)
+        else:
+            from base64 import b64encode
+            data = await run_in_threadpool(cad_review.write, plan)
+            item["drawing"] = b64encode(data).decode("ascii")
+            plan.update(units="mm", source_id=sha256(data).hexdigest())
+            for cell in plan["cells"]:
+                cell.update(original_area=cell["area"], original_name=cell["name"])
+    elif plan.get("kind") == "architecture":
+        item["plan"] = await run_in_threadpool(display_plan, plan, lang)
     return item
 
 
@@ -297,7 +321,7 @@ def study_id(scope, study, plan):
 async def store_study(scope, study, plan):
     key = study_id(scope, study, plan)
     doc = dict(_id=key, id=key, **scope, created=datetime.now(timezone.utc).isoformat(),
-               study=study, plan=plan, area=plan["area"], count=len(plan["cells"]), layout=study["layout"])
+               study=study, plan=plan, area=plan["area"], count=plan["count"] if plan.get("kind") == "levels" else len(plan["cells"]), layout=study["layout"])
     if "revision" in plan:
         doc["revision"] = plan["revision"]["number"]
     try:
@@ -428,7 +452,8 @@ async def propose_revision(pid: str, body: Revision, user=Depends(director)):
 @router.post("/revision/preview")
 async def preview_revision(pid: str, body: RevisionChoice, user=Depends(director)):
     _, _, study, source = await original(pid, body.source_id, user, body.lang)
-    return await run_in_threadpool(chosen_revision, study, source, body)
+    plan = await run_in_threadpool(chosen_revision, study, source, body)
+    return await run_in_threadpool(display_plan, plan, body.lang)
 
 
 @router.post("/revision/save")
@@ -468,7 +493,7 @@ async def spatial_export(floors, lang):
     except ValueError as exc:
         raise HTTPException(422, "Volumes non vérifiés." if lang == "fr" else "Unverified volumes.") from exc
     return Response(data, media_type="application/x-step", headers={
-        "Content-Disposition": 'attachment; filename="SMK-ESPACES.ifc"', "Cache-Control": "private, no-store"})
+        "Content-Disposition": 'attachment; filename="SMK-ETUDE.ifc"', "Cache-Control": "private, no-store"})
 
 
 class StackChoice(Brief):
@@ -497,7 +522,8 @@ async def review_stack(pid: str, body: Brief, user=Depends(director)):
 
 @router.post("/levels/preview")
 async def preview_stack(pid: str, body: StackChoice, user=Depends(director)):
-    return await stack(pid, user, body)
+    plan = await stack(pid, user, body)
+    return await run_in_threadpool(display_stack, plan, body.lang)
 
 
 @router.post("/levels/export/{fmt}")
@@ -524,6 +550,7 @@ class CadChange(Input):
 
 
 class CadSource(Input):
+    dimension_rooms: bool = Field(False, strict=True)
     lang: Literal["fr","en"] = "fr"
     file_b64: str = Field(min_length=4, max_length=2796204)
     changes: list[CadChange] = Field(default_factory=list, max_length=80)
@@ -535,8 +562,10 @@ class CadCopy(CadSource):
     confirmed: bool = Field(strict=True)
 
 
-async def _cad(pid, request, user, *, export=False):
-    _, scope = await access(pid, user)
+async def _cad(pid, request, user, *, export=False, snapshot=False):
+    project, scope = await access(pid, user)
+    if snapshot and project.get("status") == "archive":
+        raise HTTPException(409, "Projet archivé / Archived project")
     data = bytearray()
     async for fragment in request.stream():
         if len(data)+len(fragment) > 2820000:
@@ -547,7 +576,15 @@ async def _cad(pid, request, user, *, export=False):
     except ValueError as exc:
         # Never mirror an uploaded drawing into a validation response.
         raise HTTPException(422, "Vérifier le fichier et les changements. / Check file and edits.") from exc
-    return await run_in_threadpool(cad_review.review, scope, source, export=export)
+    result = await run_in_threadpool(cad_review.review, scope, source, export=export, snapshot=snapshot)
+    if snapshot:
+        # Only retain the vetted 2D projection, never the upload, handles, metadata
+        # or original file. Reconstruct a clean copy for every subsequent edit.
+        plan = {k: result[k] for k in ("cells", "geometry", "bounds", "extras") if k in result}
+        plan.update(kind="dxf", area=round(sum(c["area"] for c in plan["cells"]), 6))
+        study = dict(layout="dxf", lang=source.lang, locked_rooms=sorted(source.locked_rooms))
+        return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))
+    return result
 
 
 def _drawing(payload, name):
@@ -570,3 +607,98 @@ async def cad_measure(pid: str, request: Request, user=Depends(director)):
 @router.post("/cad/export")
 async def cad_copy(pid: str, request: Request, user=Depends(director)):
     return _drawing(await _cad(pid, request, user, export=True), "COPIE")
+
+
+@router.post("/cad/save")
+async def save_drawing(pid: str, request: Request, user=Depends(director)):
+    return await _cad(pid, request, user, export=True, snapshot=True)
+
+
+def display_plan(plan, lang):
+    """Transient analysis only. Never change the digest of a stored drawing."""
+    if plan.get("kind") != "architecture":
+        return plan
+    from comfort import review
+    from bim_geometry import scene
+    try:
+        building = scene([plan], lang)
+    except ValueError:
+        building = None
+    return dict(plan, workspace=dict(comfort=review(plan, lang), scene=building))
+
+
+def display_stack(result, lang):
+    from comfort import review
+    from bim_geometry import scene
+    floors = result["floors"]
+    try:
+        building = scene(floors, lang)
+    except ValueError:
+        building = None
+    return dict(result, scene=building, floors=[dict(f, workspace=dict(comfort=review(f, lang))) for f in floors])
+
+
+SectionInput = dict[Literal["slab","target","ceiling","flight","landing"],
+                    Annotated[str, Field(pattern="^[0-9]{0,5}$")]]
+
+
+class StackSave(StackChoice):
+    section: SectionInput = Field(default_factory=dict)
+
+
+class SectionSave(Input):
+    confirmed: Literal[True]
+    section: SectionInput
+
+
+@router.post("/levels/history/{key}/save")
+async def store_section(pid: str, key: str, body: SectionSave, user=Depends(director)):
+    project, scope = await access(pid, user)
+    if project.get("status") == "archive":
+        raise HTTPException(409, "Projet archivé / Archived project")
+    item = await org.db.design_studies.find_one({**scope, "id":key, "layout":"levels"},
+                                               {"_id":0, "study":1, "plan":1})
+    if not item:
+        raise HTTPException(404, "Étude introuvable / Study not found")
+    if key != study_id(scope, item["study"], item["plan"]):
+        raise HTTPException(409, "Intégrité de l’étude / Study integrity")
+    return await store_study(scope, dict(item["study"], section=body.section), item["plan"])
+
+
+@router.post("/levels/save")
+async def save_stack(pid: str, body: StackSave, user=Depends(director)):
+    project, scope = await access(pid, user)
+    if project.get("status") == "archive":
+        raise HTTPException(409, "Projet archivé / Archived project")
+    result = await stack(pid, user, body)
+    floors = result["floors"]
+    area = round(sum(c["area_mm2"] for f in floors for c in f["cells"] if c["role"] != "stairs") / 1e6, 2)
+    plan = dict(kind="levels", floors=floors, area=area, count=sum(len(f["cells"])-1 for f in floors))
+    study = dict(layout="levels", text=body.text, lang=body.lang, section=body.section)
+    return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))
+
+
+class SavedFloor(Reprint):
+    index: int = Field(strict=True, ge=0, le=2)
+
+
+@router.post("/levels/history/{key}/export/{fmt}")
+async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "ifc"],
+                        body: SavedFloor, user=Depends(director)):
+    _, scope = await access(pid, user)
+    item = await org.db.design_studies.find_one({**scope, "id": key, "layout": "levels"},
+                                               {"_id": 0, "study": 1, "plan": 1})
+    if not item:
+        raise HTTPException(404, "Étude introuvable / Study not found")
+    if not body.confirmed or study_id(scope, item["study"], item["plan"]) != key:
+        raise HTTPException(409, "Vérifier cette version / Review this version")
+    floors = item["plan"]["floors"]
+    if body.index >= len(floors):
+        raise HTTPException(422, "Niveau inconnu / Unknown storey")
+    try:
+        await run_in_threadpool(level_review.validate_stack, floors)
+    except ValueError as exc:
+        raise HTTPException(409, "Niveaux incompatibles / Incompatible levels") from exc
+    if fmt == "ifc":
+        return await spatial_export(floors, body.lang)
+    return await render_plan(floors[body.index], {}, fmt, body.lang)

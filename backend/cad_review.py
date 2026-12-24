@@ -11,10 +11,11 @@ from shapely.errors import GEOSException
 
 from architecture_engine import digest
 import cad_input
+import cad_entities
 from studio_dxf import _path, _text
 
 _GATE = BoundedSemaphore(2)
-LAYERS = dict(walls="MURS", partitions="CLOISONS", doors="PORTES", windows="FENETRES")
+LAYERS = cad_input.FALLBACK
 
 
 def _rectangle(shape):
@@ -54,6 +55,11 @@ def _move(row, data, edge, delta, locked, tr):
         raise HTTPException(422, tr("Choisir une limite commune rectangulaire et un déplacement non nul.",
                                     "Select a rectangular shared boundary and a non-zero offset."))
     neighbour, wall = pair
+    if wall is not None:
+        record = data["extras"]["strokes"]["partitions"][wall]
+        if not record or "symbol" in record:
+            raise HTTPException(422, tr("Une cloison dans un bloc doit être modifiée dans le logiciel de dessin.",
+                                        "Edit a partition inside a block in the CAD application."))
     if neighbour["number"] in locked:
         raise HTTPException(422, tr("La pièce voisine est verrouillée.", "Neighbouring space is locked."))
     a, b = list(row["shape"].bounds), list(neighbour["shape"].bounds)
@@ -117,29 +123,65 @@ def _body(raw, data, request, scope):
         bounds = [min(xs), min(ys), max(xs), max(ys)]
     else:
         bounds = [0, 0, 1, 1]
-    checks = [tr("Copie 2D en mm. Seuls les contours mesurés, les libellés recalculés et les tracés reconnus des parois et ouvertures sont repris.",
-                 "2D copy in mm. Only measured outlines, regenerated labels and recognised wall and opening strokes are retained."),
+    checks = [tr("Copie 2D en mm. Calques compatibles et tracés reconnus conservés. Libellés de pièces recalculés.",
+                 "2D copy in mm. Compatible layers and recognised strokes retained. Room labels regenerated."),
               tr("Vérifier le dessin original et les passages. Aucune validation architecturale d’un import.",
                  "Review original drawing and clearances. No architectural validation of imported files.")]
     counts = data["counts"]
     if counts["ignored"]:
         checks.append(tr("Entités non reprises (blocs, cotes ou autres) · ", "Omitted entities (blocks, dimensions or other) · ")
                       + str(counts["ignored"]))
+    extras = data["extras"]
+    if counts["normalised"]:
+        checks.append(tr("Noms de calques incompatibles remplacés par les noms SMK.",
+                         "Unsupported layer names replaced with SMK names."))
     if counts["arcs"]:
-        checks.append(tr("Arcs de symboles convertis en segments.", "Symbol arcs approximated by line segments."))
+        checks.append(tr("Arcs et cercles natifs conservés, aperçu segmenté.", "Native arcs and circles retained, segmented preview."))
+    if counts["inserts"]:
+        checks.append(tr("Blocs 2D simples recréés · ", "Simple 2D inserts rebuilt · ")+str(counts["inserts"]))
+    if request.dimension_rooms:
+        if not any(c.edge for c in request.changes):
+            raise HTTPException(422, tr("Déplacer une séparation avant de recoter.",
+                                         "Move a partition before re-dimensioning."))
+        # Do not infer associativity for external CAD dimensions. Only two
+        # orthogonal net dimensions per edited rectangle have verified endpoints.
+        dims = []
+        for row in rows:
+            shape = row["shape"]
+            if abs(shape.area-row["original_area"]*1e6)<.001:
+                continue
+            if not _rectangle(shape) or len(dims)+2>cad_entities.MAX_DIMENSIONS:
+                raise HTTPException(422, tr("Recotation impossible pour cette sélection.",
+                                             "Cannot dimension this selection."))
+            x,y,r,t = shape.bounds
+            dims.extend([
+                dict(layer="SMK-COTES-NETTES",angle=0,base=[x,y+130],p1=[x,y],p2=[r,y]),
+                dict(layer="SMK-COTES-NETTES",angle=90,base=[r-130,y],p1=[r,y],p2=[r,t]),
+            ])
+        extras["dimensions"]=dims
+        checks.append(tr("Anciennes cotes remplacées par les largeurs et profondeurs des pièces modifiées uniquement. Nouvelles cotes en mm · ",
+                         "Original dimensions replaced with widths and depths of edited rooms only. New dimensions in mm · ")+str(len(dims)))
+    elif extras["dimensions"]:
+        if any(c.edge for c in request.changes):
+            extras["dimensions"] = []
+            checks.append(tr("Cotes d’origine écartées après déplacement. Refaire la cotation sur la copie.",
+                             "Original dimensions omitted after moving a partition. Dimension the copy again."))
+        else:
+            checks.append(tr("Cotes linéaires recalculées en mm · ", "Linear dimensions recalculated in mm · ")
+                          + str(len(extras["dimensions"])))
     issues = []
     if not cells:
         msg = tr("Fournir une polyligne fermée par espace sur le calque SURFACES.",
                  "Add one closed polyline for each room on the SURFACES layer.")
         issues = [dict(id="CONTOURS", message=msg, severity="critical", location="DXF", suggestion=tr("Calque SURFACES", "SURFACES layer"))]
     source_id = sha256(raw).hexdigest()
-    token = digest(["cad-2.10",scope,source_id,request.lang,cells,geometry,sorted(locked),
+    token = digest(["cad-2.11",scope,source_id,request.lang,cells,geometry,extras,request.dimension_rooms,sorted(locked),
                     [ch.model_dump() for ch in request.changes]]) if cells else None
     return dict(feasible=bool(cells), source_id=source_id, units=data["units"], layers=data["layers"],
-                cells=cells, geometry=geometry, checks=checks, bounds=bounds, issues=issues, token=token)
+                cells=cells, geometry=geometry, extras=extras, checks=checks, bounds=bounds, issues=issues, token=token)
 
 
-def review(scope, request, *, export=False):
+def review(scope, request, *, export=False, snapshot=False):
     if not _GATE.acquire(timeout=8):
         raise HTTPException(503, "DXF occupé." if request.lang == "fr" else "DXF busy.")
     try:
@@ -151,7 +193,12 @@ def review(scope, request, *, export=False):
             raise HTTPException(422, "Confirmez la copie." if request.lang == "fr" else "Confirm this copy.")
         if not result["token"] or result["token"] != request.token:
             raise HTTPException(409, "Relancez la vérification." if request.lang == "fr" else "Review the file again.")
-        return write(result)
+        drawing = write(result)
+        if snapshot:
+            if len(drawing) > cad_input.LIMIT:
+                raise HTTPException(422, "Copie supérieure à 2 Mio. / Copy exceeds 2 MiB.")
+            return result
+        return drawing
     except (ValueError, GEOSException, OverflowError) as exc:
         raise HTTPException(422, "Dessin ou libellé DXF invalide." if request.lang == "fr"
                             else "Invalid DXF drawing or label.") from exc
@@ -167,13 +214,14 @@ def write(data):
     model = doc.modelspace()
     doc.layers.add("SMK-TEXTES", color=7)
     doc.layers.add("SMK-SURFACES", color=3)
-    for group, name in LAYERS.items():
-        doc.layers.add("SMK-"+name)
-        for points in data["geometry"][group]:
-            _path(model, "SMK-"+name, points)
-    for cell in data["cells"]:
+    cad_entities.draw(doc, data, LAYERS)
+    zones = data.get("extras",{}).get("surfaces",[])
+    for index, cell in enumerate(data["cells"]):
         name, area = cell["name"], cell["area"]
-        _path(model, "SMK-SURFACES", cell["polygon"], closed=True).set_xdata(
+        layer = zones[index] if zones else "SMK-SURFACES"
+        if layer not in doc.layers:
+            doc.layers.add(layer)
+        _path(model, layer, cell["polygon"], closed=True).set_xdata(
             "SMK", [(1000, name), (1040, area), (1000, "m²")])
         x,y = cell["label"]
         _text(model,x,y+65,name,95,1700)
@@ -192,8 +240,13 @@ def write(data):
         if (old["name"] != new["name"] or not Polygon(old["polygon"]).equals(new["shape"])
                 or abs(old["area"]-new["original_area"]) > .000001):
             raise ValueError("DXF mismatch")
-    if reopened["geometry"] != data["geometry"]:
+    # MongoDB stores coordinate tuples as arrays. Normalise only the container,
+    # keeping all stroke coordinates, layer membership and ordering exact.
+    expected = {k: [[tuple(p) for p in line] for line in data["geometry"].get(k,())] for k in LAYERS}
+    if reopened["geometry"] != expected:
         raise ValueError("DXF strokes changed")
+    if "extras" in data:
+        cad_entities.compare(data["extras"],reopened["extras"])
     return raw
 
 

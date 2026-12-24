@@ -240,6 +240,17 @@ async def verify_architecture(post, get, path, history):
                 or {c["name"]: c["area"] for c in rooms} != {c["name"]: c["requested"] for c in plan["cells"]}
                 or any(issue["severity"] == "critical" for issue in audit(plan))):
             raise RuntimeError("Architecture preview")
+        workspace = plan.pop("workspace")
+        if (not workspace["scene"] or not workspace["scene"]["elements"]
+                or any(item["id"] == "FITTING_ACCESS" or item["severity"] == "critical"
+                       for item in workspace["comfort"])):
+            raise RuntimeError("Room use or 3D preview")
+        if filename == "appartement_76.txt":
+            from shapely import Polygon
+            furniture = {o["kind"]:Polygon(o["polygon"]) for o in plan["objects"] if o["cell"]==5}
+            if furniture["bed"].distance(furniture["wardrobe"]) < 800:
+                raise RuntimeError("Wardrobe access")
+            log.info("SMK211 bedroom=clear wardrobe=800mm preview=3D")
         dxf = (await post("/export/dxf", accepted)).content
         await asyncio.to_thread(_architecture_dxf, dxf, plan)
         _architecture_pdf((await post("/export/pdf", accepted)).content)
@@ -298,6 +309,7 @@ async def verify_v29(post):
         if name != "flat":
             continue
         study = {"text": text}
+        plan.pop("workspace")
         change = Revision(source_id=digest(plan), locked_rooms=[], lock_envelope=True, protect_initial=True,
                           instruction="Déplace la cuisine près de l’entrée, agrandis la chambre parentale de 3 m², "
                                       "ajoute un dressing et conserve le salon ainsi que les murs extérieurs.")
@@ -321,6 +333,53 @@ async def verify_v29(post):
     log.info("SMK29 dialogue=ok variants=3 revisions=ok consent=ok extended=6 levels=program write=none")
 
 
+async def verify_direct(post, text, base):
+    """Use a supplied fixture without creating a version on the live project."""
+    from io import StringIO
+    import ezdxf
+    from base64 import b64encode
+    from architecture_engine import digest
+    from space_program import Revision, revision_candidates, render_plan
+
+    command = Revision(source_id=digest(base), protect_initial=True, locked_rooms=[], lock_envelope=False,
+                       instruction="Cloison 6/5 +20 mm, Porte 1 +100 mm, Fenêtre 2 -100 mm")
+    args = {"text":text}, base
+    report, options = await asyncio.to_thread(revision_candidates, *args, command)
+    if not report["feasible"] or len(options)!=1:
+        raise RuntimeError("Handle motion")
+    child = options[0]
+    before, after = base["geometry"], child["geometry"]
+    # Façade segments change around the shifted openings. Check the actual offsets
+    # and unchanged overall footprint, not equality of the old cut-outs.
+    def openings(plan):
+        return [o["box"] for o in plan["openings"] if o["kind"] != "open"]
+    initial, moved = openings(base), openings(child)
+    if (any(before[k] == after[k] for k in ("doors", "windows", "partitions", "walls"))
+            or base["envelope"] != child["envelope"] or digest(base) != command.source_id
+            or len(initial) != len(moved) or len(initial) < 2
+            or any(moved[i] != [v + delta if j % 2 == 0 else v for j, v in enumerate(initial[i])]
+                   for i, delta in enumerate((100, -100)))):
+        raise RuntimeError("Unverified motion")
+    if (await asyncio.to_thread(revision_candidates, *args, command.model_copy(update={"locked_rooms":[5]})))[1]:
+        raise RuntimeError("Room lock")
+    raw = (await render_plan(child, {}, "dxf", "fr")).body
+    await asyncio.to_thread(_architecture_dxf, raw, child)
+    transfer = dict(file_b64=b64encode(raw).decode("ascii"),changes=[dict(number=1,name="Hall")])
+    report = (await post("/cad/review", transfer)).json()
+    data = (await post("/cad/export",dict(transfer,token=report["token"],confirmed=True))).content
+
+    def features(payload):
+        drawing = ezdxf.read(StringIO(payload.decode("utf-8")))
+        model = drawing.modelspace()
+        return (sorted(round(d.get_measurement(), 3) for d in model.query("DIMENSION")),
+                len(model.query('INSERT[layer=="SMK-MOBILIER"]')),
+                len(model.query('INSERT[layer=="SMK-SANITAIRES"]')))
+    old = await asyncio.to_thread(features, raw)
+    if not all(old) or old!=await asyncio.to_thread(features, data):
+        raise RuntimeError("CAD feature loss")
+    log.info("SMK211 edit=3 lock=ok cad=verified dimensions=%d inserts=%d",len(old[0]),old[1]+old[2])
+
+
 async def verify_v210(post):
     """Real preview routes on anonymous fixtures. No project or drawing writes."""
     from base64 import b64encode
@@ -336,6 +395,8 @@ async def verify_v210(post):
     report = (await post("/feasibility", body)).json()
     accepted = dict(body, token=report["token"], variant=report["variants"][0]["id"], confirmed=True)
     base = (await post("/preview", accepted)).json()
+    base.pop("workspace")
+    await verify_direct(post, text, base)
     request = Revision(source_id=digest(base), locked_rooms=[], lock_envelope=True,
                        instruction="Déplace la cuisine près du jardin au sud, agrandis le salon de 4 m², "
                                    "transforme la chambre 3 en bureau et conserve les murs extérieurs.")
@@ -357,7 +418,11 @@ async def verify_v210(post):
         if not check["feasible"] or any("geometry" in level for level in check["floors"]):
             raise RuntimeError("V2.10 stack review")
         accepted = dict(request, token=check["token"], confirmed=True)
-        plans = (await post("/levels/preview", accepted)).json()["floors"]
+        preview = (await post("/levels/preview", accepted)).json()
+        quantities = preview["scene"]["quantities"]
+        if quantities["stairs"] != top or not quantities["wall_m3"] or not quantities["slab_m2"]:
+            raise RuntimeError("Missing model quantities")
+        plans = preview["floors"]
         if len(plans) != top+1 or not await asyncio.to_thread(levels.aligned, plans):
             raise RuntimeError("V2.10 alignment")
         for n, plan in enumerate(plans):
@@ -369,15 +434,26 @@ async def verify_v210(post):
         if (ifc.count(b"=IFCBUILDINGSTOREY(") != top+1 or not ifc.endswith(b"END-ISO-10303-21;\n")
                 or ifc.count(b"=IFCSPACE(") != sum(len(p["cells"])-1 for p in plans)):
             raise RuntimeError("V2.10 IFC stack")
+        for kind, count in (("WINDOW", quantities["windows"]), ("DOOR", quantities["doors"]),
+                            ("STAIRFLIGHT", 2*top), ("SLAB", 2*top+1), ("SPACE", quantities["spaces"])):
+            if ifc.count(b"=IFC"+kind.encode()+b"(") != count:
+                raise RuntimeError("Incorrect IFC totals")
+        if not all(tag in ifc for tag in (b"=IFCWALL(", b"=IFCOPENINGELEMENT(", b"=IFCRELVOIDSELEMENT(")):
+            raise RuntimeError("Missing openings")
+        log.info("SMK211 bim=verified storeys=%d doors=%d windows=%d flights=%d",
+                 top+1, quantities["doors"], quantities["windows"], 2*top)
         log.info("SMK210 storeys=%d align=ok stair=ok dxf=mm pdf=A3 ifc=ok", top+1)
 
     import cad_review
     raw = await asyncio.to_thread(cad_review.example, "fr")
     changes = [dict(number=1, name="Atelier modifié", edge="east", offset_mm=100)]
-    edit = dict(file_b64=b64encode(raw).decode("ascii"), changes=changes)
+    edit = dict(file_b64=b64encode(raw).decode("ascii"), changes=changes, dimension_rooms=True)
     suggestion = (await post("/cad/review", edit)).json()
     revised = (await post("/cad/export", dict(edit, token=suggestion["token"], confirmed=True))).content
-    zones = cad_input.read(revised, "fr")["cells"]
+    inspected = cad_input.read(revised, "fr")
+    if len(inspected["extras"]["dimensions"]) != 4:
+        raise RuntimeError("Missing recalculated measurements")
+    zones = inspected["cells"]
     if (zones[0]["name"] != "Atelier modifié" or [c["original_area"] for c in zones] != [16,15.2]
             or cad_input.read(raw, "fr")["cells"][0]["original_area"] != 15.6):
         raise RuntimeError("V2.10 DXF edit")
