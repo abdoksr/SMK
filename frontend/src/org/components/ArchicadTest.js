@@ -10,6 +10,8 @@ const field = { ...border, backgroundColor:"var(--surface)", color:"var(--ink)" 
 
 function Workstation({ plan, fr }) {
   const tr = (a,b) => fr ? a : b;
+  const [software, selectSoftware] = useState("Archicad");
+  const autocad = software==="AutoCAD";
   const [status, setStatus] = useState("pending");
   const [width, setWidth] = useState("");
   const [depth, setDepth] = useState("");
@@ -18,7 +20,7 @@ function Workstation({ plan, fr }) {
   const expected = [plan.width, plan.depth].map(n => Math.round(1000*n));
   const measured = [width, depth];
   const scale = scaleCheck(expected, measured);
-  const validVersion = /^[1-9]\d$/.test(version);
+  const validVersion = (autocad ? /^(?:19|20)\d{2}$/ : /^[1-9]\d$/).test(version);
   const dimensions = expected.join(" × ")+" mm";
   const reference = /^[a-f0-9]{16}$/.test(plan.id) ? plan.id : "";
   const checklist = [
@@ -29,6 +31,8 @@ function Workstation({ plan, fr }) {
     ["openings", tr("J’ai comparé les ouvertures, les battements des portes et le mobilier au PDF.",
       "I compared openings, door swings and furnishings to the PDF.")],
   ];
+  if (plan.level) checklist.push(["storey",tr("J’ai vérifié le repérage de l’étage et la superposition de la trémie.",
+    "I checked the floor label and the alignment of the stair opening.")]);
   const reviewed = checklist.every(([key]) => checks[key]);
   const match = scale === "ok" && status === "ok";
   const finished = match && reviewed && validVersion;
@@ -45,7 +49,7 @@ function Workstation({ plan, fr }) {
       "The DXF does not declare millimetres correctly. Export again."),
   };
   const scaleLabels = {
-    pending: tr("Mesurez les deux dimensions dans Archicad.", "Measure both dimensions in Archicad."),
+    pending: tr("Mesurez les deux dimensions dans ", "Measure both dimensions in ")+software+".",
     invalid: tr("Entrez des longueurs positives en mm sans texte.", "Enter positive values in mm without text."),
     ok: tr("Les deux mesures saisies correspondent.", "Both entered measurements match."),
     mismatch: tr("Écart de mesure. Vérifiez le millimètre, la largeur et la profondeur sur une nouvelle copie.",
@@ -67,8 +71,9 @@ function Workstation({ plan, fr }) {
   function receipt() {
     if (!finished) return;
     const lines = [
-      tr("SMK • Essai Archicad déclaré sur le poste", "SMK • Self-reported Archicad workstation check"),
-      new Date().toISOString(), "Archicad " + version,
+      tr("SMK • Essai déclaré sur le poste", "SMK • Self-reported workstation check"),
+      new Date().toISOString(), software+" "+version,
+      ...(plan.level ? [plan.level.label+" · "+plan.level.elevation_mm+" mm"] : []),
       ...(reference ? [tr("Variante", "Option")+" · "+reference] : []),
       tr("Référence SMK", "SMK reference")+" · "+dimensions,
       tr("Contrôle local du DXF", "Local DXF check")+" · "+dxfLabels.ok,
@@ -80,7 +85,7 @@ function Workstation({ plan, fr }) {
     const link = document.createElement("a");
     const url = URL.createObjectURL(new Blob(["\ufeff"+lines.join("\r\n")], {type:"text/plain;charset=utf-8"}));
     link.href = url;
-    link.download = "SMK-Archicad-"+expected.join("x")+(reference ? "-"+reference : "")+".txt";
+    link.download = "SMK-"+software+"-"+expected.join("x")+(reference ? "-"+reference : "")+".txt";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
@@ -91,8 +96,18 @@ function Workstation({ plan, fr }) {
     <div className="mt-3 min-w-0 space-y-3">
       {reference && <p className="break-all text-xs" style={muted}>{tr("Variante", "Option")} · {reference}</p>}
       <p style={muted}>{tr(
-        "Cet essai reste dans le navigateur. Aucun DXF ni résultat n’est envoyé. Il ne lance pas Archicad.",
-        "This test stays in your browser. It sends no DXF or results and does not launch Archicad.")}</p>
+        "Ce contrôle reste dans le navigateur. Aucun DXF ni résultat n’est envoyé. Il ne lance aucun logiciel.",
+        "This check stays in your browser. It sends no DXF or results and does not launch any software.")}</p>
+      <label className="flex flex-wrap items-center gap-2">{tr("Logiciel testé", "Application tested")}
+        <select data-testid="cad-software" className="rounded-lg border p-2" style={field} value={software}
+          disabled={status==="reading"} onChange={e=>{
+            selectSoftware(e.target.value); setChecks({});setWidth("");setDepth("");setVersion("");
+          }}>
+          <option value="Archicad">Archicad</option>
+          <option value="AutoCAD">AutoCAD</option>
+        </select>
+        {plan.level && <span>{plan.level.label} · {plan.level.elevation_mm} mm</span>}
+      </label>
       <h5 className="font-medium">{tr("1. Contrôler l’export SMK", "1. Check the SMK export")}</h5>
       <p>{tr("Téléchargez le PDF et le DXF de cette variante. Choisissez le DXF pour comparer ses contours avant import.",
         "Download this option’s PDF and DXF. Select the DXF to compare its outlines before importing.")}</p>
@@ -104,9 +119,11 @@ function Workstation({ plan, fr }) {
       <p data-testid="archicad-dxf-result" data-state={status} role="status"
         style={["pending","reading","ok"].includes(status) ? muted : {color:"var(--danger)"}}>{dxfLabels[status]}</p>
       {status==="ok" && <>
-        <h5 className="font-medium">{tr("2. Mesurer dans Archicad", "2. Measure in Archicad")}</h5>
+        <h5 className="font-medium">{tr("2. Mesurer dans ", "2. Measure in ")}{software}</h5>
         <p>{tr("Ouvrez le DXF dans un document vierge, en millimètres. Mesurez les faces extérieures des murs, sans reprendre les cotes écrites ou le format de présentation.",
           "Open the DXF in a blank document in millimetres. Measure the outer wall faces independently of the printed dimensions and paper size.")}</p>
+        {autocad && <p>{tr("Dans l’espace objet, mesurez la largeur puis la profondeur avec la commande _DIST.",
+          "In model space, measure width and depth with the _DIST command.")}</p>}
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
           {[[tr("Largeur", "Width"), width, setWidth, "width"], [tr("Profondeur", "Depth"), depth, setDepth, "depth"]]
             .map(([title,value,set,key],i) => <label key={key} className="min-w-0">{title} · mm
@@ -114,9 +131,9 @@ function Workstation({ plan, fr }) {
                 maxLength={15} autoComplete="off" aria-invalid={!!value && measuredMm(value)!==expected[i]}
                 onChange={event => {set(event.target.value); setChecks({});}}/>
             </label>)}
-          <label className="min-w-0">{tr("Version Archicad", "Archicad version")}
+          <label className="min-w-0">{tr("Version "+software, software+" version")}
             <input data-testid="archicad-version" className={input} style={field} value={version} inputMode="numeric"
-              maxLength={2} autoComplete="off" placeholder={tr("Deux chiffres", "Two digits")}
+              maxLength={autocad?4:2} autoComplete="off" placeholder={autocad ? tr("Année","Year") : tr("Deux chiffres", "Two digits")}
               aria-invalid={!!version && !validVersion} onChange={e => {if (validVersion) setChecks({}); setVersion(e.target.value);}}/>
           </label>
         </div>
@@ -129,8 +146,9 @@ function Workstation({ plan, fr }) {
               onChange={e => setChecks({...checks,[key]:e.target.checked})}/>
             {label}
           </label>)}
-          {!validVersion && <p style={muted}>{tr("Indiquez aussi le numéro de version Archicad.",
-            "Enter the Archicad version number as well.")}</p>}
+          {!validVersion && <p style={muted}>{autocad ?
+            tr("Indiquez l’année de la version AutoCAD.", "Enter the AutoCAD release year.") :
+            tr("Indiquez le numéro de version Archicad.", "Enter the Archicad version number.")}</p>}
           <PrimaryBtn testId="archicad-receipt" disabled={!finished} onClick={receipt}>
             <Download size={15}/>{tr("Fiche d’essai locale", "Local check record")}
           </PrimaryBtn>

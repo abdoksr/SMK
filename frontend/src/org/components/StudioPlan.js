@@ -26,7 +26,7 @@ export function Envelope({ envelope, fr }) {
 }
 
 // The preview and the exports share the same mm coordinates. Only the SVG Y axis is inverted.
-function StudioDrawing({ plan, fr, active, measured }) {
+function StudioDrawing({ plan, fr, active, measured, prefix }) {
   const { geometry, cells } = plan;
   const architecture = plan.kind === "architecture";
   const title = architecture ? (fr ? "Esquisse, nord en haut" : "Sketch, north up") :
@@ -36,7 +36,7 @@ function StudioDrawing({ plan, fr, active, measured }) {
     ["limits", "#8B735A", .9], ["fixtures", "#786553", 1], ["sanitary", "#446D68", 1],
     ["walls", "#3B3130", 1], ["partitions", "#3B3130", 1], ["windows", "#226862", 1.15], ["doors", wine, 1.2],
   ];
-  return <svg data-testid={architecture ? "architecture-svg" : "studio-svg"} className={measured ? "w-full min-w-[52rem] rounded-lg bg-[#FDFBF7]" : "w-full max-h-[30rem] rounded-lg bg-[#FDFBF7]"}
+  return <svg data-testid={prefix+(architecture ? "architecture-svg" : "studio-svg")} className={measured ? "w-full min-w-[52rem] rounded-lg bg-[#FDFBF7]" : "w-full max-h-[30rem] rounded-lg bg-[#FDFBF7]"}
     role="img" aria-label={title +
       " · " + format(w,fr) + " × " + format(d,fr) + " mm"}
     viewBox={[-u*3.3,-u*3.3,w+u*6.3,d+u*4.4].join(" ")}>
@@ -88,16 +88,16 @@ function StudioDrawing({ plan, fr, active, measured }) {
   </svg>;
 }
 
-export default function StudioPlan({ plan, fr }) {
+export default function StudioPlan({ plan, fr, prefix="" }) {
   const [active, focus] = useState(null);
   const [measured, measure] = useState(false);
   const architecture = plan.kind === "architecture";
   const tr = (a,b) => fr ? a : b;
-  return <section data-testid="design-plan" className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4" style={border}>
+  return <section data-testid={prefix+"design-plan"} className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4" style={border}>
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="font-semibold">{architecture ? tr("Esquisse préliminaire", "Preliminary sketch") :
         tr("Studio · Esquisse automatique", "Studio · Automatic sketch")}</h3>
-      <strong>{formatArea(plan.area,fr)} {plan.courtyard ? tr("m² avec patio","m² including patio") : tr("m² utiles","m² net")}</strong>
+      <strong>{formatArea(plan.level ? plan.usable_area : plan.area,fr)} {plan.level ? tr("m² hors escalier et trémie","m² excluding stairs and opening") : plan.courtyard ? tr("m² avec patio","m² including patio") : tr("m² utiles","m² net")}</strong>
     </div>
     {plan.courtyard && Number.isFinite(plan.indoor_area) && <p className="text-xs" style={muted}>
       {tr("Intérieur","Indoors")} · {formatArea(plan.indoor_area,fr)} m²
@@ -110,16 +110,16 @@ export default function StudioPlan({ plan, fr }) {
     <div className="grid min-w-0 items-center gap-4 lg:grid-cols-[1.4fr_1fr]">
       <div className="min-w-0 space-y-2">
         {architecture && plan.dimensions?.length > 2 && <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" data-testid="architecture-dimensions" checked={measured}
+          <input type="checkbox" data-testid={prefix+"architecture-dimensions"} checked={measured}
             onChange={e => measure(e.target.checked)}/>
           {tr("Afficher les cotes intérieures (mm)", "Show internal dimensions (mm)")}
         </label>}
         <div className="overflow-x-auto">
-          <StudioDrawing plan={plan} fr={fr} active={active} measured={measured}/>
+          <StudioDrawing prefix={prefix} plan={plan} fr={fr} active={active} measured={measured}/>
         </div>
       </div>
       <table className="w-full table-fixed text-right text-xs tabular-nums sm:text-sm">
-        <caption className="pb-2 text-left font-semibold">{plan.courtyard ? tr("Programme avec patio en m²","Schedule including patio in m²") :
+        <caption className="pb-2 text-left font-semibold">{plan.level ? tr("Emprises, escalier compris, en m²","Areas including stair footprint in m²") : plan.courtyard ? tr("Programme avec patio en m²","Schedule including patio in m²") :
           tr("Surfaces utiles en m²","Net areas in m²")}</caption>
         <thead style={muted}><tr>
           <th scope="col" className="w-1/2 text-left">{tr("Espace","Room")}</th>
@@ -134,15 +134,19 @@ export default function StudioPlan({ plan, fr }) {
               <span className="min-w-0 break-words">{c.name}</span>
             </button>
           </th>
-          <td>{formatArea(c.requested,fr)}</td><td className="font-semibold">{formatArea(c.area,fr)}</td>
+          <td>{c.automatic ? "—" : formatArea(c.requested,fr)}</td><td className="font-semibold">{formatArea(c.area,fr)}</td>
         </tr>)}</tbody>
         <tfoot className="border-t font-semibold" style={border}><tr>
           <th scope="row" className="pt-2 text-left">Total</th>
-          <td className="pt-2">{formatArea(plan.requested_area,fr)}</td>
+          <td className="pt-2">{plan.cells.some(c=>c.automatic) ? "—" : formatArea(plan.requested_area,fr)}</td>
           <td className="pt-2">{formatArea(plan.area,fr)}</td>
         </tr></tfoot>
       </table>
     </div>
+    {plan.cells.some(c=>c.automatic) && <p className="text-xs" style={muted}>
+      {tr("— · surface calculée automatiquement ou total avec des surfaces calculées.",
+        "— · automatically sized or total includes automatically sized spaces.")}
+    </p>}
     {architecture ? <p className="text-xs" style={muted}>
       {tr("Nord en haut. Les pointillés délimitent les usages sans cloison. Sélectionnez une pièce du tableau pour la repérer. Esquisse à vérifier par Khaoula, hors exécution.",
         "North up. Dashed lines mark open areas. Select a room in the table to locate it. Subject to review by Khaoula. Not for construction.")}

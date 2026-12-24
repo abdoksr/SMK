@@ -37,7 +37,7 @@ function Changes({ source, variant, fr }) {
           </tr>
         </thead>
         <tbody>{rows.map(c => <tr key={c.number} className="border-t" style={border}>
-          <th scope="row" className="max-w-[11rem] break-words py-2 text-left font-normal">{c.name}</th>
+          <th scope="row" className="max-w-[11rem] break-words py-2 text-left font-normal">{c.previous_name && <span style={muted}>{c.previous_name} → </span>}{c.name}</th>
           {hasTargets && <td className="pl-2">{Number.isFinite(c.original) ? formatArea(c.original,fr) : "—"}</td>}
           <td className="pl-2">{formatArea(c.before,fr)}</td>
           <td className="pl-2">{formatArea(c.requested,fr)}</td>
@@ -86,8 +86,9 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
   useEffect(() => { input.current?.focus(); }, []);
   const variant = report?.variants?.[index];
   const ready = validVariant(report,index) &&
-    variant.cells.length===source.cells.length && variant.cells.every(c =>
-      source.cells.some(row=>row.number===c.number && row.name===c.name) &&
+    variant.cells.length===source.cells.length && new Set(variant.cells.map(c=>c.number)).size===source.cells.length &&
+    variant.cells.every(c => c.name?.trim() && source.cells.some(row=>row.number===c.number &&
+      row.name===(c.previous_name ?? c.name) && (row.name===c.name || !locked.includes(row.number))) &&
       Number.isFinite(c.requested) && Number.isFinite(c.area));
   const request = {source_id:sourceId, instruction:command.trim(), locked_rooms:locked,
     lock_envelope:envelope, lang,
@@ -102,8 +103,13 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
   const entry = source.cells.find(c=>c.role==="entry");
   const room = bedroom || living;
   const article = /^chambre\b/i.test(room?.name) ? "la " : /^(séjour|salon)\b/i.test(room?.name) ? "le " : "";
-  // Non-rectangular layouts and other extended types support locks and
-  // wardrobes only. Keep suggestions within the capabilities of each plan.
+  const toOffice = [...source.cells].reverse().find(c=>c.role==="bedroom" && !locked.includes(c.number));
+  const kitchen = source.cells.find(c=>c.role==="kitchen" && !locked.includes(c.number));
+  const suggested = supportsPolicy ? [
+    toOffice && tr("Transforme "+(/^chambre\b/i.test(toOffice.name)?"la ":"")+toOffice.name+" en bureau",
+      "Convert "+toOffice.name+" into an office"),
+    kitchen && tr("Déplace la cuisine près du jardin au sud", "Move the kitchen near the garden to the south"),
+  ].filter(Boolean) : [];
   const storageRoom = entry || bedroom || living ||
     source.cells.find(c=>!["bath","wc","corridor","patio"].includes(c.role));
   const examples = source.extended ? [
@@ -187,12 +193,17 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     </label>
     {supportsPolicy && <p className="text-xs" style={muted}>
       {source.extended ? tr(
-        "Ici, vous pouvez verrouiller des éléments ou ajouter un placard. Pour modifier le plan, reprenez le programme et relancez le calcul.",
-        "You can lock items or add a wardrobe here. To change the layout, edit the brief and run the checks again.") :
+        "Vérifiez le changement d’usage ou de position proposé. Pour redimensionner les pièces, reprenez le programme.",
+        "Check the proposed room use or relocation. To resize rooms, edit the brief.") :
         tr("Pour combiner des demandes, utilisez « puis » et répétez le nom exact des pièces.",
         "Use “then” to combine requests and repeat the exact room names.")}
     </p>}
+    {supportsPolicy && kitchen && <p className="text-xs" style={muted}>{tr(
+      "Si la cuisine doit donner sur le jardin, précisez le côté du jardin. Les réseaux restent à étudier.",
+      "For a garden-facing kitchen, specify the garden side. Services still need review.")}</p>}
     <div className="flex min-w-0 flex-wrap gap-2 text-xs">
+      {suggested.map((s,i)=><GhostBtn key={s} testId={"revision-advanced-"+i}
+        onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
       {examples.map((s,i)=><GhostBtn key={i} testId={"revision-example-"+i}
         onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
     </div>
@@ -275,9 +286,10 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
           </PrimaryBtn> : <PrimaryBtn testId="revision-save" disabled={busy} onClick={save}>
             {tr("Enregistrer cette version","Save this version")}
           </PrimaryBtn>}
-          {["pdf","dxf","png"].map(fmt=><GhostBtn key={fmt} testId={"revision-"+fmt}
+          {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"revision-"+fmt}
             onClick={()=>download(fmt,accepted)}><Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </div>
+        <p className="text-xs" style={muted}>{tr("IFC conceptuel · volumes sur 3 m de hauteur supposée, sans murs BIM natifs.", "Conceptual IFC · spaces with an assumed height of 3 m, no native BIM walls.")}</p>
         {child && <p role="status" data-testid="revision-saved">{tr("Version enregistrée. Ouvrez-la pour poursuivre les modifications.",
           "Version saved. Open it to make further changes.")}</p>}
       </>}

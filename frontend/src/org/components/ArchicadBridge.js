@@ -61,7 +61,7 @@ export default function ArchicadBridge({ id, plan }) {
     style={{ ...border, backgroundColor: "var(--surface)", color: "var(--ink)" }}
     onToggle={e => toggle(e.currentTarget.open)}>
     <summary data-testid="archicad-open" className="cursor-pointer font-medium">
-      {lang === "fr" ? "Archicad · Lire une maquette" : "Archicad · Read a model"}
+      {lang === "fr" ? "Archicad et AutoCAD · Vérifier le DXF et lire une maquette Archicad" : "Archicad and AutoCAD · Check DXF and read an Archicad model"}
     </summary>
     {open && <Reader key={id} id={id} plan={plan} fr={lang === "fr"} />}
   </details>;

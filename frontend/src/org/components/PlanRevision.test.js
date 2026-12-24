@@ -280,3 +280,27 @@ test("extended layouts only suggest locks or wardrobe edits",async()=>{
   expect(find("revision-example-2")).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test("a proposed conversion must identify the prior room and preserve locked identities",async()=>{
+  await protectedRevision();
+  await click("revision-advanced-0");
+  const text=find("revision-instruction").value;
+  expect(text).toMatch(/Transforme .*Chambre 1 en bureau/);
+  const office={...source.cells[1],name:"Bureau",previous_name:"Chambre 1",role:"office"};
+  const version = c=>({...report,variants:[{...proposal,cells:[source.cells[0],c]}]});
+  await response("revision-propose",version({...office,previous_name:"Cuisine"}));
+  expect(find("revision-confirm")).toBeNull();
+  await click("revision-lock-2");
+  await response("revision-propose",version(office));
+  expect(find("revision-confirm")).toBeNull();
+  await click("revision-lock-2");
+  await response("revision-propose",version(office));
+  expect(find("revision-comparison").textContent).toContain("Chambre 1 → Bureau");
+  await click("revision-confirm");
+  await response("revision-preview",{...revision,engine_version:"2.10",cells:[source.cells[0],office],
+    revision:{...revision.revision,instruction:text}});
+  expect(find("revision-result").textContent).toContain("Bureau");
+  expect(find("revision-ifc")).toBeTruthy();
+  await click("revision-compare");
+  expect(find("revision-ifc")).toBeNull();
+});

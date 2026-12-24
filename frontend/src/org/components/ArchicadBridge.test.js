@@ -172,3 +172,34 @@ test("workstation check stays local and cannot follow a different sketch", async
   expect(api.get).toHaveBeenCalledTimes(1);
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test("AutoCAD workstation declarations never inherit Archicad measurements or certify an import", async () => {
+  await mount("direction",drawn);
+  await act(async()=>find("open").click());
+  for(let i=0;i<30&&!find("test");i++) await tick();
+  await act(async()=>find("test").click());
+  await selectDrawing(sample);
+  await input("width","7000");
+  await input("depth","5000");
+  await input("version","28");
+  for (const name of ["layers","annotations","openings"]) await act(async()=>find("review-"+name).click());
+  expect(find("receipt").disabled).toBe(false);
+  const software = host.querySelector('[data-testid="cad-software"]');
+  await act(async()=>{
+    software.value="AutoCAD";
+    software.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  expect(find("width").value).toBe("");
+  expect(find("version").value).toBe("");
+  expect(find("receipt")).toBeNull();
+  expect(find("dxf-result").dataset.state).toBe("ok");
+  await input("width","7000");
+  await input("depth","5000");
+  expect(find("review-layers").checked).toBe(false);
+  await input("version","28");
+  for(const k of ["layers","openings","annotations"]) await act(async()=>find("review-"+k).click());
+  expect(find("receipt").disabled).toBe(true);
+  await input("version","2026");
+  expect(find("receipt").disabled).toBe(false);
+  expect(api.post).not.toHaveBeenCalled();
+});

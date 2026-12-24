@@ -151,6 +151,7 @@ def exercise_design(page, download, screenshot):
 
     _studio(page, download, screenshot)
     _architecture(page, download, screenshot)
+    _stack_and_import(page, download, screenshot)
 
 
 def _verify_exports(find, download, room_count, prefix="design-"):
@@ -362,6 +363,16 @@ def _workstation(page, download, dxf):
         find("archicad-review-" + key).check()
     record = download(find("archicad-receipt")).decode("utf-8-sig")
     assert "7000 × 5000 mm" in record and "Archicad 28" in record
+    find("cad-software").select_option("AutoCAD")
+    expect(find("archicad-receipt")).to_have_count(0)
+    expect(find("archicad-width")).to_have_value("")
+    find("archicad-width").fill("7000")
+    find("archicad-depth").fill("5000")
+    find("archicad-version").fill("2025")
+    for key in ("layers", "annotations", "openings"):
+        find("archicad-review-" + key).check()
+    receipt = download(find("archicad-receipt")).decode("utf-8-sig")
+    assert "AutoCAD 2025" in receipt and "Archicad 28" not in receipt
     find("archicad-open").click()
     print("OK · local Archicad form, studio DXF, synthetic dimensions, review and receipt", flush=True)
 
@@ -438,3 +449,60 @@ def _revision(page, download, screenshot, plan, source_dxf):
     expect(find("design-saved-version")).to_have_count(0)
     expect(find("design-dxf")).to_be_disabled()
     print("OK · locked façade, added window, revised DXF vs parent, linked history, consent and exports", flush=True)
+
+
+def _stack_and_import(page, download, screenshot):
+    """Use the real authenticated endpoints with fictional inputs only."""
+    find = page.get_by_test_id
+    find("design-mode-levels").click()
+    for top in (1,2):
+        find(f"levels-example-{top}").click()
+        review = _post(page, "review", "levels/review", "levels-").json()
+        assert review["feasible"] and len(review["floors"]) == top+1
+        assert all("geometry" not in f for f in review["floors"])
+        expect(find("levels-confirm")).not_to_be_checked()
+        find("levels-confirm").check()
+        result = _post(page, "preview", "levels/preview", "levels-").json()
+        assert result["token"] == review["token"]
+        for n, plan in enumerate(result["floors"]):
+            find(f"levels-floor-{n}").click()
+            expect(find("levels-architecture-svg")).to_be_visible()
+            assert plan["level"]["elevation_mm"] == n*3000
+            assert b"SMK-SURFACES" in download(find("levels-dxf"))
+            assert download(find("levels-pdf")).startswith(b"%PDF")
+        assert download(find("levels-png")).startswith(b"\x89PNG")
+        model = download(find("levels-ifc"))
+        assert model.count(b"=IFCBUILDINGSTOREY(") == top+1 and b"IFCSPACE(" in model
+        screenshot("design210-levels-"+str(top))
+    print("OK · V2.10 R+1 and R+2, five storeys, DXF, PDF, PNG and IFC", flush=True)
+    find("design-mode-dxf").click()
+    find("cad-example").click()
+    expect(find("cad-original")).to_be_visible()
+    raw = download(find("cad-original"))
+    original = _post(page, "review", "cad/review", "cad-").json()
+    assert original["feasible"] and len(original["cells"]) == 2
+    find("cad-lock-1").check()
+    expect(find("cad-name-1")).to_have_count(0)
+    find("cad-lock-1").uncheck()
+    find("cad-name-1").fill("Atelier modifié")
+    find("cad-edge-1").select_option("east")
+    find("cad-offset-1").fill("100")
+    updated = _post(page, "review", "cad/review", "cad-").json()
+    assert [c["area"] for c in updated["cells"]] == [16, 15.2]
+    assert updated["source_id"] == original["source_id"] and updated["token"] != original["token"]
+    expect(find("cad-export")).to_be_disabled()
+    find("cad-confirm").check()
+    new = download(find("cad-export"))
+    assert "Atelier modifié" in new.decode() and new != raw and download(find("cad-original")) == raw
+    screenshot("design210-cad")
+    find("cad-file").set_input_files({"name":"copie.dxf","mimeType":"application/dxf","buffer":new})
+    imported = _post(page, "review", "cad/review", "cad-").json()
+    assert imported["cells"][0]["name"] == "Atelier modifié"
+    for mode in ("levels", "dxf"):
+        find("design-mode-"+mode).click()
+        viewport = page.viewport_size
+        page.set_viewport_size({"width":390, "height":844})
+        assert page.locator("main").evaluate("el=>el.scrollWidth <= el.clientWidth+1")
+        page.set_viewport_size(viewport)
+    find("design-mode-study").click()
+    print("OK · V2.10 DXF file, cell lock, offset, confirmed copy, immutable original, mobile", flush=True)

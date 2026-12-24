@@ -4,6 +4,9 @@ import { Download, Plus, X } from "lucide-react";
 import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
+import LevelStudy from "./LevelStudy";
+import CadStudy from "./CadStudy";
+import { downloadLocal } from "./studyFiles";
 import PlanRevision from "./PlanRevision";
 import { Tradeoffs } from "./RevisionAreas";
 import { planExamples } from "./planExamples";
@@ -52,6 +55,13 @@ export default function DesignStudy({ id, tasks = [] }) {
   const fr = lang === "fr";
   const tr = (a,b) => fr ? a : b;
   const path = "/projects/" + id + "/design";
+  const [mode, switchMode] = useState("study");
+  const [floorPlan, displayFloor] = useState(null);
+  const [levelText, setLevelText] = useState("");
+  function selectMode(next) {
+    switchMode(next);
+    fail(""); notify("");
+  }
   const [draft, set] = useState(initial);
   const [analysis, review] = useState(null);
   const [plan, show] = useState(null);
@@ -112,7 +122,8 @@ export default function DesignStudy({ id, tasks = [] }) {
     fail(""); notify(""); wait(true);
     try { await fn(); }
     catch (e) {
-      fail(architecture && [409,422].includes(e.response?.status) ? await validationDetail(e.response.data) || tr(
+      fail(mode!=="study" ? await validationDetail(e.response?.data) || tr("Contrôle impossible. Vérifiez les données et réessayez.","Check failed. Review your inputs and retry.") :
+        architecture && [409,422].includes(e.response?.status) ? await validationDetail(e.response.data) || tr(
         "Vérifiez les dimensions en mètres et les surfaces à deux décimales, puis relancez la faisabilité.",
         "Check dimensions in metres and areas to two decimals, then run the feasibility check again.") :
         e.response?.status === 422 ? await validationDetail(e.response.data) || tr("Vérifiez les surfaces et la largeur en mètres, avec deux décimales maximum. Limite de 30 pièces.",
@@ -273,22 +284,39 @@ export default function DesignStudy({ id, tasks = [] }) {
     const request = changed || (savedExport ? {lang, confirmed:true} : approvedPayload);
     run(async () => {
       const {data} = await api.post(path + prefix + "/export/" + fmt, request, { responseType: "blob" });
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(data); link.download = (architecture ? "SMK-ESQUISSE-2D." : studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt;
-      link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      downloadLocal(data,(architecture ? "SMK-ESQUISSE-2D." : studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt);
     });
   }
   return <div className="space-y-4 text-sm" style={{ color: "var(--ink)" }}>
     <fieldset disabled={busy} className="min-w-0 space-y-4 rounded-[10px] border p-4" style={field}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">{tr("Assistant plans", "Plan assistant")}</h2>
-        {!!history.data?.length && <select data-testid="design-history" className="max-w-full rounded-lg border p-2" style={field}
+        {mode==="study" && !!history.data?.length && <select data-testid="design-history" className="max-w-full rounded-lg border p-2" style={field}
           value="" onChange={e => reopen(e.target.value)}>
           <option value="">{tr("Études enregistrées", "Saved studies")} ({history.data.length})</option>
           {history.data.map((r,i) => <option key={r.id} value={r.id}>{history.data.length-i}{r.revision>0 && tr(" · Rév. "," · Rev. ")+r.revision} · {new Date(r.created).toLocaleDateString(fr ? "fr-MA" : "en-GB")} · {r.area} m² · {r.count} {tr("espaces", "rooms")}</option>)}
         </select>}
-        {history.isError && <GhostBtn onClick={() => history.refetch()}>{tr("Recharger les études", "Reload studies")}</GhostBtn>}
+        {mode==="study" && history.isError && <GhostBtn onClick={() => history.refetch()}>{tr("Recharger les études", "Reload studies")}</GhostBtn>}
       </div>
+      <div role="group" aria-label={tr("Type d’étude","Study type")} className="flex flex-wrap gap-2">
+        {[
+          ["study",tr("Programme et esquisse","Brief and sketch")],
+          ["levels",tr("Plusieurs niveaux","Multiple levels")],
+          ["dxf",tr("Reprendre un DXF","Edit a DXF")],
+        ].map(([key,label])=><button type="button" key={key} data-testid={"design-mode-"+key}
+          className="rounded-lg border px-3 py-2 text-sm font-medium"
+          aria-pressed={mode===key} onClick={()=>selectMode(key)}
+          style={mode===key ? {borderColor:"var(--org-accent)",color:"var(--org-accent)"} : border}>
+          {label}
+        </button>)}
+      </div>
+      <div hidden={mode!=="levels"} className="min-w-0">
+        <LevelStudy {...{path,lang,run,busy}} text={levelText} write={setLevelText} onDisplay={displayFloor}/>
+      </div>
+      <div hidden={mode!=="dxf"} className="min-w-0">
+        <CadStudy {...{path,lang,run,busy}}/>
+      </div>
+      <div hidden={mode!=="study"} className="min-w-0 space-y-4">
       {editing && saved ? <PlanRevision key={saved.id+lang} path={path} lang={lang} sourceId={saved.id} source={plan}
         {...{run,busy,download}} cancel={cancelRevision} saveDone={()=>history.refetch()} openSaved={reopen} onDirty={mark}
         onDisplay={next=>display(next ? {lang,plan:next} : null)}/> : <>
@@ -297,7 +325,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           <h3 className="font-semibold">{tr("Révision ","Revision ")}{revision.number} · {formatArea(plan.area,fr)} m²</h3>
           <div className="flex flex-wrap gap-2">
             <GhostBtn testId="revision-parent" onClick={()=>reopen(revision.parent_id)}>
-              {tr("Voir la version précédente","Open previous version")}
+              {tr("Reprendre la version précédente","Restore previous version")}
             </GhostBtn>
             <GhostBtn testId="revision-new" onClick={()=>{update({...initial,studio:undefined,engine:undefined});mark(false);}}>
               {tr("Nouvelle étude","New study")}
@@ -344,6 +372,16 @@ export default function DesignStudy({ id, tasks = [] }) {
       {text.length>4000 && <p role="alert">{tr("Limitez le texte à 4 000 caractères.", "Please keep the text within 4,000 characters.")}</p>}
       <PrimaryBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
         {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
+      {(/\b(?:r\s*\+\s*[12]|rdc|ground floor|floor [12])\b/i.test(text) || analysis?.program?.levels>1) &&
+        <div className="flex flex-wrap items-center gap-2">
+          <GhostBtn testId="design-to-levels" onClick={()=>{
+            if (levelText && levelText!==text && !window.confirm(tr("Remplacer le texte dans Plusieurs niveaux ?",
+              "Replace the brief in Multiple levels?"))) return;
+            setLevelText(text);selectMode("levels");
+          }}>{tr("Reprendre le texte dans Plusieurs niveaux","Copy text to Multiple levels")}</GhostBtn>
+          <p style={muted} className="text-xs">{tr("Les modifications manuelles du tableau restent ici.",
+            "Manual room-table edits stay here.")}</p>
+        </div>}
       {analysis && <aside className="space-y-2 break-words">
         {analysis.envelope && <Envelope envelope={architecture ? dimensions(draft) : analysis.envelope} fr={fr}/>}
         {analysis.program?.building_type && <p>
@@ -449,17 +487,22 @@ export default function DesignStudy({ id, tasks = [] }) {
           {!revision && <PrimaryBtn testId="design-save" disabled={busy || needsConsent} onClick={()=>saveStudy()}>
             {tr("Enregistrer l’étude", "Save study")}
           </PrimaryBtn>}
-          {(architecture ? ["pdf","dxf","png"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt}
+          {(architecture ? ["pdf","dxf","png","ifc"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt}
             testId={(revision || savedExport ? "saved-":"design-")+fmt} onClick={() => download(fmt)}>
             <Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </fieldset>
-        <p className="text-xs" style={muted}>{tr("Pour Archicad, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",
-          "Import the DXF into a copy in Archicad. Set 1 unit to 1 mm and check a known dimension.")}</p>
+        <p className="text-xs" style={muted}>{tr("Dans Archicad ou AutoCAD, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",
+          "Import the DXF into a copy in Archicad or AutoCAD. Set 1 unit to 1 mm and check a known dimension.")}</p>
+        {architecture && <p className="text-xs" style={muted}>{tr(
+          "IFC conceptuel · volumes sur 3 m de hauteur supposée, sans murs BIM natifs.",
+          "Conceptual IFC · spaces with an assumed height of 3 m, no native BIM walls.")}</p>}
       </>}
       </>}
+      </div>
       {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
       <p role="status" data-testid="design-status">{busy ? tr("Traitement en cours…", "Working…") : notice}</p>
     </fieldset>
-    <ArchicadBridge id={id} plan={displayed?.lang===lang ? displayed.plan : plan} />
+    <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" ? null :
+      displayed?.lang===lang ? displayed.plan : plan} />
   </div>;
 }
