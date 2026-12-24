@@ -6,7 +6,7 @@ import json
 from math import log
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pymongo.errors import DuplicateKeyError
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +17,8 @@ import architecture_engine
 import brief_interpreter
 import concept_files
 import plan_revision
+import level_review
+import cad_review
 import studio_plan
 import org_routes as org
 from studio_ops import director
@@ -307,13 +309,17 @@ async def store_study(scope, study, plan):
 
 
 @router.post("/export/{fmt}")
-async def export(pid: str, fmt: Literal["pdf", "dxf", "png"], body: Study, user=Depends(director)):
+async def export(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Study, user=Depends(director)):
     project, _ = await access(pid, user)
     plan = await run_in_threadpool(diagram, body, commit=True)
     return await render_plan(plan, project, fmt, body.lang)
 
 
 async def render_plan(plan, project, fmt, lang):
+    if fmt == "ifc":
+        if plan.get("kind") != "architecture":
+            raise HTTPException(422, "Esquisse requise." if lang == "fr" else "Architectural sketch required.")
+        return await spatial_export([plan], lang)
     renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
     filename = "SMK-STUDIO-2D" if plan.get("kind") == "studio" else "SMK-ETUDE-2D"
     if plan.get("kind") == "architecture":
@@ -325,6 +331,8 @@ async def render_plan(plan, project, fmt, lang):
             raise HTTPException(422, "Échec du contrôle du fichier. Export bloqué." if lang == "fr" else
                                 "File validation failed. Export blocked.") from exc
         filename = "SMK-ESQUISSE-2D"
+        if plan.get("level"):
+            filename += "-N" + str(plan["level"]["index"])
     elif fmt == "png":
         raise HTTPException(422, "PNG disponible en V2.8." if lang == "fr" else "PNG requires 2.8.")
     else:
@@ -434,14 +442,14 @@ async def save_revision(pid: str, body: RevisionChoice, user=Depends(director)):
 
 
 @router.post("/revision/export/{fmt}")
-async def export_revision(pid: str, fmt: Literal["pdf", "dxf", "png"], body: RevisionChoice, user=Depends(director)):
+async def export_revision(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: RevisionChoice, user=Depends(director)):
     project, _, study, source = await original(pid, body.source_id, user, body.lang)
     plan = await run_in_threadpool(chosen_revision, study, source, body)
     return await render_plan(plan, project, fmt, body.lang)
 
 
 @router.post("/history/{key}/export/{fmt}")
-async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png"], body: Reprint, user=Depends(director)):
+async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Reprint, user=Depends(director)):
     project, _, study, plan = await original(pid, key, user, body.lang)
     if not body.confirmed:
         raise HTTPException(422, "Confirmez cet export." if body.lang == "fr" else "Confirm this export.")
@@ -451,3 +459,114 @@ async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png"], body: R
         raise HTTPException(409, "Le contrôle de cette version a échoué." if body.lang == "fr" else
                             "This version failed validation.") from exc
     return await render_plan(plan, project, fmt, body.lang)
+
+
+async def spatial_export(floors, lang):
+    from spatial_ifc import export
+    try:
+        data = await run_in_threadpool(export, floors, lang)
+    except ValueError as exc:
+        raise HTTPException(422, "Volumes non vérifiés." if lang == "fr" else "Unverified volumes.") from exc
+    return Response(data, media_type="application/x-step", headers={
+        "Content-Disposition": 'attachment; filename="SMK-ESPACES.ifc"', "Cache-Control": "private, no-store"})
+
+
+class StackChoice(Brief):
+    token: str = Field(pattern="^[a-f0-9]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+class StackExport(StackChoice):
+    index: int = Field(strict=True, ge=0, le=2)
+
+
+async def stack(pid, user, body):
+    _, scope = await access(pid, user)
+    kw = dict(token=body.token, confirmed=body.confirmed) if isinstance(body, StackChoice) else {}
+    try:
+        return await run_in_threadpool(level_review.review, scope, body.text, body.lang, **kw)
+    except ValueError as exc:
+        raise HTTPException(422, "Vérifier les niveaux et l’escalier." if body.lang == "fr"
+                            else "Check storeys and staircase.") from exc
+
+
+@router.post("/levels/review")
+async def review_stack(pid: str, body: Brief, user=Depends(director)):
+    return await stack(pid, user, body)
+
+
+@router.post("/levels/preview")
+async def preview_stack(pid: str, body: StackChoice, user=Depends(director)):
+    return await stack(pid, user, body)
+
+
+@router.post("/levels/export/{fmt}")
+async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc"], body: StackExport, user=Depends(director)):
+    floors = (await stack(pid, user, body))["floors"]
+    if body.index >= len(floors):
+        raise HTTPException(422, "Niveau inconnu." if body.lang == "fr" else "Unknown storey.")
+    if fmt == "ifc":
+        return await spatial_export(floors, body.lang)
+    return await render_plan(floors[body.index], {}, fmt, body.lang)
+
+
+class CadChange(Input):
+    number: int = Field(strict=True, ge=1, le=80)
+    name: str | None = Field(None, min_length=1, max_length=64)
+    edge: Literal["east", "north"] | None = None
+    offset_mm: int | None = Field(None, strict=True, ge=-3000, le=3000)
+
+    @model_validator(mode="after")
+    def check_change(self):
+        if (self.edge is None) != (self.offset_mm is None) or not (self.name or self.edge):
+            raise ValueError("Supply a label or a signed offset with its matching edge.")
+        return self
+
+
+class CadSource(Input):
+    lang: Literal["fr","en"] = "fr"
+    file_b64: str = Field(min_length=4, max_length=2796204)
+    changes: list[CadChange] = Field(default_factory=list, max_length=80)
+    locked_rooms: list[Annotated[int, Field(strict=True, ge=1, le=80)]] = Field(default_factory=list, max_length=80)
+
+
+class CadCopy(CadSource):
+    token: str = Field(pattern="^[a-f0-9]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+async def _cad(pid, request, user, *, export=False):
+    _, scope = await access(pid, user)
+    data = bytearray()
+    async for fragment in request.stream():
+        if len(data)+len(fragment) > 2820000:
+            raise HTTPException(413, "DXF 2 MiB max.")
+        data.extend(fragment)
+    try:
+        source = (CadCopy if export else CadSource).model_validate_json(data)
+    except ValueError as exc:
+        # Never mirror an uploaded drawing into a validation response.
+        raise HTTPException(422, "Vérifier le fichier et les changements. / Check file and edits.") from exc
+    return await run_in_threadpool(cad_review.review, scope, source, export=export)
+
+
+def _drawing(payload, name):
+    return Response(payload, media_type="application/dxf", headers={
+        "Content-Disposition": f'attachment; filename="SMK-{name}.dxf"',
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/cad/example")
+async def cad_sample(pid: str, lang: Literal["fr","en"] = "fr", user=Depends(director)):
+    await access(pid, user)
+    return _drawing(await run_in_threadpool(cad_review.example, lang), "EXEMPLE")
+
+
+@router.post("/cad/review")
+async def cad_measure(pid: str, request: Request, user=Depends(director)):
+    return await _cad(pid, request, user)
+
+
+@router.post("/cad/export")
+async def cad_copy(pid: str, request: Request, user=Depends(director)):
+    return _drawing(await _cad(pid, request, user, export=True), "COPIE")

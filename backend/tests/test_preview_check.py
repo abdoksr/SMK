@@ -60,7 +60,7 @@ class Preview(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=180, capture_output=True, text=True)
         logs = "\n".join(line for line in result.stderr.splitlines()
-                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29")))
+                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -72,6 +72,9 @@ class Preview(unittest.TestCase):
         self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
         self.assertIn("studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none", logs)
         self.assertIn("SMK28 revisions=ok lock=ok window=ok lounge=+2m2 original=intact layout=A3", logs)
+        for phrase in ("SMK210 revision=ok kitchen=south office=ok", "SMK210 storeys=2 align=ok",
+                       "SMK210 storeys=3 align=ok", "SMK210 dxf=imported partition=100mm reimport=ok"):
+            self.assertIn(phrase, logs)
         self.assertIn("SMK28 impossible=blocked missing=blocked write=none", logs)
         for area, count in [(30, 4), (76, 8), (100, 9), (32.7, 4), (80.5, 8)]:
             self.assertIn(f"SMK28 brief={area}m2 rooms={count} analysis=ok feasibility=ok geometry=ok "

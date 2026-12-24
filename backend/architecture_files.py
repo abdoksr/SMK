@@ -244,7 +244,7 @@ def _sheet(sheet, plan, lang):
         return ox+x/scale, oy+y/scale
 
     label(15, 282, "SMK     /     STUDIO MADAJI KHAOULA", 10, BOLD, GOLD)
-    label(14.6, 271, tr("Esquisse de plain-pied", "Single-storey sketch"), 25, TITLE, WINE)
+    label(14.6, 271, cad.title(plan, lang), 25, TITLE, WINE)
     caption = tr("PLAN COTÉ", "DIMENSIONED PLAN")
     if plan.get("revision"):
         caption += "   ·   " + cad.revision(plan)
@@ -255,7 +255,7 @@ def _sheet(sheet, plan, lang):
     sheet.path([(294, 278), (291, 267), (294, 270), (297, 267)], WINE, .28, WHITE)
     sheet.path([(294, 278), (291, 267), (294, 270)], WINE, .28, WINE)
     label(317, 281, tr("AVEC PATIO", "WITH PATIO") if plan.get("courtyard") else tr("SURFACE UTILE", "NET AREA"), 9.5, BOLD, GOLD)
-    label(405, 271, _area(plan["area"], lang)+" m²", 25, TITLE, WINE, "right")
+    label(405, 271, _area(plan.get("usable_area", plan["area"]), lang)+" m²", 25, TITLE, WINE, "right")
     rule(15, 405, 260, WINE, .4)
 
     for cell in plan["cells"]:
@@ -315,7 +315,7 @@ def _sheet(sheet, plan, lang):
     label(405, 248, "m²", 10, BOLD, GOLD, "right")
     compact = len(cells) > 13
     per_column = (len(cells)+1)//2 if compact else len(cells)
-    row = min(10, 118/per_column)
+    row = min(10, (100 if plan.get("level") else 118)/per_column)
     for col in range(2 if compact else 1):
         left, right = (311+49*col, 356+49*col) if compact else (311, 405)
         target = right-(12 if compact else 19)
@@ -328,12 +328,15 @@ def _sheet(sheet, plan, lang):
             rule(left, right, y+row*.52)
             label(left, y, f'{cell["number"]:02d}', size, BOLD, GOLD)
             label(left+(5 if compact else 8), y, cell["name"], size, REG, INK, limit=15 if compact else 46)
-            label(target, y, _area(cell["requested"], lang), size, REG, INK, "right")
+            label(target, y, "—" if cell.get("automatic") else _area(cell["requested"], lang), size, REG, INK, "right")
             label(right, y, _area(cell["area"], lang), size, BOLD, WINE, "right")
     y = 227-row*per_column
     rule(311, 405, y+4, WINE)
-    label(311, y-2, tr("Total avec patio", "With patio") if plan.get("courtyard") else tr("Total utile", "Net total"), 10, BOLD)
-    label(386, y-2, _area(plan["requested_area"], lang), 10, BOLD, INK, "right")
+    if plan.get("level"):
+        label(311, y-2, tr("Avec escalier", "With stairs"), 10, BOLD)
+    else:
+        label(311, y-2, tr("Total avec patio", "With patio") if plan.get("courtyard") else tr("Total utile", "Net total"), 10, BOLD)
+    label(386, y-2, "—" if any(c.get("automatic") for c in cells) else _area(plan["requested_area"], lang), 10, BOLD, INK, "right")
     label(405, y-2, _area(plan["area"], lang), 10, BOLD, WINE, "right")
     if plan.get("courtyard"):
         y -= 8
@@ -348,6 +351,8 @@ def _sheet(sheet, plan, lang):
                   f"{wall} mm outer walls and {partition} mm partitions."),
                tr("Les pointillés délimitent les espaces ouverts.", "Dashed lines separate open spaces."),
                tr("Surfaces mesurées au nu intérieur des murs.", "Areas measured inside finished walls.")]
+    if plan.get("level"):
+        details.extend(cad.stairs_note(plan["level"], lang))
     if clear:
         details.append(tr(f"Passage libre minimal dessiné de {clear:g} mm.", f"Minimum drawn door clearance of {clear:g} mm."))
     for detail in details:

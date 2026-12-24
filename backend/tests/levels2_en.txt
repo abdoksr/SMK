@@ -1,0 +1,26 @@
+House R+2
+Outer dimensions 10.60 × 8.80 m
+Outer walls 20 cm. Partitions 10 cm.
+Floor height 3 m
+Ground floor:
+- Entry 5 m²
+- Living room 27.4 m²
+- Open kitchen 12 m²
+- Office 13.5 m²
+- Bathroom with WC 6.7 m²
+R+1:
+- Master bedroom 14.5 m²
+- Bedroom 2: 14.5 m²
+- Bedroom 3: 13.5 m²
+- Office 9.7 m²
+- Bathroom with WC 6.7 m²
+- Dressing 5 m²
+R+2:
+- Living room 25 m²
+- Office 14 m²
+- Bedroom 4: 13.5 m²
+- Bathroom with WC 6.7 m²
+- Storage 5 m²
+Constraints:
+- Entry facing north. Living room facing south.
+- Every bedroom has a window and access via the corridor.

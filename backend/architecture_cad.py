@@ -160,9 +160,25 @@ def _cartouche(doc, sheet, plan, fr, scale):
     ref.add_auto_attribs({tag: value for tag, *_, value in fields})
 
 
+def title(plan, lang):
+    level = plan.get("level")
+    if not level:
+        return "Esquisse de plain-pied" if lang == "fr" else "Single-storey sketch"
+    return f"{level['label']}   /   {level['elevation_mm']/1000:+.2f} m"
+
+
+def stairs_note(level, lang):
+    s = level["stairs"]
+    if lang == "fr":
+        return (f"Escalier · {s['risers']} hauteurs de {s['rise_mm']:.1f} mm",
+                f"Giron {s['going_mm']:g} mm · volée {s['flight_width_mm']:g} mm")
+    return (f"Stairs · {s['risers']} risers of {s['rise_mm']:.1f} mm",
+            f"Going {s['going_mm']:g} mm · flight {s['flight_width_mm']:g} mm")
+
+
 def _schedule(sheet, plan, lang, area):
     fr = lang == "fr"
-    _note(sheet, TABLE, 310, 248, ("Programme" if fr else "Schedule") if plan.get("courtyard") else ("Surfaces utiles" if fr else "Net areas"), 3.6, color=14)
+    _note(sheet, TABLE, 310, 248, ("Programme" if fr else "Schedule") if plan.get("courtyard") or plan.get("level") else ("Surfaces utiles" if fr else "Net areas"), 3.6, color=14)
     _note(sheet, TABLE, 406, 248, "m²", 2.6, RIGHT)
     _note(sheet, TABLE, 310, 238, "Espace" if fr else "Room", color=32)
     _note(sheet, TABLE, 386, 238, "Demandé" if fr else "Target", 2.1, RIGHT, 18, 32)
@@ -174,12 +190,17 @@ def _schedule(sheet, plan, lang, area):
         sheet.add_line((310, top), (406, top), dxfattribs={"layer": TABLE, "color": 253})
         _note(sheet, TABLE, 310, y, f'{cell["number"]:02d}', 2.1, color=32)
         _note(sheet, TABLE, 317, y, cell["name"], 2.1, limit=49)
-        _note(sheet, TABLE, 386, y, area(cell["requested"], lang), 2.1, RIGHT, 18)
+        _note(sheet, TABLE, 386, y, "—" if cell.get("automatic") else area(cell["requested"], lang), 2.1, RIGHT, 18)
         _note(sheet, TABLE, 406, y, area(cell["area"], lang), 2.1, RIGHT, 18, 14)
     line = 233-row*len(plan["cells"])
     sheet.add_line((310, line), (406, line), dxfattribs={"layer": TABLE, "color": 14})
-    _note(sheet, TABLE, 310, line-6, ("Total avec patio" if fr else "With patio") if plan.get("courtyard") else ("Total utile" if fr else "Net total"), 2.4)
-    _note(sheet, TABLE, 386, line-6, area(plan["requested_area"], lang), 2.4, RIGHT, 18)
+    if plan.get("level"):
+        _note(sheet, TABLE, 310, line-6, "Avec escalier" if fr else "With stairs", 2.4)
+        for i, note in enumerate(stairs_note(plan["level"], lang)):
+            _note(sheet, TABLE, 310, line-13-6*i, note, 2.1)
+    else:
+        _note(sheet, TABLE, 310, line-6, ("Total avec patio" if fr else "With patio") if plan.get("courtyard") else ("Total utile" if fr else "Net total"), 2.4)
+    _note(sheet, TABLE, 386, line-6, "—" if any(c.get("automatic") for c in plan["cells"]) else area(plan["requested_area"], lang), 2.4, RIGHT, 18)
     _note(sheet, TABLE, 406, line-6, area(plan["area"], lang), 2.4, RIGHT, 18, 14)
     if plan.get("courtyard"):
         _note(sheet, TABLE, 310, line-12, "Intérieur hors patio" if fr else "Indoor area", 2.2)
@@ -226,9 +247,9 @@ def layout(doc, plan, lang, area):
         sheet.add_line(a, b, dxfattribs={"layer": FRAME, "color": 14})
     fr = lang == "fr"
     _note(sheet, FRAME, 16, 277, "SMK   /   STUDIO MADAJI KHAOULA", 2.3, color=32)
-    _note(sheet, FRAME, 16, 268, "Esquisse de plain-pied" if fr else "Single-storey sketch", 4.9, color=14)
+    _note(sheet, FRAME, 16, 268, title(plan, lang), 4.9, color=14)
     _note(sheet, FRAME, 310, 277, ("AVEC PATIO" if fr else "WITH PATIO") if plan.get("courtyard") else ("SURFACE UTILE" if fr else "NET AREA"), 2.3, color=32)
-    _note(sheet, FRAME, 310, 268, area(plan["area"], lang)+" m²", 4.9, color=14)
+    _note(sheet, FRAME, 310, 268, area(plan.get("usable_area", plan["area"]), lang)+" m²", 4.9, color=14)
     _note(sheet, FRAME, 16, 28, "Esquisse préliminaire • Hors exécution" if fr
           else "Preliminary sketch • Not for construction", 3.1, color=14)
     _note(sheet, FRAME, 16, 18, "Axes des parois à titre indicatif. Structure et réseaux à étudier." if fr

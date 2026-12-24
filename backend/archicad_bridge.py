@@ -29,7 +29,7 @@ python -I "%~dp0SMK-Archicad.py"
 if errorlevel 1 echo Echec de lecture. Consultez Guide.txt et verifiez Python 3.
 pause
 """
-GUIDE = """SMK 2.8 · Essai Archicad sur le poste du studio
+GUIDE = """SMK 2.10 · Essai Archicad sur le poste du studio
 
 A. Vérifier l’échelle de l’esquisse 2D
 
@@ -48,6 +48,15 @@ A. Vérifier l’échelle de l’esquisse 2D
    Vérifier les contours, les accents, le nord, les blocs et le sens des portes.
    Télécharger la fiche de contrôle locale avant de quitter la variante.
    Les résultats sont déclaratifs et ne constituent pas une validation de conception.
+
+Pour AutoCAD, utiliser le même essai sur une copie du DXF. Sélectionner AutoCAD
+sur la fiche et relever la version, les dimensions et les calques. La lecture
+de la maquette décrite ci-dessous est réservée à Archicad.
+
+Pour un projet à niveaux, comparer les DXF à la même origine. Contrôler
+l’alignement de la trémie entre étages. Sur une copie de l’IFC4, vérifier
+les altitudes, les noms et les aires. Seuls les volumes des pièces intérieures
+sont représentés. L’emprise d’escalier et le patio sont exclus.
 
 L’import 2D ne crée pas automatiquement de zones BIM. Pour lire les éléments
 natifs d’une maquette Archicad, utiliser la procédure suivante, séparément.

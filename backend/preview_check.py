@@ -321,11 +321,74 @@ async def verify_v29(post):
     log.info("SMK29 dialogue=ok variants=3 revisions=ok consent=ok extended=6 levels=program write=none")
 
 
+async def verify_v210(post):
+    """Real preview routes on anonymous fixtures. No project or drawing writes."""
+    from base64 import b64encode
+    import cad_input
+    import levels
+    from architecture_engine import digest
+    from space_program import Revision, revision_candidates, render_plan
+
+    files = Path(__file__).with_name("tests")
+    text = (files/"appartement_b.txt").read_text(encoding="utf8")
+    parsed = (await post("/analyse", dict(text=text))).json()
+    body = dict(parsed["envelope"], text=text, rooms=parsed["rooms"], balanced=True, engine="2.8")
+    report = (await post("/feasibility", body)).json()
+    accepted = dict(body, token=report["token"], variant=report["variants"][0]["id"], confirmed=True)
+    base = (await post("/preview", accepted)).json()
+    request = Revision(source_id=digest(base), locked_rooms=[], lock_envelope=True,
+                       instruction="Déplace la cuisine près du jardin au sud, agrandis le salon de 4 m², "
+                                   "transforme la chambre 3 en bureau et conserve les murs extérieurs.")
+    report, children = await asyncio.to_thread(revision_candidates, {"text":text}, base, request)
+    child = children[0]
+    if (not report["feasible"] or not child["revision"]["tradeoffs"] or digest(base) != request.source_id
+            or not any(c["role"]=="office" for c in child["cells"])
+            or child["geometry"]["walls"] != base["geometry"]["walls"]):
+        raise RuntimeError("V2.10 revision")
+    dxf = (await render_plan(child, {}, "dxf", "fr")).body
+    await asyncio.to_thread(_architecture_dxf, dxf, child)
+    if b"IFCSPACE(" not in (await post("/export/ifc", accepted)).content:
+        raise RuntimeError("V2.10 spaces")
+    log.info("SMK210 revision=ok kitchen=south office=ok shell=locked dxf=ok")
+
+    for top in (1,2):
+        request = dict(text=(files/f"levels{top}.txt").read_text(encoding="utf8"))
+        check = (await post("/levels/review", request)).json()
+        if not check["feasible"] or any("geometry" in level for level in check["floors"]):
+            raise RuntimeError("V2.10 stack review")
+        accepted = dict(request, token=check["token"], confirmed=True)
+        plans = (await post("/levels/preview", accepted)).json()["floors"]
+        if len(plans) != top+1 or not await asyncio.to_thread(levels.aligned, plans):
+            raise RuntimeError("V2.10 alignment")
+        for n, plan in enumerate(plans):
+            payload = dict(accepted,index=n)
+            raw = (await post("/levels/export/dxf", payload)).content
+            await asyncio.to_thread(_architecture_dxf, raw, plan)
+            _architecture_pdf((await post("/levels/export/pdf", payload)).content)
+        ifc = (await post("/levels/export/ifc", dict(accepted,index=0))).content
+        if (ifc.count(b"=IFCBUILDINGSTOREY(") != top+1 or not ifc.endswith(b"END-ISO-10303-21;\n")
+                or ifc.count(b"=IFCSPACE(") != sum(len(p["cells"])-1 for p in plans)):
+            raise RuntimeError("V2.10 IFC stack")
+        log.info("SMK210 storeys=%d align=ok stair=ok dxf=mm pdf=A3 ifc=ok", top+1)
+
+    import cad_review
+    raw = await asyncio.to_thread(cad_review.example, "fr")
+    changes = [dict(number=1, name="Atelier modifié", edge="east", offset_mm=100)]
+    edit = dict(file_b64=b64encode(raw).decode("ascii"), changes=changes)
+    suggestion = (await post("/cad/review", edit)).json()
+    revised = (await post("/cad/export", dict(edit, token=suggestion["token"], confirmed=True))).content
+    zones = cad_input.read(revised, "fr")["cells"]
+    if (zones[0]["name"] != "Atelier modifié" or [c["original_area"] for c in zones] != [16,15.2]
+            or cad_input.read(raw, "fr")["cells"][0]["original_area"] != 15.6):
+        raise RuntimeError("V2.10 DXF edit")
+    log.info("SMK210 dxf=imported partition=100mm reimport=ok original=intact external=none write=none")
+
+
 async def design(api, auth, other, get, project):
     """Staging data is read only. Editing variants is exercised on the isolated server."""
     root = "org/projects/" + project["id"]
     path = root + "/design"
-    for route in (path + "/history", root + "/archicad", root + "/archicad/kit",
+    for route in (path + "/history", path + "/cad/example", root + "/archicad", root + "/archicad/kit",
                   "org/studio/readiness", "org/studio/archives", "org/studio/word-tags.docx"):
         for headers in ({}, other):
             if (await api.get(route, headers=headers)).status_code != 401:
@@ -359,8 +422,9 @@ async def design(api, auth, other, get, project):
     try:
         await verify_architecture(post, get, path, history)
         await verify_v29(post)
+        await verify_v210(post)
     except Exception as error:
-        log.error("SMK28 architecture=failed kind=%s", type(error).__name__)
+        log.error("SMK210 architecture=failed kind=%s", type(error).__name__)
         raise
     apartment = Path(__file__).with_name("tests").joinpath("appartement_b.txt").read_text(encoding="utf-8")
     result = (await post("/analyse", {"text": apartment, "lang": "fr"})).json()

@@ -285,12 +285,21 @@ def _check(plan, report, lang):
                        "Shower next to a window.", "Éloigner la douche de la baie.",
                        "Move the shower away from the opening.", warning=gap > EPS)
 
+    level = plan.get("level")
+    if level and level["index"] in (1, 2):
+        # Above grade the checked stair, never a fictitious street door, is the origin.
+        stairs = level["stairs"]
+        matches = [c["number"] for c in plan["cells"] if c["role"] == "stairs"]
+        if (entrances or matches != [stairs["cell"]] or stairs["down"] is not True
+                or not cells[stairs["cell"]].equals(box(*stairs["box"]))):
+            raise ValueError("Invalid upper landing")
+        entrances.append(cells[stairs["cell"]])
     if not entrances:
         report("NO_ENTRANCE", "Plan", "Aucune entrée extérieure.", "Missing entrance.",
                "Ajouter une porte d’entrée.", "Provide an entrance.")
     else:
         reached = _accessible(cells, throats, [p for _, _, _, p in objects], union_all(entrances))
         for i in sorted(cells.keys()-reached):
-            report("UNREACHABLE", names[i], "Aucun chemin libre de 800 mm depuis l’extérieur.",
-                   "No continuous 800 mm route from outside.", "Dégager un passage et vérifier les seuils.",
+            report("UNREACHABLE", names[i], "Aucun chemin libre de 800 mm depuis l’accès.",
+                   "No continuous 800 mm route from the access point.", "Dégager un passage et vérifier les seuils.",
                    "Clear a route and check the thresholds.")
