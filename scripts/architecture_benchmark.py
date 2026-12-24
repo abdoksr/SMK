@@ -50,9 +50,13 @@ def cases():
             if source == "studio.txt":
                 envelope["min_door"] = .8
         else:
-            requests = ["Entrée au nord.", "Séjour au sud.", "Cuisine ouverte sur le séjour."]
-            if "access:bedroom:corridor" in rules:
-                requests.append("Chaque chambre a un accès par le dégagement.")
+            # Render only the requested constraints. Otherwise a reception-only
+            # office brief inherits kitchen and lounge clauses from housing.
+            phrases = {"orientation:entry:north": "Entrée au nord.",
+                       "orientation:living:south": "Séjour au sud.",
+                       "open_to:kitchen:living": "Cuisine ouverte sur le séjour.",
+                       "access:bedroom:corridor": "Chaque chambre a un accès par le dégagement."}
+            requests = [phrase for key, phrase in phrases.items() if key in rules]
             text = "\n".join([
                 f"Crée une esquisse de plain-pied. {title}.",
                 f"Enveloppe extérieure : {width} m x {depth} m.",
@@ -60,7 +64,7 @@ def cases():
                 "Programme (surfaces utiles) :",
                 *(f"- {name} : {n} m²" for name, n in rooms.items()),
                 f"Total : {sum(areas)} m²", "Contraintes :",
-                *("- " + line for line in ((requests if rules else []) + list(extra)))])
+                *("- " + line for line in (requests + list(extra)))])
         return dict(title=title, building=building, rooms=rooms, envelope=envelope, text=text,
                     rules=sorted(rules))
 

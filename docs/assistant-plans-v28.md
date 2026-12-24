@@ -42,6 +42,8 @@ Suivre la [fiche d’essai Archicad](archicad-recette.md). Sur une copie vierge 
 
 Depuis la racine, dans l’environnement de test Python du backend avec les dépendances installées, lancer `python scripts/architecture_benchmark.py --baseline /chemin/vers/v27/backend` avec une copie propre du backend à la révision `4fe78d65`. Le test s’exécute hors ligne. Les JSON avant et après consignent le texte, les mesures, les empreintes et les critères. Les temps varient avec la machine. Le résultat V2.7 sur la reconnaissance structurée est limité par l’absence du schéma dans cette version.
 
+Le premier passage du scénario 09 ajoutait au cabinet les contraintes du logement concernant l’entrée, le séjour et la cuisine, absentes de la grille attendue. L’analyseur les avait reconnues. La deuxième série limite le texte du cabinet à l’accueil au nord et garde les autres entrées et tous les critères inchangés. Les scores d’interprétation de ces deux séries ne traduisent donc pas un changement de moteur. La capacité à dessiner est mesurée séparément.
+
 Le test sur MongoDB utilise uniquement un replica set jetable. Le navigateur local utilise le build pointant vers le serveur de boucle locale et le script `scripts/studio_browser.py`. Le contrôle Render vérifie le nom de service, les bases et le commit exact. Il utilise le parcours authentifié pour relire les cinq programmes fictifs, sans enregistrement de projet ou d’étude. Les journaux contiennent des résultats agrégés. Ne pas activer les envois ni les intégrations externes pour ces contrôles.
 
 Les dépendances ajoutées sont OR-Tools 9.14.6206 (Apache 2.0) et Shapely 2.1.2 (BSD 3 clauses, avec GEOS sous LGPL). ezdxf 1.4.5 et Pydantic sont déjà utilisés (MIT). Conserver les avis de licence distribués avec les paquets.
