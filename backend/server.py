@@ -28,6 +28,10 @@ from config import COMPANY_NAME, COMPANY_SUBTITLE
 # --- Organisation module (routes at /api/org/..., separate login, separate database) ---
 from org_routes import org_router, init_org
 from studio_ops import router as studio_router
+import space_program
+import archicad_bridge
+import studio_readiness
+import vault_copy
 
 app = FastAPI(title=f"{COMPANY_NAME} - {COMPANY_SUBTITLE}")
 
@@ -39,6 +43,10 @@ app.include_router(analytics_router)  # /api/dashboard, /api/tresorerie, ...
 # Organisation (architecte) endpoints — fully separate URL space, own login, own database
 app.include_router(org_router)       # /api/org/*
 app.include_router(studio_router)
+app.include_router(space_program.router)
+app.include_router(archicad_bridge.router)
+app.include_router(studio_readiness.router)
+app.include_router(vault_copy.router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -46,6 +54,10 @@ async def invalid_input(request, exc):
     # Never echo passwords, time-based codes or recovery codes in validation errors.
     if request.url.path.startswith(("/api/auth/", "/api/org/auth/")):
         return JSONResponse({"detail": "Vérifiez les champs de connexion et de sécurité."}, status_code=422)
+    if request.url.path.startswith("/api/org/studio/archives"):
+        return JSONResponse({"detail": "Vérifiez votre confirmation."}, status_code=422)
+    if "/design/" in request.url.path:
+        return JSONResponse({"detail": "Vérifiez les surfaces, largeurs et quantités."}, status_code=422)
     return await request_validation_exception_handler(request, exc)
 
 

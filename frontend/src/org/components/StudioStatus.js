@@ -5,6 +5,8 @@ import { ChevronDown } from "lucide-react";
 import api from "@/org/lib/api";
 import { useLang } from "@/org/context/LangContext";
 import { GhostBtn } from "./kit";
+import StudioReadiness from "./StudioReadiness";
+import OfflineBackup from "./OfflineBackup";
 
 const labels = {
   task: ["Tâches", "Tasks"], urgent: ["Tâches urgentes", "Urgent tasks"],
@@ -16,7 +18,7 @@ const labels = {
   reminder: ["Rappels", "Reminders"],
 };
 
-export default function StudioStatus() {
+export default function StudioStatus({ projectId }) {
   const { lang } = useLang();
   const fr = lang === "fr";
   const tr = (a, b) => fr ? a : b;
@@ -66,6 +68,7 @@ export default function StudioStatus() {
             tr("Chaque jour au réveil du serveur. Copie chiffrée sur le même cluster. Horaires du Maroc.",
               "Daily when the server wakes. Encrypted copy on the same cluster. Morocco time.") :
             tr("Cycle de préproduction inactif.", "Staging schedule inactive.")}</p>
+          {open && <OfflineBackup />}
           <h3 className="pt-1 font-semibold">{tr("Réglages du studio", "Studio settings")}</h3>
           <p>Word · {data.template ? tr("Gabarit enregistré", "Saved template") : tr("Gabarit à fournir", "Template needed")}</p>
           <p>Google Drive · {data.drive === "linked" ? tr("Compte associé", "Account linked") :
@@ -74,6 +77,7 @@ export default function StudioStatus() {
             tr("À configurer", "Setup needed")}</p>
         </div>
       </div>}
+      {open && data && !error && <StudioReadiness projectId={projectId} />}
       <div className="mt-3"><GhostBtn onClick={() => refetch()} disabled={isFetching}>
         {isFetching ? tr("Chargement…", "Loading…") : tr("Actualiser", "Refresh")}
       </GhostBtn></div>

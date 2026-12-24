@@ -1,5 +1,7 @@
 import ProjectActions, { WORKSPACES } from "@/org/components/ProjectActions";
 import { categoryLabel } from "@/org/lib/projectCategories";
+import { useAuth } from "@/org/context/AuthContext";
+import DesignStudy from "@/org/components/DesignStudy";
 import Ledger from "@/org/components/Ledger";
 import Contracts from "@/org/components/Contracts";
 import { TaskEditor } from "@/org/components/TaskEditor";
@@ -34,7 +36,9 @@ export default function ProjectDetail() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab = [...ACTIVE_TABS, ...WORKSPACES].includes(requested) ? requested : "overview";
+  const director = useAuth().user?.role === "direction";
+  const visibleTabs = director ? [...ACTIVE_TABS.slice(0, 3), "design", ...ACTIVE_TABS.slice(3)] : ACTIVE_TABS;
+  const tab = [...visibleTabs, ...WORKSPACES].includes(requested) ? requested : "overview";
   const setTab = key => setParams(key === "overview" ? {} : { tab: key });
   const [editTask, setEditTask] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -155,11 +159,11 @@ export default function ProjectDetail() {
       )}
       {/* tabs */}
       <div className="mb-6 flex flex-wrap gap-1 border-b" style={{ borderColor: "var(--org-border)" }}>
-        {ACTIVE_TABS.map((tb) => (
+        {visibleTabs.map((tb) => (
           <button key={tb} data-testid={`tab-${tb}`} onClick={() => setTab(tb)}
             aria-pressed={tab === tb} className="relative px-2.5 py-2 text-sm font-medium transition-colors"
             style={{ color: tab === tb ? "var(--org-accent)" : "var(--ink-muted)", borderBottom: tab === tb ? "2px solid var(--org-accent)" : "2px solid transparent" }}>
-            {t(tb)}
+            {tb === "design" ? (fr ? "Assistant plans" : "Plan assistant") : t(tb)}
           </button>
         ))}
       </div>
@@ -238,6 +242,7 @@ export default function ProjectDetail() {
         </div>
       )}
 
+      {tab === "design" && director && <DesignStudy key={id} id={id} tasks={tasks} />}
       {tab === "finance" && <Ledger key={id} id={id} />}
       {tab === "contracts" && <><Contracts key={id} id={id} project={project} onEdit={() => setEditing(true)} /><Documents contractsOnly embeddedProjectId={id} /></>}
       {tab === "visits" && <Meetings visitsOnly embeddedProjectId={id} />}

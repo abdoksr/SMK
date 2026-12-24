@@ -56,7 +56,7 @@ def locked():
 
 
 async def pending(db, finance, account, now, *, scheduled):
-    start = time.fromisoformat(os.getenv("SMK_MAIL_TIME", "08:00"))
+    start = time.fromisoformat(os.getenv("SMK_MAIL_TIME", "08:00")) if scheduled else None
     alerts = await events(db, account["id"], now, finance=finance, user=account)
     rows = [e for e in alerts if e["pending"] and (not scheduled or
             e["kind"] in {"assignment", "mission", "reminder"} or now.time() >= start)]
@@ -71,6 +71,17 @@ async def preview(db, finance, account, now):
     return dict(Counter(row["kind"] for row in rows))
 
 
+SUBJECT = "Studio SMK · Vos rappels"
+
+
+def digest_text(rows, url):
+    """Shared, identity-free rendering for the director preview and the mail scheduler."""
+    counts = Counter(LABELS[r["kind"]] for r in rows)
+    return ("Des actions vous attendent dans SMK.\n\n" +
+            "\n".join(f"{n} × {label}" for label, n in sorted(counts.items())) +
+            "\n\nOuvrir le planning sécurisé\n" + url + "/org/planning\n")
+
+
 def message(email, rows):
     """Keep client names, project details, amounts and task titles inside the portal."""
     url = os.environ["FRONTEND_URL"].split(",")[0].strip()
@@ -80,11 +91,8 @@ def message(email, rows):
     msg = EmailMessage()
     msg["From"] = address(os.environ["SMK_MAIL_FROM"])
     msg["To"] = address(email)
-    msg["Subject"] = "Studio SMK · Vos rappels"
-    counts = Counter(LABELS[r["kind"]] for r in rows)
-    msg.set_content("Des actions vous attendent dans SMK.\n\n" +
-                    "\n".join(f"{n} × {label}" for label, n in sorted(counts.items())) +
-                    "\n\nOuvrir le planning sécurisé\n" + url + "/org/planning\n")
+    msg["Subject"] = SUBJECT
+    msg.set_content(digest_text(rows, url))
     return msg
 
 

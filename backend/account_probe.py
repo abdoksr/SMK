@@ -45,6 +45,33 @@ def prepare():
         require(not set(local.list_database_names()) & {os.environ["DB_NAME"], os.environ["DB_NAME_ORG"]})
 
 
+async def study(api, token):
+    # prepare() already requires an authenticated temporary localhost database.
+    require(os.environ["DB_NAME_ORG"].startswith("qa_org_"))
+    headers = {"Authorization": "Bearer " + token}
+
+    async def post(path, data):
+        response = await api.post(path, headers=headers, json=data)
+        require(response.status_code == 200)
+        return response.json()
+
+    pid = (await post("org/projects", {"name": "Essai SMK isolé", "type": "architecture"}))["id"]
+    root = "org/projects/" + pid
+    text = "Salon 25 m², cuisine 10 m²"
+    result = await post(root + "/design/analyse", {"text": text})
+    require(len(result["rooms"]) == 2)
+    body = {"rooms": result["rooms"], "width": "7.00", "text": text}
+    first = await post(root + "/design/save", body)
+    require(first == await post(root + "/design/save", dict(body, width=7)))
+    saved = await api.get(root + "/design/history/" + first["id"], headers=headers)
+    require(saved.json()["plan"]["area"] == 35)
+    report = dict(format="smk.archicad.1", version=28, build=3000, created_at="2026-12-24T09:10:00Z",
+                  counts=dict(Wall=6, Door=2, Window=2, Slab=1, Roof=1, Column=0, Beam=0, Zone=2),
+                  measured_zones=2, area_m2=35.0)
+    require((await post(root + "/archicad", report))["created"])
+    require(not (await post(root + "/archicad", report))["created"])
+
+
 async def exercise(api, org):
     base, key, prefix = ("org/auth", "token", "FOUNDER") if org else ("auth", "access_token", "ADMIN")
     email = os.environ[prefix + "_EMAIL"]
@@ -63,6 +90,8 @@ async def exercise(api, org):
         return await call("/login", dict(email=email, password=password, otp=otp), status=status)
 
     token = (await login(initial))[key]
+    if org:
+        await study(api, token)
     old = (await login(initial))[key]
     await call("/security/password", dict(current_password=initial, new_password=changed), token)
     await call("/me", token=old, status=401)

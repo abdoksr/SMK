@@ -29,6 +29,8 @@ from contracts_browser import exercise_contract_preview
 from cryptography.fernet import Fernet
 from security_browser import exercise_security
 from drive_browser import exercise_drive
+from readiness_browser import exercise_readiness
+from design_browser import exercise_design
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = "http://127.0.0.1:3121"
@@ -197,9 +199,11 @@ def exercise(page, org_pw, finance_pw, team_pw):
     find("studio-status-open").click()
     expect(find("studio-status")).to_contain_text("Aucun e-mail envoyé")
     expect(find("studio-status")).to_contain_text("Gabarit à fournir")
+    exercise_readiness(page)
     screenshot("dashboard")
     find("studio-status-open").click()
     page.goto(project)
+    exercise_design(page, download, screenshot)
     find("tab-contracts").click()
     find("edit-contract-data").click()
     for key, value in dict(client_address="Adresse fictive", land_title="TF-ESSAI", land_area="200",

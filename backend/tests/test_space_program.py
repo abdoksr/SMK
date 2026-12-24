@@ -1,0 +1,205 @@
+"""Geometric invariants, private versioned studies and vector exports."""
+import asyncio
+from itertools import combinations, product
+import os
+import random
+import re
+import shutil
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from mongomock_motor import AsyncMongoMockClient
+
+import concept_files
+with patch.dict(os.environ, MONGO_URL="mongodb://localhost", DB_NAME="test_fin", JWT_SECRET_ORG="test"):
+    import space_program as design
+
+
+def room(name="Pièce", area="12.25", count=1, group="other"):
+    return dict(name=name, count=count, area=area, group=group)
+
+
+def study(**options):
+    values = dict(text="Consigne privée", width="9.50", rooms=[
+        room("Patio", "7.25", 1, "outdoor"), room("Chambre", "11.40", 2, "private"),
+        room("Séjour", "24.50", 1, "living"), room("Cuisine", "8.75", 1, "service"),
+    ])
+    return {**values, **options}
+
+
+def diagram(**options):
+    return design.diagram(design.Study.model_validate(study(**options)))
+
+
+class Geometry(unittest.TestCase):
+    def check_geometry(self, plan):
+        cells = plan["cells"]
+        width, depth = plan["width"], plan["depth"]
+        self.assertAlmostEqual(width * depth, plan["area"], delta=1e-5)
+        self.assertAlmostEqual(sum(c["area"] for c in cells), plan["area"], places=7)
+        self.assertEqual([c["number"] for c in cells], list(range(1, len(cells) + 1)))
+        for c in cells:
+            self.assertGreaterEqual(min(c["x"], c["y"]), 0)
+            self.assertGreater(min(c["w"], c["h"]), 0)
+            self.assertLessEqual(c["x"] + c["w"], width + 1e-7)
+            self.assertLessEqual(c["y"] + c["h"], depth + 1e-7)
+            self.assertAlmostEqual(c["w"] * c["h"], c["area"], delta=1e-5)
+        for a, b in combinations(cells, 2):
+            self.assertTrue(a["x"] + a["w"] <= b["x"] + 1e-7 or b["x"] + b["w"] <= a["x"] + 1e-7 or
+                            a["y"] + a["h"] <= b["y"] + 1e-7 or b["y"] + b["h"] <= a["y"] + 1e-7,
+                            msg=f"Overlapping cells {a} and {b}")
+
+    def test_total_includes_outdoor_and_grouping_is_optional(self):
+        for layout, grouped in product(("horizontal", "vertical"), (False, True)):
+            with self.subTest(layout=layout, grouped=grouped):
+                plan = diagram(layout=layout, grouped=grouped)
+                self.check_geometry(plan)
+                self.assertEqual(plan["area"], 63.30)
+                self.assertEqual(plan["outdoor"], 7.25)
+                self.assertEqual(plan["width"], 9.5)
+                names = [c["name"] for c in plan["cells"]]
+                self.assertEqual(names, ["Séjour", "Cuisine", "Chambre 1", "Chambre 2", "Patio"] if grouped
+                                 else ["Patio", "Chambre 1", "Chambre 2", "Séjour", "Cuisine"])
+                self.assertEqual(diagram(layout=layout, grouped=grouped), plan)
+
+    def test_seeded_programs_and_maximum_number_of_cells(self):
+        rng = random.Random(26)
+        for size, orientation in product((1, 3, 10, 15, 30), ("horizontal", "vertical")):
+            rows = [room(str(n), rng.randint(200, 6000) / 100, 1, rng.choice(design.GROUPS)) for n in range(size)]
+            for width in ("3.25", "10", "23.35"):
+                plan = diagram(rooms=rows, width=width, layout=orientation)
+                self.check_geometry(plan)
+                self.assertEqual(len(plan["cells"]), size)
+
+    def test_model_space_millimetres_and_shared_edges(self):
+        plan = diagram(width=8, rooms=[room("Bureau", 16, 2)])
+        self.assertEqual(plan["depth"], 4)
+        edges = set(concept_files.lines(plan["cells"]))
+        self.assertEqual(edges, {(0, 0, 8000, 0), (0, 4000, 8000, 4000),
+                                 (0, 0, 0, 4000), (4000, 0, 4000, 4000), (8000, 0, 8000, 4000)})
+        data = concept_files.dxf(plan, "Projet", "fr").decode("ascii")
+        self.assertEqual(data.splitlines().count("LINE"), len(edges))
+        self.assertIn("AC1009", data)
+        self.assertIn("1 UNIT = 1 mm", data)
+        self.assertIn("NON EXECUTOIRE", data)
+        self.assertIn("SMK-ZONES", data)
+        self.assertIn("SMK-NOMS", data)
+        self.assertTrue(data.endswith("EOF\r\n"))
+
+    def test_dxf_label_and_number_fallback(self):
+        plan = diagram(rooms=[room("Café %%%% <test>"), room("مكتب")])
+        raw = concept_files.dxf(plan, "secret", "en").decode("ascii")
+        self.assertIn("01 Cafe", raw)
+        self.assertIn("02", raw)
+        self.assertNotIn("%%%%", raw)
+        self.assertNotIn("secret", raw)
+        self.assertIn("NOT FOR CONSTRUCTION", raw)
+
+    def test_two_sheet_pdf_contains_full_schedule_and_review_warning(self):
+        plan = diagram(rooms=[room("Bureau", 10, 30)])
+        for lang, warning in (("fr", "VÉRIFIER PAR KHAOULA"), ("en", "KHAOULA'S REVIEW")):
+            raw = concept_files.pdf(plan, "Atelier fictif", lang)
+            self.assertTrue(raw.startswith(b"%PDF-"))
+            self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", raw)), 2)
+            if shutil.which("pdftotext"):
+                body = subprocess.check_output(["pdftotext", "-layout", "-", "-"], input=raw).decode()
+                self.assertEqual(body.count(warning), 2)
+                self.assertIn("Bureau 30", body)
+                self.assertIn("300.00", body)
+                self.assertIn("Atelier fictif", body)
+
+
+class Studies(unittest.TestCase):
+    def setUp(self):
+        self.db = AsyncMongoMockClient().studio
+        self.user = dict(id="studio", email="owner@example.org", role="direction")
+        for context in (patch.object(design.org, "db", self.db),
+                        patch.dict(os.environ, FOUNDER_EMAIL=self.user["email"])):
+            context.start()
+            self.addCleanup(context.stop)
+        app = FastAPI()
+        app.include_router(design.router)
+        app.dependency_overrides[design.org.get_current_user] = lambda: self.user
+        self.c = TestClient(app, base_url="http://testserver/api/org/projects/")
+        self.addCleanup(self.c.close)
+        projects = [dict(id=pid, name="Étude fictive", owner_id=owner, status="en_cours", surface="original")
+                    for pid, owner in (("p", "studio"), ("second", "studio"), ("private", "another"))]
+        asyncio.run(self.db.projects.insert_many(projects))
+
+    def test_preview_and_export_never_save_or_change_project(self):
+        result = self.c.post("p/design/analyse", json={"text": "Salon 20 m²"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(result.json()["rooms"]), 1)
+        self.assertEqual(self.c.post("p/design/preview", json=study()).json(), diagram())
+        for fmt, signature in (("pdf", b"%PDF-"), ("dxf", b"  0\r\nSECTION")):
+            res = self.c.post("p/design/export/" + fmt, json=study())
+            self.assertEqual(res.status_code, 200)
+            self.assertTrue(res.content.startswith(signature))
+            self.assertEqual(res.headers["content-type"], "application/" + fmt)
+            self.assertIn("no-store", res.headers["cache-control"])
+            self.assertIn("attachment", res.headers["content-disposition"])
+            self.assertNotIn("Consigne privée".encode(), res.content)
+        self.assertEqual(self.c.get("p/design/history").json(), {"items": []})
+        self.assertEqual(asyncio.run(self.db.projects.find_one({"id": "p"}))["surface"], "original")
+
+    def test_save_retry_and_history_scoped_by_project(self):
+        first = self.c.post("p/design/save", json=study()).json()["id"]
+        self.assertEqual(self.c.post("p/design/save", json=study()).json()["id"], first)
+        item = self.c.get("p/design/history/" + first).json()
+        self.assertEqual(item["plan"], diagram())
+        self.assertEqual(item["study"]["text"], "Consigne privée")
+        self.assertEqual(set(item), {"study", "plan"})
+        self.assertEqual(self.c.get("second/design/history/" + first).status_code, 404)
+        self.assertNotEqual(self.c.post("second/design/save", json=study()).json()["id"], first)
+        second = self.c.post("p/design/save", json=study(layout="vertical")).json()["id"]
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.c.get("p/design/history/" + first).json(), item)
+        rows = self.c.get("p/design/history").json()["items"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({row["id"] for row in rows}, {first, second})
+        self.assertEqual(set(rows[0]), {"id", "created", "area", "layout", "count"})
+
+    def test_numeric_spellings_do_not_duplicate_the_study(self):
+        keys = set()
+        for width, area in [(10, 25), (10.0, "25.0"), ("10.00", "25.00")]:
+            response = self.c.post("p/design/save", json=study(width=width, rooms=[room(area=area)]))
+            self.assertEqual(response.status_code, 200)
+            keys.add(response.json()["id"])
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(len(self.c.get("p/design/history").json()["items"]), 1)
+
+    def test_archive_protects_history(self):
+        first = self.c.post("p/design/save", json=study()).json()["id"]
+        asyncio.run(self.db.projects.update_one({"id": "p"}, {"$set": {"status": "archive"}}))
+        self.assertEqual(self.c.post("p/design/save", json=study(width=14)).status_code, 409)
+        self.assertEqual(self.c.get("p/design/history/" + first).json()["plan"], diagram())
+        self.assertEqual(len(self.c.get("p/design/history").json()["items"]), 1)
+
+    def test_isolation_all_operations(self):
+        for pid, role, expected in (("private", "direction", 404), ("p", "viewer", 403), ("p", "collaborator", 403)):
+            self.user["role"] = role
+            base = pid + "/design/"
+            for route in ("history", "history/unknown"):
+                self.assertEqual(self.c.get(base + route).status_code, expected)
+            for route in ("analyse", "preview", "save", "export/pdf", "export/dxf"):
+                body = {"text": "Salon 20 m²"} if route == "analyse" else study()
+                self.assertEqual(self.c.post(base + route, json=body).status_code, expected)
+        self.assertEqual(asyncio.run(self.db.design_studies.count_documents({})), 0)
+
+    def test_invalid_dimensions_names_counts_and_exports(self):
+        cases = [study(width=w) for w in [0, -1, "0.001", "NaN", "Infinity", "1000.01", True]]
+        cases += [study(rooms=[room(area=a)]) for a in [0, "0.001", -1, "Infinity", "10000.01", None]]
+        cases += [study(rooms=[room(count=n)]) for n in [0, 31, False, "1", 1.2]]
+        cases += [study(rooms=[room(name=n)]) for n in ["  ", "a\n0\nLINE", "x" * 65]]
+        cases += [study(rooms=[]), study(rooms=[room(count=30), room()]), study(layout="other"),
+                  study(width=1000, rooms=[room(area="0.01")]), study(extra=1), study(grouped="true"),
+                  study(rooms=[room(group="invalid")]), study(width="0.01", rooms=[room(area=10000)])]
+        for body in cases:
+            with self.subTest(body=body):
+                self.assertEqual(self.c.post("p/design/save", json=body).status_code, 422)
+        self.assertEqual(self.c.post("p/design/export/pln", json=study()).status_code, 422)
+        self.assertEqual(self.c.post("p/design/analyse", json={"text": " "}).status_code, 422)
+        self.assertEqual(asyncio.run(self.db.design_studies.count_documents({})), 0)

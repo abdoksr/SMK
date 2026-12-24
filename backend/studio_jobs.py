@@ -28,7 +28,7 @@ def isolated_accounts():
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}
         env.update(MONGO_URL=uri, SMK_ISOLATED_QA="yes", PYTHON_DOTENV_DISABLED="1")
         subprocess.run([sys.executable, "account_probe.py"], cwd=Path(__file__).resolve().parent,
-                       env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+                       env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=220)
 
 
 async def tick(db, finance, now):
@@ -42,20 +42,20 @@ async def tick(db, finance, now):
         counts = await reminders.preview(db, finance, user, now)
         await db.smk_jobs.replace_one({"_id": "preview"}, {
             "status": "ok", "at": now.isoformat(), "counts": counts}, upsert=True)
-        log.info("SMK25 reminders=preview delivery=off")
+        log.info("SMK26 reminders=preview delivery=off")
     except Exception as exc:
-        log.error("SMK25 reminders=failed kind=%s", type(exc).__name__)
+        log.error("SMK26 reminders=failed kind=%s", type(exc).__name__)
         try:
             await db.smk_jobs.update_one({"_id": "preview"}, {"$set": {"status": "failed"}}, upsert=True)
         except Exception:
-            log.error("SMK25 reminders=unrecorded")
+            log.error("SMK26 reminders=unrecorded")
     try:
         if await db[archive_cycle.DAYS].find_one({"_id": day, "status": "verified"}, {"_id": 1}):
             return
         result = await asyncio.to_thread(archive_cycle.daily, day)
-        log.info("SMK25 backup=%s documents=%d bytes=%d", result["status"], result["count"], result["bytes"])
+        log.info("SMK26 backup=%s documents=%d bytes=%d", result["status"], result["count"], result["bytes"])
     except Exception as exc:
-        log.error("SMK25 backup=failed kind=%s", type(exc).__name__)
+        log.error("SMK26 backup=failed kind=%s", type(exc).__name__)
         await db.smk_jobs.update_one({"_id": "archive"}, {"$set": {"status": "failed"}}, upsert=True)
 
 
@@ -63,14 +63,14 @@ async def watch(stop, db, finance, probe):
     if probe and enabled():
         try:
             await asyncio.to_thread(isolated_accounts)
-            log.info("SMK25 isolated-accounts=verified")
+            log.info("SMK26 isolated-accounts=verified study-save=verified report-import=verified")
         except Exception as exc:
-            log.error("SMK25 isolated-accounts=failed kind=%s", type(exc).__name__)
+            log.error("SMK26 isolated-accounts=failed kind=%s", type(exc).__name__)
     while enabled() and not stop.is_set():
         try:
             await tick(db, finance, datetime.now(reminders.ZONE))
         except Exception as exc:
-            log.error("SMK25 jobs=failed kind=%s", type(exc).__name__)
+            log.error("SMK26 jobs=failed kind=%s", type(exc).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=300)
         except asyncio.TimeoutError:

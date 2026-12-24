@@ -40,7 +40,7 @@ class Preview(unittest.TestCase):
         # Avoid sharing any of the application's process-global Motor clients with other tests.
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=60, capture_output=True, text=True)
-        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK25" in line)
+        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK26" in line)
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -48,12 +48,14 @@ class Preview(unittest.TestCase):
         self.assertIn("security=both-portals isolation=ok studio=ok mail=preview", logs)
         self.assertIn("layout=sample-only contract-write=none archive=verified drive=disabled folders=ok", logs)
         self.assertIn("portals=ok roles=ok", logs)
+        self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
+        self.assertIn("readiness=ok", logs)
         if client.admin.command("hello").get("setName"):
             self.assertIn("snapshot=verified", logs)
         self.assertEqual(client[env["DB_NAME_ORG"]].contracts.count_documents({}), 0)
         self.assertEqual(client[env["DB_NAME_ORG"]].contract_templates.count_documents({}), 0)
         self.assertEqual(client[env["DB_NAME_ORG"]].site_approvals.count_documents({}), 0)
-        for collection in ("drive_tokens", "drive_transfers", "contract_writers"):
+        for collection in ("drive_tokens", "drive_transfers", "contract_writers", "archicad_reports", "design_studies"):
             self.assertEqual(client[env["DB_NAME_ORG"]][collection].count_documents({}), 0)
         for name in ("DB_NAME", "DB_NAME_ORG"):
             self.assertEqual(client[env[name]].auth_sessions.count_documents({}), 0)

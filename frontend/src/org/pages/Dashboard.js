@@ -53,7 +53,7 @@ export default function Dashboard() {
       </div>
 
       <Today />
-      {user?.role === "direction" && <StudioStatus />}
+      {user?.role === "direction" && <StudioStatus projectId={project?.id} />}
       {project && <section className="mb-6">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <label htmlFor="quick-project" className="text-sm font-medium" style={{ color: "var(--ink)" }}>

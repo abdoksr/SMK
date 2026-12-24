@@ -30,6 +30,9 @@ DETAILS = {"cin": "client", "document_client": "client", "plan_cadastral": "land
            "contrat_vise": "endorsed", "esquisse": "sketch", "dwg": "dwg", "photographie": "photos",
            "pv_chantier": "reports", "rapport": "reports", "compte_rendu": "reports"}
 FILE_FIELDS = drive.FIELDS + ",size,sha256Checksum,webViewLink"
+# Only the internal offsite command can pass this object by identity. No job
+# field, folder key or value decoded from an HTTP request can select it.
+ARCHIVE_TARGET = object()
 PRIVATE = "Vérifiez l’emplacement, le propriétaire et la confidentialité du dossier Drive."
 RETRY = "Transfert Drive interrompu. Vérifiez son état avant de reprendre."
 
@@ -78,12 +81,24 @@ def _require_private(data, fid, marker, parent):
         raise HTTPException(409, PRIVATE)
 
 
+async def _vault_path(db, uid):
+    key = uid + ":vault-v26"
+    folder = await db.drive_folders.find_one({"_id": key, "created": True, "parent": None})
+    if not folder:
+        raise HTTPException(409, PRIVATE)
+    return [(key, drive.file_id(folder["fid"]))]
+
+
 async def _verify_path(http, path, *, leaf_only=False):
     async def verify(index):
         key, fid = path[index]
         params = {"fields": drive.FIELDS + ",capabilities(canAddChildren)"}
         data = (await http.get(drive.API + "/files/" + fid, params=params)).raise_for_status().json()
-        _require_private(data, fid, key, path[index - 1][1] if index else None)
+        parent = path[index - 1][1] if index else None
+        if len(path) == 1:  # Only the private archive path has no category or project.
+            root = (await http.get(drive.API + "/files/root", params={"fields": "id"})).raise_for_status().json()
+            parent = drive.file_id(root["id"])
+        _require_private(data, fid, key, parent)
         if data.get("mimeType") != drive.FOLDER or data.get("capabilities", {}).get("canAddChildren") is False:
             raise HTTPException(409, PRIVATE)
 
@@ -147,7 +162,7 @@ def _digest(*items):
     return hashlib.sha256(json.dumps(items, separators=(",", ":")).encode()).hexdigest()
 
 
-async def _transfer(db, user, project, job, http, chunk, offset, checkpoint):
+async def _transfer(db, user, project, job, http, chunk, offset, checkpoint, *, target=None):
     if (not drive.owner(user) or user.get("role", "direction") != "direction" or user.get("disabled")
             or not user.get("id") or project.get("owner_id") != user["id"]):
         raise HTTPException(403, "Accès direction requis")
@@ -165,7 +180,10 @@ async def _transfer(db, user, project, job, http, chunk, offset, checkpoint):
     token = await db.drive_tokens.find_one({"_id": user["id"]})
     if not token or token.get("email") != os.environ["SMK_DRIVE_EMAIL"].strip().lower():
         raise HTTPException(409, "Reconnectez le compte Drive")
-    path = await _path(db, project, job)
+    if target is ARCHIVE_TARGET:
+        path = await _vault_path(db, user["id"])
+    else:
+        path = await _path(db, project, job)
     marker = _digest(job["id"], name, size, job["sha256"], path, token["email"])
     fid = drive.file_id(job["fid"]) if job.get("fid") else None
     lease = {}
@@ -235,11 +253,11 @@ async def _transfer(db, user, project, job, http, chunk, offset, checkpoint):
     raise HTTPException(502, RETRY)
 
 
-async def transfer(db, user, project, job, *, chunk=None, offset=0, checkpoint):
+async def transfer(db, user, project, job, *, chunk=None, offset=0, checkpoint, target=None):
     """Send one block or query Google's authoritative offset with chunk=None."""
     try:
         async with drive.private_http(timeout=45) as http:
-            return await _transfer(db, user, project, job, http, chunk, offset, checkpoint)
+            return await _transfer(db, user, project, job, http, chunk, offset, checkpoint, target=target)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (401, 403) or str(exc.request.url) == drive.TOKEN:
             raise HTTPException(409, "Vérifiez les autorisations Drive") from None
@@ -248,7 +266,7 @@ async def transfer(db, user, project, job, *, chunk=None, offset=0, checkpoint):
         raise HTTPException(502, RETRY) from None
 
 
-async def upload_bytes(db, user, project, job, content, *, checkpoint):
+async def upload_bytes(db, user, project, job, content, *, checkpoint, target=None):
     """Resume an immutable local attachment. No local data is removed or replaced."""
     if len(content) != job["size"] or hashlib.sha256(content).hexdigest() != job["sha256"]:
         raise HTTPException(409, "Intégrité de la pièce jointe non confirmée")
@@ -258,11 +276,11 @@ async def upload_bytes(db, user, project, job, content, *, checkpoint):
         await checkpoint(fields)
         current.update(fields)
 
-    result = await transfer(db, user, project, current, checkpoint=save)
+    result = await transfer(db, user, project, current, checkpoint=save, target=target)
     while not result["complete"]:
         start = result["offset"]
         result = await transfer(db, user, project, current, chunk=bytes(content[start:start+CHUNK_SIZE]),
-                                offset=start, checkpoint=save)
+                                offset=start, checkpoint=save, target=target)
         if not result["complete"] and result["offset"] <= start:
             raise HTTPException(503, RETRY)
     return result

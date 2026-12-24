@@ -79,7 +79,59 @@ def sample_template():
     return word.getvalue()
 
 
+async def design(api, auth, other, get, project):
+    """Staging data is read only. Editing variants is exercised on the isolated server."""
+    root = "org/projects/" + project["id"]
+    path = root + "/design"
+    for route in (path + "/history", root + "/archicad", root + "/archicad/kit",
+                  "org/studio/readiness", "org/studio/archives", "org/studio/word-tags.docx"):
+        for headers in ({}, other):
+            if (await api.get(route, headers=headers)).status_code != 401:
+                raise RuntimeError("Studio access")
+    ready = await get("org/studio/readiness")
+    if (ready["drive"]["linked"] or ready["mail"]["delivery"] or ready["site"]["total"] != 11
+            or ready["word"]["tags"] != 10 or ready["mail"]["mode"] != "preview"):
+        raise RuntimeError("Readiness")
+    inventory = await get("org/studio/archives")
+    if inventory["offsite"]["enabled"] or any(set(row) != {"day", "bytes", "verified_at"}
+                                              for row in inventory["items"]):
+        raise RuntimeError("Archive exposure")
+    log.info("SMK26 readiness=ok finance-linked=%s address=%s ice=%s templates=%s archives=%d offsite=off",
+             ready["finance"]["linked"], ready["finance"].get("address"), ready["finance"].get("ice"),
+             ready["word"]["saved"], len(inventory["items"]))
+    for url, entry, expected in [
+            ("org/studio/word-tags.docx", "word/document.xml", b"{{honoraires}}"),
+            (root + "/archicad/kit", "SMK-Archicad.py", b"127.0.0.1")]:
+        downloaded = (await api.get(url, headers=auth)).raise_for_status().content
+        with ZipFile(BytesIO(downloaded)) as data:
+            if data.testzip() or expected not in data.read(entry):
+                raise RuntimeError("Invalid kit")
+    history = await get(path + "/history")
+    await get(root + "/archicad")
+
+    async def post(route, body):
+        return (await api.post(path + route, headers=auth, json=body)).raise_for_status()
+
+    text = ("Salon 24 m², cuisine 12 m², 2 chambres de 14 m² chacune, salle de bains 6 m². "
+            "Prévoir un accès au jardin.")
+    parsed = (await post("/analyse", {"text": text})).json()
+    if not parsed["notes"] or len(parsed["rooms"]) != 4:
+        raise RuntimeError("Brief")
+    for axis in ("horizontal", "vertical"):
+        draft = dict(rooms=parsed["rooms"], text=text, layout=axis, width="10")
+        plan = (await post("/preview", draft)).json()
+        if len(plan["cells"]) != 5 or plan["area"] != 70 or plan["depth"] != 7:
+            raise RuntimeError("Zoning")
+    dxf = (await post("/export/dxf", draft)).content
+    pdf = (await post("/export/pdf", draft)).content
+    if (not pdf.startswith(b"%PDF-") or b"SMK-ZONES" not in dxf or b"1 UNIT = 1 mm" not in dxf
+            or not dxf.strip().endswith(b"EOF") or history != await get(path + "/history")):
+        raise RuntimeError("Design exports")
+    log.info("SMK26 design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none")
+
+
 async def documents(api, auth, other, get, project):
+    await design(api, auth, other, get, project)
     path = "org/projects/" + project["id"]
     for sub in ("/drive/files", "/drive/uploads", "/drive/plan", "/contracts"):
         for headers in ({}, other):
@@ -130,7 +182,7 @@ async def documents(api, auth, other, get, project):
             raise RuntimeError("Incorrect project")
     if before != await get(path + "/contracts"):
         raise RuntimeError("Preview changed contract state")
-    log.info("SMK25 preview=docx-pdf layout=sample-only contract-write=none archive=verified drive=disabled folders=ok")
+    log.info("SMK26 preview=docx-pdf layout=sample-only contract-write=none archive=verified drive=disabled folders=ok")
 
 
 async def verify(app):
@@ -156,7 +208,7 @@ async def verify(app):
             mail = (await get("org/studio/status"))["mail"]
             if mail["mode"] != "preview" or not isinstance(mail["counts"], dict):
                 raise RuntimeError("Unexpected mail configuration")
-            log.info("SMK25 security=both-portals isolation=ok studio=ok mail=preview")
+            log.info("SMK26 security=both-portals isolation=ok studio=ok mail=preview")
             month = datetime.now(ZoneInfo("Africa/Casablanca")).strftime("%Y-%m")
             for path in ("org/agenda", "org/task-assignees", "org/assigned-tasks", "org/assigned-missions",
                          "org/documents", f"org/direction?month={month}", "depenses", "depense-series", "factures",
@@ -168,7 +220,7 @@ async def verify(app):
             if fixture:
                 await documents(api, org, fin, get, fixture)
             else:
-                log.warning("SMK25 preview=skipped no-fixture")
+                log.warning("SMK26 preview=skipped no-fixture")
             for project in projects[:5]:
                 await get("org/projects/" + project["id"] + "/site-reserves")
             for project in (await get("projects"))[:5]:
@@ -177,9 +229,9 @@ async def verify(app):
             if not catalog["can_review"] or len(catalog["items"]) != 11:
                 raise RuntimeError("Reviewer not configured")
             approved = sum("approved_at" in item for item in catalog["items"])
-        log.info("SMK25 portals=ok roles=ok agenda=ok reserves=ok billing=ok reviewer=ok approved=%d", approved)
+        log.info("SMK26 portals=ok roles=ok agenda=ok reserves=ok billing=ok reviewer=ok approved=%d", approved)
     await asyncio.to_thread(snapshot)
-    log.info("SMK25 snapshot=verified")
+    log.info("SMK26 snapshot=verified")
 
 
 async def run(app):
@@ -192,6 +244,6 @@ async def run(app):
         await verify(app)
     except Exception as error:
         # An optional diagnostic must never cause a loop of repeated login attempts.
-        log.error("SMK25 probe=failed kind=%s", type(error).__name__)
+        log.error("SMK26 probe=failed kind=%s", type(error).__name__)
     finally:
         requests.setLevel(level)
