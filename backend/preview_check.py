@@ -166,6 +166,55 @@ def _architecture_pdf(data):
         raise RuntimeError("Architecture PDF structure")
 
 
+async def verify_dining(post):
+    """Check the two capacities and both modes on the synthetic T2, without saving it."""
+    from dining import dining_valid
+    from plan_quality import private_route
+
+    brief = """Enveloppe extérieure : 9 m x 7,2 m.
+Murs extérieurs : 25 cm. Cloisons : 10 cm.
+Programme (surfaces utiles) :
+- Entrée : 4 m²
+- Séjour : 22 m²
+- Cuisine : 8 m²
+- Chambre : 12 m²
+- Salle de bain : 5 m²
+- WC : 1,5 m²
+- Dégagement : 3,5 m²
+Contraintes :
+- Entrée au nord.
+- Séjour au sud.
+- Table à manger de {seats} places obligatoire."""
+
+    for mode in ("standard", "balanced"):
+        for seats in (4, 6):
+            text = brief.format(seats=seats)
+            parsed = (await post("/analyse", {"text": text, "lang": "fr"})).json()
+            capacities = [r["seats"] for r in parsed["program"]["requirements"] if r["kind"] == "dining"]
+            if capacities != [seats] or len(parsed["rooms"]) != 7:
+                raise RuntimeError("Dining brief")
+            request = dict(parsed["envelope"], text=text, lang="fr", rooms=parsed["rooms"],
+                           engine="2.8", balanced=mode == "balanced")
+            result = (await post("/feasibility", request)).json()
+            ids = [v["id"] for v in result["variants"]]
+            if (not result["feasible"] or not result["token"] or result.get("via_living")
+                    or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
+                raise RuntimeError("Dining alternatives")
+            for index, variant in enumerate(ids, 1):
+                choice = dict(request, variant=variant, token=result["token"], confirmed=True)
+                plan = (await post("/preview", choice)).json()
+                if (plan["id"] != variant or plan.get("via_living") or plan.get("dining_seats") != seats
+                        or (plan["width"], plan["depth"]) != (9, 7.2)
+                        or not await asyncio.to_thread(dining_valid, plan)
+                        or not await asyncio.to_thread(private_route, plan)):
+                    raise RuntimeError("Dining preview")
+                if index == 3:
+                    data = (await post("/export/dxf", choice)).content
+                    await asyncio.to_thread(_architecture_dxf, data, plan)
+                    _architecture_pdf((await post("/export/pdf", choice)).content)
+            log.info("SMK213 mode=%s seats=%d variants=3 route=direct dxf=mm pdf=A3 write=none", mode, seats)
+
+
 async def verify_revisions(plan, text):
     """Use the revision service in memory. Run after authentication without saving a drawing."""
     from architecture_engine import digest
@@ -508,6 +557,7 @@ async def design(api, auth, other, get, project):
         await verify_architecture(post, get, path, history)
         await verify_v29(post)
         await verify_v210(post)
+        await verify_dining(post)
         import plan_trials
         results = await asyncio.to_thread(plan_trials.run)
         totals = [sum(row["ok"] for key, row in results.items() if key.startswith(tag)) for tag in "ABP"]

@@ -8,6 +8,7 @@ import re
 from shapely.errors import GEOSException
 
 import direct_edit
+import furnishing
 from architecture_brief import interpret, parse_edit
 from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
@@ -340,7 +341,14 @@ def revise(source, source_id, text, request):
     except (ValueError, GEOSException):
         return reject("SOURCE", "Étude d’origine non vérifiable.", "Cannot verify the original study.")
 
+    # P2 furnished apartments carried a four-seat group but no capacity field.
+    # Preserve it on the working copy only. Reprinting an archive never upgrades it.
+    if source.get("furnishing") and "dining_seats" not in source:
+        kinds = [o["kind"] for o in source["objects"]]
+        if kinds.count("dining_table") == 1 and kinds.count("dining_chair") == 4:
+            source = dict(source, dining_seats=4)
     cells = {c["number"]: c for c in source["cells"]}
+    lounge = next((n for n, cell in cells.items() if cell["role"] == "living"), None)
     previous = source.get("revision", {})
     original = previous.get("original_targets") or [
         dict(number=n, requested=c["requested"]) for n, c in cells.items()]
@@ -430,6 +438,7 @@ def revise(source, source_id, text, request):
         kitchen = kitchen or choice == "kitchen"
         seen, valid = set(), []
         lost_route = False
+        lost_dining = False
         violations, warnings = [], []
         if choice == "direct":
             try:
@@ -441,6 +450,15 @@ def revise(source, source_id, text, request):
             options = _round_robin(approved, step, active_locks, shell)
         for before, notes, candidate, event in islice(options, MAX_TRIALS):
             report["attempts"] += 1
+            # An open boundary can cut through the pullback zone without touching
+            # the table itself. Keep locks and run the full audit after re-fitting.
+            if "dining_seats" in before and event[0] in ("resize", "alternative", "wardrobe"):
+                if not furnishing.dining_valid(candidate):
+                    if lounge in active_locks or not furnishing.rearrange_dining(candidate):
+                        lost_dining = True
+                        continue
+                    notes = notes + [tr("Coin repas réimplanté dans le séjour, nombre de places conservé.",
+                                        "Dining area repositioned in the living room, seat count preserved.")]
             shape_id = digest([candidate["cells"], candidate["openings"], candidate["objects"]])
             if shape_id in seen:
                 continue
@@ -489,6 +507,11 @@ def revise(source, source_id, text, request):
                               "More than 5% away from the original programme. "+warnings[0],
                               tr("Réduire la demande ou désactiver la protection pour examiner les écarts.",
                                  "Reduce the change or turn off protection to review the differences."))
+            if lost_dining:
+                return reject("DINING_FIT", "Aucun emplacement vérifié pour la table et le recul des chaises.",
+                              "No verified space for the table and chair pullback.",
+                              tr("Préserver davantage d’espace libre dans le séjour.",
+                                 "Keep more free space in the living room."))
             if choice == "window":
                 return reject("NO_BAY", "Aucun pan de façade libre compatible avec cette fenêtre.",
                               "No free façade segment fits this window.")

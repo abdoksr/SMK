@@ -32,16 +32,26 @@ class Envelope(Record):
     min_door: float | None
 
 
-class Requirement(Record):
+class _RuleFields(Record):
     id: str
     source: str
-    kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door",
-                  "style", "site", "patio", "review"]
     mandatory: bool
-    subject: str | None
     target: str | None
     direction: Literal["north", "south", "east", "west"] | None
     value_mm: int | None
+
+
+class Requirement(_RuleFields):
+    kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door",
+                  "style", "site", "patio", "review"]
+    subject: str | None
+
+
+class DiningRequirement(_RuleFields):
+    """A seat count is never a length. Keep the other rules' schema unchanged."""
+    kind: Literal["dining"]
+    subject: Literal["living"]
+    seats: Literal[4, 6]
 
 
 class Program(Record):
@@ -50,15 +60,17 @@ class Program(Record):
     levels: int | None
     rooms: list[Room]
     envelope: Envelope
-    requirements: list[Requirement]
+    requirements: list[Requirement | DiningRequirement]
     missing: list[str]
 
 
 def structured_format() -> dict:
     """Strict JSON schema only. There is intentionally no model invocation."""
     schema = Program.model_json_schema()
-    version = schema["properties"]["version"]
-    version["enum"] = [version.pop("const")]
+    for model in (schema, *schema["$defs"].values()):
+        for field in model["properties"].values():
+            if "const" in field:
+                field["enum"] = [field.pop("const")]
     return {"type": "json_schema", "name": "smk_program_28", "strict": True, "schema": schema}
 
 
@@ -120,6 +132,20 @@ _SITE = re.compile(r"(?:(?:(?:implanter|inscrire|placer|integrer) (?:l'|le |la )
                    r"(\d{1,8}(?:[.,]\d{1,4})?)\s*(?:m2|sqm|sq m|metres? carres?|square met(?:er|re)s?)\b")
 _PATIO = re.compile(r"(?:(?:un |le )?patio (?:central|au centre)(?: a ciel ouvert)?|"
                     r"(?:a )?central (?:open[- ]air )?(?:patio|courtyard))")
+_SEATS = {"4": 4, "four": 4, "quatre": 4, "6": 6, "six": 6}
+_CAPACITY = r"(" + "|".join(_SEATS) + r")"
+_MEAL_FR = r"(?:table(?: a manger| de repas)?|coin repas)"
+_DINING = re.compile(
+    r"(?:(?:sejour|salon) avec (?:une |un )?|living room with (?:a )?)?"
+    r"(?:"
+    rf"{_MEAL_FR}(?: *: *| (?:de |pour |avec )?){_CAPACITY}"
+    r" (?:places|personnes|couverts|chaises|convives)|"
+    rf"{_MEAL_FR} pour {_CAPACITY}|"
+    rf"{_CAPACITY} (?:places|couverts) a table|"
+    rf"(?:dining )?table (?:for|with|seats|seating) {_CAPACITY}(?: people| persons| guests| seats| chairs)?|"
+    rf"{_CAPACITY}[- ](?:seat|seater|person) (?:dining )?table"
+    r")(?: dans le (?:sejour|salon)| in the living room)?"
+    r"(?: (?:est )?obligatoire| (?:is )?(?:required|mandatory))?")
 
 
 def _subject(text):
@@ -135,10 +161,13 @@ def _match(clause, context, bedroom_count):
     # stripping of negations. Compound unknown instructions stay for review.
     value = re.sub(r"^(?:je (?:souhaite|voudrais|veux|demande)(?: que)? |"
                    r"(?:place[rz]?|mets?|prevoir|prevoyez|ajoute[rz]?|orienter) |"
-                   r"(?:please )?(?:i want|i would like|put|place|add|provide) )", "", _normalize(clause))
+                   r"(?:please )?(?:i want|i need|i would like|put|place|add|provide) )", "", _normalize(clause))
     value = re.sub(r"^(?:(?:le|la|les|un|une|the|a|an) |l')", "", value)
     value = re.sub(r"\b(?:doit|devrait) (?:etre |se trouver |donner )", "", value)
     value = re.sub(r"\b(?:donne|donnant) (?:sur |vers )(?=(?:l'|le )(?:nord|sud|est|ouest)$)", "sur ", value)
+    if match := _DINING.fullmatch(value):
+        capacity = next(word for word in match.groups() if word is not None)
+        return [dict(_rule("dining", "living"), seats=_SEATS[capacity])]
     if re.fullmatch(r"(?:cuisine (?:fermee|separee|independante)(?: du (?:sejour|salon))?|"
                     r"(?:closed|separate|enclosed) kitchen)", value):
         return [_rule("separate","kitchen")]
@@ -202,8 +231,9 @@ def _requirements(result):
                     for r in rules):
                 continue
             # A stylistic brief must be displayed for architectural review.
-            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source,
-                                     mandatory=mandatory, **rule))
+            model = DiningRequirement if rule["kind"] == "dining" else Requirement
+            rules.append(model(id=f"R{len(rules)+1:02d}", source=source,
+                               mandatory=mandatory, **rule))
 
     def parse(source, context):
         value = _normalize(source)
@@ -256,9 +286,15 @@ def _requirements(result):
             # Keep the original for display, strip only a single measurement.
             line = _BULLET.sub("", source)
             measures = [m for pattern in (_AREA, _DIMS) for m in pattern.finditer(line)]
-            if len(measures) == 1:
+            # Never discard dimensions imposed on the furniture itself.
+            dining = re.search(r"\b(?:table|coin repas)\b", normalized)
+            living = re.match(r"^(?:le |un |the |a )?(?:sejour|salon|living room)\b", _normalize(line))
+            if len(measures) == 1 and (not dining or (living and _AREA.search(line))):
                 m = measures[0]
-                line = line[:m.start()].rstrip(" :") + " " + line[m.end():].lstrip(" :")
+                before = line[:m.start()].rstrip(" :")
+                if dining:
+                    before = re.sub(r" (?:de|of)$", "", before, flags=re.I)
+                line = before + " " + line[m.end():].lstrip(" :")
             append(source, *parse(line, None))
         else:
             # A site or stylistic descriptor in a project introduction never

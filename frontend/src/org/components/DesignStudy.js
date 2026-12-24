@@ -375,8 +375,8 @@ export default function DesignStudy({ id, tasks = [] }) {
           ].join(", ") || tr("Aucun","None")}
         </p>
       </section> : <>
-      <p style={muted}>{tr("Décrivez les pièces et leurs surfaces par niveau. SMK classe les espaces sur le serveur du studio, sans service d’IA externe.",
-        "Describe one level at a time, including room areas. The studio server classifies spaces without external AI services.")}</p>
+      <p style={muted}>{tr("Décrivez les pièces et leurs surfaces par niveau. SMK classe les espaces sur le serveur du studio, sans service d’IA externe. Pour un appartement, ajoutez « Table à manger de 6 places » aux contraintes si vous souhaitez six places au lieu de quatre.",
+        "Describe one level at a time, including room areas. The studio server classifies spaces without external AI services. For an apartment, add “Dining table for 6” to the constraints for six seats instead of four.")}</p>
       <div className="flex flex-wrap items-center gap-3">
         <GhostBtn testId="design-example" onClick={() => replaceText(example)}>{tr("Essayer un exemple", "Try an example")}</GhostBtn>
         <GhostBtn testId="design-example-studio" onClick={() => replaceText(studioExample)}>

@@ -170,21 +170,32 @@ def _patch(result, reply, lang):
                 if key in fields:
                     raise Unclear("Deux orientations pour le même espace." if fr else "Conflicting orientations.")
                 fields.add(key)
+            if rule.kind == "dining":
+                if rule.kind in fields:
+                    raise Unclear("Précisez une seule capacité de table." if fr else
+                                  "Specify a single dining table capacity.")
+                fields.add(rule.kind)
         result.setdefault("amendments", []).append(clause)
     if sum(r["count"] for r in rows) > ROOM_LIMIT:
         raise Unclear("30 pièces au maximum." if fr else "30 rooms maximum.")
 
 
 def rules_for(result):
-    from architecture_brief import _requirements
+    from architecture_brief import _requirements, Requirement
     rules = _requirements(result)
     for clause in result.get("amendments", []):
         for r in _requirements(dict(rooms=[], constraints=[clause], instructions=[], notes=[])):
-            if r.kind == "orientation" and r.mandatory:
+            if r.kind in ("orientation", "dining") and r.mandatory:
                 rules = [old for old in rules if (old.kind, old.subject) != (r.kind, r.subject)]
-            if not any((old.kind, old.subject, old.target, old.direction, old.value_mm, old.mandatory) ==
-                       (r.kind, r.subject, r.target, r.direction, r.value_mm, r.mandatory) for old in rules):
+            if not any(old.model_dump(exclude={"id", "source"}) == r.model_dump(exclude={"id", "source"})
+                       for old in rules):
                 rules.append(r)
+    # Two contradictory seat counts in one brief are not a licence to take
+    # the first or the last. Only an explicit later answer resolves them.
+    if len({r.seats for r in rules if r.kind == "dining"}) > 1:
+        rules = [Requirement(id=r.id, source=r.source, kind="review", mandatory=True,
+                             subject=None, target=None, direction=None, value_mm=None)
+                 if r.kind == "dining" else r for r in rules]
     return [r.model_copy(update={"id": f"R{i:02d}"}) for i, r in enumerate(rules, 1)]
 
 

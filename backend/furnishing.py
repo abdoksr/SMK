@@ -4,12 +4,14 @@ All distances in millimetres. Suggested products are unverified concept
 assumptions. Never shorten a usable opening or erase a verified route to fit
 a furniture symbol. Existing archived drawings are not upgraded on read.
 """
+from copy import deepcopy
 from math import ceil, sqrt
 
 from shapely import LineString, Polygon, box, get_parts, union_all
 from shapely.ops import polylabel
 
-from comfort import _fronts, _reach
+from comfort import _fronts
+from dining import GROUP, dining_valid, fit
 from plan_quality import PASSAGE
 from studio_plan import outline, rect
 
@@ -143,63 +145,30 @@ def _fridge(plan, cell):
                 return
 
 
-def _group(plan, n, cx, cy, rotate):
-    """Four real chairs and their backrests, not symbols on the tabletop."""
-    def place(x, y):
-        return (cx+y, cy+x) if rotate else (cx+x, cy+y)
-
-    _fixture(plan, n, "dining_table", [place(*p) for p in outline(-600, -375, 600, 375)])
-    for center in (-300, 300):
-        for sign in (-1, 1):
-            path = [place(x, sign*y) for x, y in outline(center-215, 420, center+215, 850)]
-            _fixture(plan, n, "dining_chair", path)
-            plan["geometry"]["fixtures"].append([place(center-215, sign*795), place(center+215, sign*795)])
+def restore_dining(plan, living, *, move_lounge=False):
+    """Legacy drawings remain unmodified on read. A revision keeps its capacity."""
+    if plan.get("furnishing") and not any(o["kind"] in GROUP for o in plan["objects"]):
+        plan.setdefault("dining_seats", 4)
+        if fit(plan, living["number"], move_lounge=move_lounge):
+            _label(plan, living)
 
 
-def _dining(plan, cell):
-    """Fit a 1200 × 750 table and seats as a group. Reserve 450 mm behind
-    both rows of seats for pulling them out and 800 mm at the ends.
-    """
-    n = cell["number"]
-    floors = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
-    room = floors[n]
-    objects = union_all([Polygon(o["polygon"]) for o in plan["objects"]])
-    sweeps = [Polygon(o["swing"]) for o in plan["openings"] if o["swing"]]
-    free = room.difference(union_all([objects, *sweeps]))
-    if free.area < 2800*2600:
-        return
-    seats = [Polygon(o["polygon"]) for o in plan["objects"] if o["cell"] == n and o["kind"] in ("sofa", "table")]
-    if not seats:
-        return
-    x, y, r, t = map(round, room.bounds)
-    a, b, u, v = map(round, union_all(seats).bounds)
-    for rotate in (False, True):
-        w, h = (1300, 1400) if rotate else (1400, 1300)
-        def axes(start, stop, low, high, margin, axis):
-            # Include returns in an L-shaped living area after relocation.
-            choices = [(start+stop)//2, high+margin, low-margin, start+margin, stop-margin]
-            choices += [point[axis]+step for point in cell["polygon"] for step in (margin, -margin)]
-            return dict.fromkeys(p for p in choices if start+margin <= p <= stop-margin)
-        for cx in axes(x, r, a, u, w, 0):
-            for cy in axes(y, t, b, v, h, 1):
-                if not free.covers(box(cx-w, cy-h, cx+w, cy+h)):
-                    continue
-                # Even a solid rectangle around all occupied seats must allow
-                # continuous passage from the outside threshold to every room.
-                group = box(cx-w+PASSAGE, cy-h+450, cx+w-PASSAGE, cy+h-450) if not rotate else (
-                    box(cx-w+450, cy-h+PASSAGE, cx+w-450, cy+h-PASSAGE))
-                routes = _reach(plan, floors, objects.union(group))
-                if not all(routes.intersects(f.buffer(-PASSAGE/2+.001)) for f in floors.values()):
-                    continue
-                _group(plan, n, cx, cy, rotate)
-                _label(plan, cell)
-                return
-
-
-def restore_dining(plan, living):
-    """Try again on a resized living room. Do not move any retained fitting."""
-    if plan.get("furnishing") and not any(o["kind"] == "dining_table" for o in plan["objects"]):
-        _dining(plan, living)
+def rearrange_dining(plan):
+    """Only for an unlocked living room. Keep the input intact on failure."""
+    if dining_valid(plan):
+        return True
+    candidate = deepcopy(plan)
+    items = candidate["objects"]
+    old = [Polygon(o["polygon"]) for o in items if o["kind"] in GROUP]
+    items[:] = [o for o in items if o["kind"] not in GROUP]
+    fixtures = candidate["geometry"]["fixtures"]
+    fixtures[:] = [path for path in fixtures if not any(s.covers(LineString(path)) for s in old)]
+    living = next(c for c in candidate["cells"] if c["role"] == "living")
+    restore_dining(candidate, living, move_lounge=True)
+    if not dining_valid(candidate):
+        return False
+    plan.update(candidate)
+    return True
 
 
 def refit(plan):
@@ -208,7 +177,7 @@ def refit(plan):
     kinds = {o["kind"] for o in plan["objects"]}
     if "fridge" not in kinds:
         _fridge(plan, rooms["kitchen"])
-    restore_dining(plan, rooms["living"])
+    restore_dining(plan, rooms["living"], move_lounge=True)
 
 
 def improve(plan):

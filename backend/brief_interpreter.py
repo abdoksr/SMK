@@ -128,7 +128,11 @@ _SPELLING = {
     "sejouur": "séjour", "sejor": "séjour", "entreee": "entrée", "degagementt": "dégagement",
     "deggagement": "dégagement", "kithcen": "kitchen", "bedrom": "bedroom", "bathrom": "bathroom",
 }
+# Unqualified room labels such as « séjour avec coin repas » stay intact.
+_MEAL = (r"tables?\b|coin repas(?= (?:pour|avec|de) |(?: *: *| )\w+ "
+         r"(?:places|personnes|couverts|chaises|convives)\b)")
 _INLINE = re.compile(r"\b(?:au nord|au sud|a l['’](?:est|ouest)|(?:to the |facing )(?:north|south|east|west)|"
+                     rf"{_MEAL}|"
                      r"accessible depuis|ouverte? sur|open to|desservies? par|wc separe|chaque chambre|"
                      r"sans acces|no direct access|sans vue|aucune?|obligatoire|must|interdit|proscrire|"
                      r"acces (?:depuis|par|via|au (?:degagement|couloir))|access (?:from|via|to)|accessed from|accessibles? par|"
@@ -177,6 +181,8 @@ _CLEAN = re.compile(r"\s+(?:de|of|[àa]|mesurant|measuring|sur|pour|for)\s*$", _
 # Qualifiers after a room label are retained for review. In particular a bedroom
 # overlooking a garden is still a bedroom, never an outdoor space.
 _RELATION = re.compile(r"\s+(?:donnant|orient[ée]e?s?|ouvert(?:e)?s? sur|attenant(?:e)?s? [àa]|"
+                       rf"(?:avec|with) (?=(?:une? |a )?(?:{_MEAL}|dining table\b|\w+ (?:places|couverts) à table|"
+                       r"\w+[- ](?:seat|seater|person) (?:dining )?table\b))|"
                        r"proche|adoss[ée]e?s?|face [àa]|vers|[àa] c[oô]t[ée]|sur le|"
                        r"au (?:nord|sud)|[aà] l['’](?:est|ouest)|accessible depuis|accessible from|"
                        r"facing|overlooking|near|next to|adjacent to|opening onto)\b", _FLAGS)

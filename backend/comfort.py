@@ -142,10 +142,11 @@ def _check(plan, lang, add):
                 tr("Aucun module de réfrigérateur de 60 cm n’a pu être placé.",
                    "No 600 mm fridge module could be placed."),
                 tr("Revoir le linéaire hors baie, évier et plaque.", "Recheck the run clear of windows, sink and hob."))
-        if "dining_table" not in kinds or kinds.count("dining_chair") != 4:
+        seats = plan.get("dining_seats", 4)
+        if kinds.count("dining_table") != 1 or kinds.count("dining_chair") != seats:
             add("DINING_MISSING", tr("Séjour", "Living room"),
-                tr("Le groupe de repas à quatre places n’a pas trouvé de position vérifiée.",
-                   "No verified position found for the four-seat dining group."),
+                tr(f"Le groupe de repas à {seats} places n’a pas trouvé de position vérifiée.",
+                   f"No verified position found for the {seats}-seat dining group."),
                 tr("Examiner l’espace libre et le recul des chaises.", "Review free floor space and chair clearance."))
     for (a, p), (b, q) in combinations(swings, 2):
         if p.intersection(q).area > EPS:

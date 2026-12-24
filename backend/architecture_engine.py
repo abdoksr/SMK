@@ -18,7 +18,7 @@ from threading import BoundedSemaphore
 
 import architecture_brief
 import side_entry
-from furnishing import improve
+from furnishing import dining_valid, improve
 from plan_geometry import apartment, reflect
 from plan_quality import audit, private_route
 from plan_solver import expand, layouts, living_possible, rejection
@@ -40,12 +40,32 @@ def checked_requirements(plan, rules, lang):
 
     errors = audit(plan, lang)
     checks = []
+
+    def dining_error(count, code, name):
+        return dict(id=code, severity="critical", location=name,
+                    message=tr(f"Aucune implantation vérifiée pour {count} places dans le séjour.",
+                               f"No verified dining layout for {count} in the living room."),
+                    suggestion=tr("Revoir la forme du séjour, les passages et le recul des chaises.",
+                                  "Review living room shape, walkways and chair clearance."))
+
+    if "dining_seats" in plan and not any(r["kind"] == "dining" for r in rules) and not dining_valid(plan):
+        errors.append(dining_error(plan["dining_seats"], "DINING_FIT", tr("Séjour", "Living room")))
     for rule in rules:
         ok = _check(rule, plan)
         checks.append(dict(id=rule["id"], source=rule["source"], mandatory=rule["mandatory"],
                            status="applied" if ok else "review",
                            message=tr("Vérifiée sur la géométrie.", "Checked on geometry.") if ok else
                            tr("Préférence à revoir.", "Preference to review.")))
+        if rule["kind"] == "dining":
+            count = rule["seats"]
+            if not ok:
+                error = dining_error(count, rule["id"], rule["source"])
+                checks[-1]["message"] = error["message"]
+                errors.append(error)
+            else:
+                checks[-1]["message"] = tr(f"Table et {count} chaises vérifiées dans le séjour.",
+                                            f"Table and {count} chairs checked in the living room.")
+            continue
         if rule["kind"] == "style":
             checks[-1]["message"] = tr("Style à valider par l’architecte.", "Style needs architectural review.")
         if rule["kind"] == "site" and ok:
@@ -67,6 +87,8 @@ def checked_requirements(plan, rules, lang):
 def _check(rule, plan):
     """Check semantics against built openings, not inferred solver intentions."""
     kind = rule["kind"]
+    if kind == "dining":
+        return plan.get("dining_seats") == rule["seats"] and dining_valid(plan)
     if kind == "review":
         return False
     if kind == "style":
@@ -131,7 +153,11 @@ def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral
 
 
 def _rank(plan, tr):
-    return quality(plan, tr)
+    score, reasons = quality(plan, tr)
+    if seats := plan.get("dining_seats"):
+        reasons.append(tr(f"Table de {seats} places · recul des chaises de 45 cm minimum",
+                          f"Table for {seats} · at least 45 cm of chair pull-back"))
+    return score, reasons
 
 
 def _explore(rows, rooms, env, size, south, lang, balanced, allow_living):
@@ -318,6 +344,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
     if lateral and any(r["kind"] == "open_to" and {r["subject"], r["target"]} == {"kitchen", "living"}
                        for r in rules):
         kitchen["open_kitchen"] = True
+    capacity = next((r["seats"] for r in rules if r["kind"] == "dining"), None)
     failed, seen = [], set()
     default = issue("LAYOUT", tr("Aucune distribution vérifiée dans les familles explorées.",
                                   "No verified layout within the explored families."),
@@ -332,7 +359,8 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                 seen.add(signature)
                 report["attempts"] += 1
                 plan.update(kind="architecture", version="2.8", engine_version="2.9")
-                if supported:
+                if supported or capacity:
+                    plan["dining_seats"] = capacity or 4
                     improve(plan)
                 errors, checks = checked_requirements(plan, rules, lang)
                 if any(i["severity"] == "critical" for i in errors):

@@ -246,10 +246,14 @@ def relocate(plan, side, locks, shell):
                         or (o["cell"] == l and o["kind"] in ("dining_table", "dining_chair"))])
             _lounge(q, l, old, rem)
             _fit_counter(q, k, at, toe, depth)
-            if q.get("furnishing"):
-                from furnishing import refit
-                refit(q)
+            # The dining search must see the new open boundaries, not the
+            # original circulation. Test once before offering a window option.
             _refresh(q, {k, l})
+            if q.get("furnishing"):
+                from furnishing import dining_valid, refit
+                refit(q)
+                if not dining_valid(q):
+                    continue
             if at_destination(q, side):
                 lit = any(o["kind"] == "window" and o["a"] == k for o in q["openings"])
                 if not shell and not lit:
