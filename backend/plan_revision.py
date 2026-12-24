@@ -1,4 +1,4 @@
-"""Versioned, atomic local edits for SMK 2.9. No API calls and no browser geometry."""
+"""Versioned, atomic local edits for SMK 2.10. No API calls and no browser geometry."""
 from copy import deepcopy
 from decimal import Decimal
 from itertools import islice, zip_longest
@@ -12,6 +12,7 @@ from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
 from revision_geometry import partitions, storage_access, wardrobes
 from studio_plan import folded
+from redistribution import at_destination, office, relocate
 
 
 def clean(value):
@@ -35,6 +36,18 @@ def command(instruction):
                 return None
             width = int(mm)
         return dict(action="wardrobe", name=match[3], width=width)
+    if m := re.fullmatch(r"(?:transforme[r]?|convertis|convertir|amenage|convert|turn|change) "
+                          r"(?:la |le |the )?(.{1,64}?) (?:en|into|to) (?:un |a |an )?"
+                          r"(?:bureau|office|home office|study)", s):
+        return dict(action="convert", name=m[1])
+    if m := re.fullmatch(r"(?:deplace[r]?|rapproche|place|move|relocate) (?:la |the )?(?:cuisine|kitchen) "
+                          r"(?:(pres du jardin|cote jardin|vers le jardin|a cote du jardin|near the garden|"
+                          r"by the garden|near garden|garden side) ?)?"
+                          r"(?:(?:au |a l'|vers le |vers l'|cote |sur la facade |en facade |to the |on the |"
+                          r"towards the |to |facing )?(nord|sud|est|ouest|north|south|east|west))?", s):
+        side = {"nord": "north", "sud": "south", "ouest": "west", "est": "east"}.get(m[2], m[2])
+        if m[1] or m[2]:
+            return dict(action="kitchen", side=side, garden=bool(m[1]))
     value = parse_edit(s)
     if value:
         return value
@@ -102,7 +115,10 @@ def _locked(plan, locks, shell):
     # segmentation can change without moving the locked footprint.
     parts = [plan["envelope"]]
     if shell:
-        parts += [plan["geometry"]["walls"], [o for o in plan["openings"] if o["b"] == 0]]
+        # Locks protect the physical shell. A fixed window may serve a different
+        # *unlocked* open use after redistribution without moving its aperture.
+        windows = [dict(o, a=0) if o["kind"] == "window" else o for o in plan["openings"] if o["b"] == 0]
+        parts += [plan["geometry"]["walls"], plan["geometry"]["windows"], windows]
     for i in sorted(locks):
         parts.append(next(c for c in plan["cells"] if c["number"] == i))
         parts.append([obj for obj in plan["objects"] if obj["cell"] == i])
@@ -154,15 +170,30 @@ def _describe(source, plan, event, tr):
         for kind, step in openings:
             element = "Porte" if kind == "door" else "Fenêtre"
             lines.append(tr(f"{element} déplacée de {step} mm.", f"{kind.title()} moved by {step} mm."))
+    if event[0] == "office":
+        _, old_name, name = event
+        lines.append(tr(f"{old_name} → {name}. Lit remplacé par un bureau et un siège. Fenêtre et accès conservés.",
+                        f"{old_name} → {name}. Desk and chair replace the bed. Window and access retained."))
+    if event[0] == "relocate":
+        _, direction, lit, bay = event
+        point = tr({"west": "ouest", "east": "est", "south": "sud", "north": "nord",
+                    "entry": "entrée"}[direction], direction)
+        lines.append(tr(f"Cuisine déplacée côté {point}. Plan de travail et salon réimplantés. Réseaux à vérifier.",
+                        f"Kitchen moved towards {point}. Counter and lounge rearranged. Check services."))
+        if bay:
+            lines.extend(_describe(plan, plan, bay, tr))
+        if not lit:
+            lines.append(tr("Cuisine ouverte sans fenêtre propre. Vérifier éclairage et ventilation.",
+                            "Open kitchen without a dedicated window. Check daylight and ventilation."))
     if event[0] == "kitchen":
         lines.append(tr("Cuisine et entrée déjà contiguës, position conservée.",
                         "Kitchen and entrance are already adjacent. Location retained."))
     old = _areas(source)
     for c in plan["cells"]:
         before = old[c["number"]]
-        if before != c["area_mm2"]:
+        if abs(before-c["area_mm2"]) >= 5000:
             lines.append(f"{c['name']} · {before/1e6:.2f} → {c['area_mm2']/1e6:.2f} m²")
-    if any(old[k] != v for k, v in _areas(plan).items()):
+    if any(abs(old[k]-v) >= 5000 for k, v in _areas(plan).items()):
         lines.append(tr("Surface utile totale conservée. Les pièces adjacentes compensent l’écart.",
                         "Total net area preserved. Adjacent rooms compensate for the difference."))
     return lines
@@ -186,7 +217,7 @@ _OPERATIONS = (
     r"ajoute|ajouter|cree|installe|place|add|install|create|passe[r]?|modifie[r]?|fixe[r]?|set|change|"
     r"verrouille[r]?|deverrouille[r]?|unlock|lock|keep|preserve|conserve|garde|fige|"
     r"optimise[r]?|optimize|improve|ameliore|propose|genere|generate|show|suggest|"
-    r"deplace|rapproche|move"
+    r"deplace[r]?|rapproche|move|relocate|transforme[r]?|convertis|convertir|amenage|convert|turn"
 )
 _SEPARATOR = re.compile(r"(?:\s*[,.;]\s*(?:(?:puis|et|and|then) )?| (?:et|puis|and|then|and then) )"
                         r"(?=(?:" + _OPERATIONS + r")\b)")
@@ -234,19 +265,18 @@ def _next_plan(source, edit, locks, shell):
             yield from resize(source, target, delta, locks, absolute=absolute)
         else:
             yield from partitions(source, target, delta, locks, absolute=absolute, shell=shell)
+    elif action == "convert":
+        yield from office(source, target, edit["lang"])
     elif action == "kitchen":
-        if _adjacent(source):
+        side = edit.get("side", "entry")
+        if at_destination(source, side):
             yield deepcopy(source), ("kitchen",)
+        else:
+            yield from relocate(source, side, locks, shell)
     elif action in _LOCKS:
         yield deepcopy(source), ("lock",)
     elif action in ("interior", "variants", "routes"):
         yield from _alternative(source, locks, action == "routes")
-
-
-def _adjacent(plan):
-    ids = {c["number"] for c in plan["cells"] if c["role"] in ("kitchen", "entry")}
-    return len(ids) == 2 and any(o["kind"] == "open" and {o["a"], o["b"]} == ids and o["clear"] >= 800
-                                 for o in plan["openings"])
 
 
 def _round_robin(paths, edit, locks, shell):
@@ -349,13 +379,33 @@ def revise(source, source_id, text, request):
         return reject("SHELL", "Les ouvertures de façade sont verrouillées.", "Façade openings are locked.",
                       tr("Déverrouiller l’enveloppe avant d’ajouter une fenêtre.",
                          "Unlock the envelope before adding a window."))
-    if source.get("extended") and any(e["action"] != "wardrobe" for e in changes):
+    kitchen_edits = [e for e in changes if e["action"] == "kitchen"]
+    if len(kitchen_edits) > 1:
+        return reject("CONFLICT", "Indiquer une seule destination pour la cuisine.",
+                      "Choose only one kitchen destination.")
+    if any(e.get("side", "entry") is None for e in kitchen_edits):
+        return reject("GARDEN_SIDE", "De quel côté se trouve le jardin ?", "Which side faces the garden?",
+                      tr("Préciser la façade, par exemple « Déplace la cuisine près du jardin au sud ».",
+                         "Specify a façade, for example “Move the kitchen near the garden to the south”."))
+    for e in changes:
+        if e["action"] == "convert":
+            e["lang"] = lang
+    if source.get("extended") and any(e["action"] not in ("wardrobe", "convert", "kitchen") for e in changes):
         return reject("TYPOLOGY", "La retouche locale de cette typologie nécessite une nouvelle distribution.",
                       "This building type requires a new layout for a local change.",
                       tr("Modifier le programme et relancer le calcul.", "Edit the brief and generate a new layout."))
-    if action == "kitchen" and _adjacent(source):
-        return reject("ALREADY_ADJACENT", "La cuisine et l’entrée ont déjà un côté commun.",
-                      "The kitchen and entrance already share a side.")
+    if kitchen_edits:
+        destination = kitchen_edits[0].get("side", "entry")
+        if at_destination(source, destination):
+            if destination != "entry":
+                return reject("ALREADY_ON_SIDE", "La cuisine touche déjà la façade demandée.",
+                              "The kitchen already touches this façade.")
+            if action == "kitchen":
+                return reject("ALREADY_ADJACENT", "La cuisine et l’entrée ont déjà un côté commun.",
+                              "The kitchen and entrance already share a side.")
+        elif any(cells[n]["role"] in ("living", "kitchen") for n in locks):
+            return reject("LOCKED", "La cuisine ou le séjour est verrouillé.",
+                          "The kitchen or living room is locked.")
 
     fingerprint = _locked(source, locks, shell)
     fixed_mm2 = sum(_areas(source).values())
@@ -384,7 +434,7 @@ def revise(source, source_id, text, request):
             seen.add(shape_id)
             if (sum(_areas(candidate).values()) != fixed_mm2 or fingerprint != _locked(candidate, locks, shell)
                     or abs(sum(c["requested"] for c in candidate["cells"])-candidate["requested_area"]) > .001
-                    or kitchen and not _adjacent(candidate)):
+                    or kitchen and not at_destination(candidate, destination)):
                 continue
             try:
                 candidate["issues"] = validated(candidate, text, lang, refresh=True)
@@ -419,6 +469,11 @@ def revise(source, source_id, text, request):
             if choice == "routes":
                 return reject("NO_ROUTE", "Aucun rapprochement de porte possible avec ces verrous et passages.",
                               "No door can be moved closer with the current locks and clearances.")
+            if choice == "convert":
+                return reject("OFFICE", "Impossible d’aménager cette chambre en bureau avec les contraintes en vigueur.",
+                              "This bedroom cannot become an office with the current constraints.",
+                              tr("Choisir une chambre avec fenêtre et vérifier les orientations imposées.",
+                                 "Use a bedroom with a window and check required orientations."))
             if choice == "kitchen":
                 return reject("ADJACENCY", "Aucun déplacement local sûr pour ces pièces.",
                               "No safe local move for these rooms.")
@@ -452,7 +507,7 @@ def revise(source, source_id, text, request):
                         action=action, changes=lines, original_targets=original, tradeoffs=tradeoffs,
                         protected_minima={str(n): v for n, v in minima.items()}, protect_initial=protect)
         shape_id = digest([p["cells"], p["openings"], p["objects"]])
-        p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score, engine_version="2.9",
+        p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score, engine_version="2.10",
                  reasons=reasons)
         plans.append(p)
     report.update(feasible=True, token=digest([source_id, request, plans]))
@@ -461,5 +516,9 @@ def revise(source, source_id, text, request):
                                         "courtyard", "indoor_area") if k in p}
         summary.update({k: p["revision"][k] for k in ("changes", "tradeoffs", "original_targets")})
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
+        for row in summary["cells"]:
+            prior_name = cells[row["number"]]["name"]
+            if row["name"] != prior_name:
+                row["previous_name"] = prior_name
         report["variants"].append(summary)
     return report, plans
