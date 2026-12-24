@@ -1,17 +1,13 @@
-"""Small IFC4 space exchange. No design prose, client metadata or external calls.
-
-Each IfcSpace is the extrusion of a measured interior outline, not a constructed
-wall, slab or door. The shared stair well and open patio are left empty. Project
-coordinates and elevations are in millimetres; area quantities are in m².
-"""
+"""IFC4 conceptual building exchange with physical quantities, voids and infills."""
 from datetime import datetime, timezone
 from math import isfinite
 from uuid import uuid4
 
-from shapely import Polygon
 from shapely.geometry.polygon import orient
 
-from plan_quality import audit
+from bim_geometry import assumptions, components, scene
+
+__all__ = ["export", "scene"]
 
 
 def _id():
@@ -54,62 +50,127 @@ class _SpatialModel:
             raise ValueError("Empty spatial decomposition")
         self.add("IFCRELAGGREGATES",_id(),"$","$","$",parent,"("+",".join(children)+")")
 
-    def space(self, context, parent, cell, height):
-        shape = Polygon(cell["polygon"])
-        if not shape.is_valid or shape.area <= 0 or abs(shape.area-cell["area_mm2"]) > .001:
-            raise ValueError("Space geometry")
-        points = [self.add("IFCCARTESIANPOINT","("+_number(x)+","+_number(y)+")")
-                  for x,y in list(orient(shape,sign=1).exterior.coords)[:-1]]
-        ring = self.add("IFCPOLYLINE","("+",".join(points+[points[0]])+")")
-        profile = self.add("IFCARBITRARYCLOSEDPROFILEDEF",".AREA.","$",ring)
-        solid = self.add("IFCEXTRUDEDAREASOLID",profile,self.axis,self.z,_number(height))
-        body = self.add("IFCSHAPEREPRESENTATION",context,"'Body'","'SweptSolid'","("+solid+")")
-        geometry = self.add("IFCPRODUCTDEFINITIONSHAPE","$","$","("+body+")")
-        space = self.add("IFCSPACE",_id(),"$",_string(cell["name"]),"$","$",self.relative(parent),
-                         geometry,"$",".ELEMENT.",".SPACE.","$")
-        area = self.add("IFCQUANTITYAREA","'NetFloorArea'","$","$",_number(shape.area/1e6),"$")
-        quantities = self.add("IFCELEMENTQUANTITY",_id(),"$","'Qto_SpaceBaseQuantities'","$","$","("+area+")")
-        self.add("IFCRELDEFINESBYPROPERTIES",_id(),"$","$","$","("+space+")",quantities)
+    def solid(self, piece, base):
+        points = [self.add("IFCCARTESIANPOINT", "("+_number(x)+","+_number(y)+")")
+                  for x, y in list(orient(piece.shape, sign=1).exterior.coords)[:-1]]
+        ring = self.add("IFCPOLYLINE", "("+",".join(points+[points[0]])+")")
+        profile = self.add("IFCARBITRARYCLOSEDPROFILEDEF", ".AREA.", "$", ring)
+        axis = self.axis_at(piece.z-base) if piece.z != base else self.axis
+        return self.add("IFCEXTRUDEDAREASOLID", profile, axis, self.z, _number(piece.height))
+
+    def body(self, pieces):
+        ids = [self.solid(p, self.base) for p in pieces]
+        body = self.add("IFCSHAPEREPRESENTATION", self.context, "'Body'", "'SweptSolid'", "("+",".join(ids)+")")
+        return self.add("IFCPRODUCTDEFINITIONSHAPE", "$", "$", "("+body+")")
+
+    def measure(self, product, group, *values):
+        rows = [self.add("IFCQUANTITY"+kind, _string(key), "$", "$", _number(v), "$") for kind, key, v in values]
+        quantities = self.add("IFCELEMENTQUANTITY", _id(), "$", _string(group), "$", "$", "("+",".join(rows)+")")
+        self.add("IFCRELDEFINESBYPROPERTIES", _id(), "$", "$", "$", "("+product+")", quantities)
+
+    def space(self, name, room):
+        space = self.add("IFCSPACE", _id(), "$", _string(name), "$", "$", self.relative(self.origin),
+                         self.body([room]), "$", ".ELEMENT.", ".SPACE.", "$")
+        self.measure(space, "Qto_SpaceBaseQuantities", ("AREA", "NetFloorArea", room.shape.area/1e6),
+                     ("VOLUME", "NetVolume", room.volume))
         return space
+
+    def title(self, kind):
+        names = {
+            "door": ("Porte", "Door"), "window": ("Fenêtre", "Window"),
+            "wall": ("Mur extérieur", "Exterior wall"), "partition": ("Cloison", "Partition"),
+            "slab": ("Dalle", "Slab"), "stair": ("Escalier", "Stair"),
+            "flight": ("Volée", "Flight"), "landing": ("Palier", "Landing"),
+            "shaft": ("Trémie", "Stair opening"), "patio": ("Patio", "Patio"),
+            "opening": ("Baie", "Opening")
+        }
+        counter = self.counts.get(kind, 0)+1
+        self.counts[kind] = counter
+        return _string(f"{names[kind][self.english]} {counter}")
+
+    def structure(self, host):
+        slab = host.kind == "slab"
+        typ = {"wall": ".STANDARD.", "partition": ".PARTITIONING.", "slab": ".FLOOR."}[host.kind]
+        pos = self.relative(self.origin)
+        product = self.add("IFCSLAB" if slab else "IFCWALL", _id(), "$", self.title(host.kind), "$", "$",
+                           pos, self.body([host.gross]), "$", typ)
+        group = "Qto_SlabBaseQuantities" if slab else "Qto_WallBaseQuantities"
+        measures = [("VOLUME", "NetVolume", host.net)]
+        if slab:
+            measures.append(("AREA", "NetArea", host.net*1000/host.gross.height))
+        self.measure(product, group, *measures)
+        products = [product]
+        for cut in host.cuts:
+            label = cut.kind if cut.kind in ("shaft", "patio") else "opening"
+            opening_pos = self.relative(pos)
+            opening = self.add("IFCOPENINGELEMENT", _id(), "$", self.title(label), "$", "$", opening_pos,
+                               self.body([cut.hole]), "$", ".OPENING.")
+            self.add("IFCRELVOIDSELEMENT", _id(), "$", "$", "$", product, opening)
+            panel = cut.panel()
+            if not panel:
+                continue
+            k = cut.kind.upper()
+            x, y, r, t = cut.hole.shape.bounds
+            width = max(r-x, t-y)
+            infill = self.add("IFC"+k, _id(), "$", self.title(cut.kind), "$", "$", self.relative(opening_pos),
+                              self.body([panel]), "$", _number(panel.height), _number(width),
+                              "."+k+".", ".NOTDEFINED.", "$")
+            self.add("IFCRELFILLSELEMENT", _id(), "$", "$", "$", opening, infill)
+            self.measure(infill, "Qto_"+cut.kind.capitalize()+"BaseQuantities",
+                         ("AREA", "Area", panel.height*width/1e6),
+                         ("LENGTH", "Width", width), ("LENGTH", "Height", panel.height))
+            if k == "DOOR":
+                self.measure(infill, "SMK_Opening", ("LENGTH", "ClearWidth", cut.clear))
+            products.append(infill)
+        return products
+
+    def stairs(self, stair):
+        pos = self.relative(self.origin)
+        group = self.add("IFCSTAIR", _id(), "$", self.title("stair"), "$", "$",
+                         pos, "$", "$", ".HALF_TURN_STAIR.")
+        parts = []
+        for steps in stair["flights"]:
+            flight = self.add("IFCSTAIRFLIGHT", _id(), "$", self.title("flight"), "$", "$", self.relative(pos),
+                              self.body(steps), "$", str(len(steps)+1), str(len(steps)), _number(stair["rise"]),
+                              _number(stair["going"]), ".STRAIGHT.")
+            parts.append(flight)
+        landing = self.add("IFCSLAB", _id(), "$", self.title("landing"), "$", "$", self.relative(pos),
+                           self.body([stair["landing"]]), "$", ".LANDING.")
+        self.measure(landing, "Qto_SlabBaseQuantities", ("VOLUME", "NetVolume", stair["landing"].volume),
+                     ("AREA", "NetArea", stair["landing"].shape.area/1e6))
+        self.contains(group, parts+[landing])
+        return group
 
 
 def export(floors, lang="fr"):
-    if len(floors) > 1:
-        from level_review import validate_stack
-        validate_stack(floors)
-    elif len(floors) != 1 or floors[0].get("level"):
-        raise ValueError("Incomplete building")
     model = _SpatialModel()
+    model.english = lang != "fr"
+    model.counts = {}
     add = model.add
     length = add("IFCSIUNIT","*",".LENGTHUNIT.",".MILLI.",".METRE.")
     area = add("IFCSIUNIT","*",".AREAUNIT.","$",".SQUARE_METRE.")
     volume = add("IFCSIUNIT","*",".VOLUMEUNIT.","$",".CUBIC_METRE.")
     units = add("IFCUNITASSIGNMENT",f"({length},{area},{volume})")
-    context = add("IFCGEOMETRICREPRESENTATIONCONTEXT","$","'Model'","3","0.00001",model.axis,"$")
-    detail = ("Enveloppes spatiales indicatives, hors exécution." if lang == "fr"
-              else "Conceptual spatial volumes, not for construction.")
-    if len(floors) == 1:
-        detail += " Hauteur supposée 3 m." if lang == "fr" else " Assumed height 3 m."
-    project = add("IFCPROJECT",_id(),"$","'SMK'",_string(detail),"$","$","$",f"({context})",units)
+    model.context = add("IFCGEOMETRICREPRESENTATIONCONTEXT","$","'Model'","3","0.00001",model.axis,"$")
+    detail = " ".join(assumptions(floors, lang))
+    project = add("IFCPROJECT",_id(),"$","'SMK'",_string(detail),"$","$","$",f"({model.context})",units)
     place = model.relative("$")
     building = add("IFCBUILDING",_id(),"$","'SMK'","$","$",place,"$","$",".ELEMENT.","$","$","$")
-    model.contains(project,[building])
+    model.contains(project, [building])
     storeys = []
-    for plan in floors:
-        if plan.get("kind") != "architecture" or any(i["severity"]=="critical" for i in audit(plan,lang)):
-            raise ValueError("Invalid model")
-        level = plan.get("level",{})
-        z = level.get("elevation_mm",0)
-        origin = model.relative(place,z)
-        name = level.get("label","RDC" if lang=="fr" else "Ground floor")
-        storey = add("IFCBUILDINGSTOREY",_id(),"$",_string(name),"$","$",origin,"$","$",".ELEMENT.",_number(z))
+    for _, name, z, rooms, hosts, stair in components(floors, lang):
+        model.base = z
+        model.origin = model.relative(place, z)
+        storey = add("IFCBUILDINGSTOREY",_id(),"$",_string(name),"$","$",model.origin,"$","$",".ELEMENT.",_number(z))
         storeys.append(storey)
-        height = level.get("stairs",{}).get("floor_height_mm",3000)
-        model.contains(storey, [model.space(context,origin,c,height) for c in plan["cells"]
-                                if c["role"] not in ("stairs","patio") and c["group"] != "outdoor"])
+        model.contains(storey, [model.space(key, room) for key, room in rooms])
+        products = [p for host in hosts for p in model.structure(host)]
+        if stair:
+            products.append(model.stairs(stair))
+        add("IFCRELCONTAINEDINSPATIALSTRUCTURE", _id(), "$", "$", "$", "("+",".join(products)+")", storey)
     model.contains(building, storeys)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    header = ["ISO-10303-21;","HEADER;","FILE_DESCRIPTION(('SMK conceptual space volumes'),'2;1');",
-              f"FILE_NAME('SMK-ESPACES.ifc','{stamp}',('SMK'),('SMK'),'SMK 2.10','SMK','');",
-              "FILE_SCHEMA(('IFC4'));","ENDSEC;","DATA;"]
+    header = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('SMK architectural concepts'),'2;1');",
+              f"FILE_NAME('SMK-ETUDE.ifc','{stamp}',('SMK'),('SMK'),'SMK 2.11','SMK','');",
+              "FILE_SCHEMA(('IFC4'));", "ENDSEC;", "DATA;"]
     return ("\n".join(header + model.rows + ["ENDSEC;","END-ISO-10303-21;",""])).encode("ascii")
