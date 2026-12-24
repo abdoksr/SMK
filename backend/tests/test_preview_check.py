@@ -50,6 +50,7 @@ class Preview(unittest.TestCase):
         self.assertIn("portals=ok roles=ok", logs)
         self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
         self.assertIn("readiness=ok", logs)
+        self.assertIn("apartment=9-rooms-100m2 constraints=4 analysis=ok write=none", logs)
         if client.admin.command("hello").get("setName"):
             self.assertIn("snapshot=verified", logs)
         self.assertEqual(client[env["DB_NAME_ORG"]].contracts.count_documents({}), 0)

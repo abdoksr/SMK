@@ -119,6 +119,15 @@ _COUNTS.update(une=1, a=1, an=1, vingt=20, thirty=30, trente=30, twenty=20)
 _FLAGS = re.I
 # Keep decimal commas and decimal points. Split only outside a pair of digits.
 _BREAK = re.compile(r"[;!?\n\r•]+|(?<!\d)[,.]|[,.](?!\d)|\s+(?:avec|with|et|and|[+&])\s+", _FLAGS)
+_BULLET = re.compile(r"^(?:[-–—*•]\s+|\d{1,2}[.)]\s+)")
+_SECTION = re.compile(
+    r"^(?:(?P<constraints>contraintes?|constraints?|requirements?)|"
+    r"(?:program(?:me)?|pièces|rooms?|room schedule|surfaces?)(?:\s*\([^)]*\))?)"
+    r"\s*(?::\s*|$)", _FLAGS)
+_REVIEW = re.compile(r"^(?:avant de|before|attends? (?:ma|la)|wait for)\b", _FLAGS)
+# A suffix is an identifier only alongside an unambiguous field separator.
+# In particular, never interpret the first bound of "12 à 15 m²" as a room ID.
+_INDEXED = re.compile(r"[^\d]+\s[0-9]{1,2}")
 _NUMBER = r"[0-9]{1,5}(?:[.,][0-9]{1,6})?"
 _AREA = re.compile(rf"(?<![\d.,+-])({_NUMBER})\s*(?:m\s*(?:²|\^?2)|sqm|sq m|"
                    r"m[èe]tres? carr[ée]s?|square met(?:er|re)s?)\b", _FLAGS)
@@ -170,7 +179,7 @@ def _surface(match, rectangle):
 
 def _read(source):
     """Return a candidate, plus whether some of the source needs explicit review."""
-    item = re.sub(r"^(?:[-–—*]\s+|\d{1,2}\)\s+)", "", source)
+    item = _BULLET.sub("", source)
     item = _PREFIX.sub("", item).strip()
     folded = _fold(item)
     if _CONTEXT.search(folded) or _DIRECTIVE.match(folded):
@@ -193,7 +202,11 @@ def _read(source):
     label = pieces[0].strip()
     if not label or len(label) > 64 or not re.fullmatch(r"[\w '’/()–-]+", label):
         return None, True
-    if any(c.isdigit() for c in label) or _DIRECTIVE.match(_fold(label)):
+    if any(c.isdigit() for c in label) and not (
+            measure and not quantity and _INDEXED.fullmatch(label)
+            and item[:measure.start()].rstrip().endswith(":")):
+        return None, True
+    if _DIRECTIVE.match(_fold(label)):
         return None, True
     group = _MODEL.predict(label)
     if not group:
@@ -208,10 +221,34 @@ def _read(source):
     return dict(name=label, count=count, group=group, area=area), review
 
 
+def _fragments(clean):
+    """Separate explicit constraints before splitting lists of spaces and areas."""
+    constraints = False
+    for line in clean.splitlines():
+        # A copied Markdown hard break is not part of the heading or constraint.
+        line = line.strip().removesuffix("\\").rstrip()
+        heading = _SECTION.match(line)
+        if heading:
+            constraints = bool(heading["constraints"])
+            line = line[heading.end():].strip()
+        if not line:
+            continue
+        if _REVIEW.match(line):
+            constraints = False
+            yield "review", line
+        elif constraints:
+            # Keep commas, coordination and negation attached to the right room.
+            yield "constraint", _BULLET.sub("", line)
+        else:
+            for part in _BREAK.split(line):
+                if part.strip():
+                    yield "candidate", part.strip()
+
+
 def analyse(text: str, lang: str = "fr") -> dict:
     """Produce reviewable suggestions. Maximum 4,000 characters, 30 units including repeats."""
     fr = lang != "en"
-    result = {"rooms": [], "notes": [], "instructions": []}
+    result = {"rooms": [], "notes": [], "instructions": [], "constraints": []}
     if not isinstance(text, str) or len(text) > 4000:
         result["notes"].append("Programme limité à 4 000 caractères." if fr else "Brief limited to 4,000 characters.")
         return result
@@ -219,9 +256,14 @@ def analyse(text: str, lang: str = "fr") -> dict:
     clean = "".join(c if c.isprintable() or c in "\n\r" else " " for c in text)
     clean = re.sub(r"[ \t]+", " ", clean)
     total = 0
-    for fragment in _BREAK.split(clean):
-        source = " ".join(fragment.split())
-        if not source:
+    for kind, source in _fragments(clean):
+        if kind == "constraint":
+            if source not in result["constraints"]:
+                result["constraints"].append(source)
+                result["notes"].append(source)
+            continue
+        if kind == "review":
+            result["notes"].append(source)
             continue
         room, review = _read(source)
         if room and (room["count"] < 1 or total + room["count"] > 30):

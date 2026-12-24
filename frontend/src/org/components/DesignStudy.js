@@ -81,8 +81,11 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (rooms.length && !confirmReplace()) return;
     run(async () => {
       const { data } = await api.post(path + "/analyse", { text, lang });
-      if (data.rooms.length) update({ rooms: data.rooms });
-      review(data);
+      update({ rooms: data.rooms });
+      // Older servers return only notes. Newer ones also copy constraints into
+      // notes for older clients, so show each constraint just once here.
+      const constraints = data.constraints ?? [];
+      review({ ...data, constraints, notes: data.notes.filter(note => !constraints.includes(note)) });
       if (!data.rooms.length) notify(tr("Aucune pièce reconnue. Précisez les surfaces ou ajoutez les lignes à la main.",
         "No room detected. Specify the areas or add rows manually."));
     });
@@ -132,6 +135,10 @@ export default function DesignStudy({ id, tasks = [] }) {
       <PrimaryBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
         {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
       {analysis && <aside className="space-y-2 break-words">
+        {!!analysis.constraints.length && <div data-testid="design-constraints">
+          <strong>{tr("Contraintes du programme", "Brief constraints")}</strong>
+          <ul className="ml-5 list-disc">{analysis.constraints.map(line => <li key={line}>{line}</li>)}</ul>
+        </div>}
         {!!analysis.notes.length && <div style={{color:"var(--org-accent)"}}><strong>{tr("À reprendre manuellement", "Requires manual review")}</strong>
           <ul className="ml-5 list-disc">{analysis.notes.map((n,i) => <li key={i}>{n}</li>)}</ul></div>}
         {!!analysis.instructions.length && <details>
@@ -165,6 +172,10 @@ export default function DesignStudy({ id, tasks = [] }) {
         </div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={grouped} onChange={e => update({grouped:e.target.checked})}/>
           {tr("Regrouper les usages similaires", "Group similar uses")}</label>
+        <p className="text-xs" style={muted} data-testid="design-scope">
+          {tr("Le schéma et ses exports répartissent les surfaces selon la largeur saisie. L’enveloppe, les murs, les cloisons, les ouvertures et l’orientation restent à définir sur le plan.",
+            "The diagram and its exports distribute areas using the width you enter. The building envelope, walls, partitions, openings and orientation still need to be defined on the floor plan.")}
+        </p>
         <PrimaryBtn testId="design-draw" disabled={incomplete || !(Number(width)>0) || busy || text.length>4000}
           onClick={() => run(async () => show((await api.post(path+"/preview",payload)).data))}>
           {tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>

@@ -1,0 +1,25 @@
+Crée une esquisse 2D d'un appartement de plain-pied, à exporter en DXF
+pour l'ouvrir dans Archicad.
+
+Enveloppe extérieure : rectangle de 13 m x 8,5 m. Unité : mètre.
+Murs extérieurs : 25 cm. Cloisons : 10 cm.
+
+Programme (surfaces utiles) :
+- Entrée : 5 m²
+- Séjour : 28 m²
+- Cuisine : 12 m²
+- Chambre parentale : 16 m²
+- Chambre 2 : 12 m²
+- Chambre 3 : 11 m²
+- Salle de bain : 6 m²
+- WC : 2 m²
+- Dégagement : 8 m²
+Total : 100 m²
+
+Contraintes :
+- Entrée au nord ; séjour et chambre parentale au sud.
+- Cuisine ouverte sur le séjour.
+- WC séparé, sans accès direct depuis le séjour ou la cuisine.
+- Chaque chambre a une fenêtre et un accès par le dégagement.
+
+Avant de générer le DXF, présente-moi le programme interprété, les hypothèses et les contraintes impossibles à respecter. Attends ma validation.

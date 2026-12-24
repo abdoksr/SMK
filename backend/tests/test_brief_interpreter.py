@@ -1,10 +1,52 @@
 import random
 import unittest
+from pathlib import Path
 
 from brief_interpreter import EXAMPLES, analyse
 
 
 class Brief(unittest.TestCase):
+    def test_original_apartment_brief(self):
+        text = Path(__file__).with_name("appartement_b.txt").read_text(encoding="utf-8")
+        result = analyse(text)
+        rooms = result["rooms"]
+        self.assertEqual([(r["name"], r["count"], r["area"]) for r in rooms], [
+            ("Entrée", 1, 5), ("Séjour", 1, 28), ("Cuisine", 1, 12),
+            ("Chambre parentale", 1, 16), ("Chambre 2", 1, 12), ("Chambre 3", 1, 11),
+            ("Salle de bain", 1, 6), ("WC", 1, 2), ("Dégagement", 1, 8),
+        ])
+        self.assertEqual([r["group"] for r in rooms[3:6]], ["private"] * 3)
+        self.assertEqual(sum(r["area"] * r["count"] for r in rooms), 100)
+        self.assertEqual(result["constraints"], [
+            "Entrée au nord ; séjour et chambre parentale au sud.",
+            "Cuisine ouverte sur le séjour.",
+            "WC séparé, sans accès direct depuis le séjour ou la cuisine.",
+            "Chaque chambre a une fenêtre et un accès par le dégagement.",
+        ])
+        for line in result["constraints"]:
+            self.assertEqual(result["notes"].count(line), 1)
+        self.assertIn("Attends ma validation.", result["notes"][-1])
+        self.assertEqual(analyse(text.replace("\n", "\\\n")), result)
+
+    def test_constraints_before_numbered_rooms(self):
+        text = ("Constraints:\r\n\r\n- Kitchen open to the living room.\r\n"
+                "- Bedroom 2 needs a window and a door.\r\n"
+                "Room schedule:\r\nBedroom 2: 11.5 sqm\r\nOffice 1: 3m x 4m\r\n"
+                "2 bedrooms of 14 sqm each")
+        result = analyse(text, "en")
+        self.assertEqual([(r["name"], r["count"], r["area"]) for r in result["rooms"]], [
+            ("Bedroom 2", 1, 11.5), ("Office 1", 1, 12), ("bedrooms", 2, 14),
+        ])
+        self.assertEqual(result["constraints"], ["Kitchen open to the living room.",
+                                                 "Bedroom 2 needs a window and a door."])
+
+    def test_inline_constraint_and_ambiguous_numbers(self):
+        result = analyse("Programme : Chambre 2 : 12 m²\nContraintes : Chambre 2 au sud.")
+        self.assertEqual(len(result["rooms"]), 1)
+        self.assertEqual(result["constraints"], ["Chambre 2 au sud."])
+        for ambiguous in ("Salon 12 à 15 m²", "Chambre 2-3 : 12 m²", "Bureau 2000 : 12 m²"):
+            self.assertFalse(any(r["area"] for r in analyse(ambiguous)["rooms"]))
+
     def test_khaoula_schedule(self):
         result = analyse("Salon 24 m², cuisine 12 m², 2 chambres de 14 m² chacune, "
                          "salle de bains 6 m². Prévoir un accès au jardin.")

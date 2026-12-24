@@ -112,6 +112,15 @@ async def design(api, auth, other, get, project):
     async def post(route, body):
         return (await api.post(path + route, headers=auth, json=body)).raise_for_status()
 
+    apartment = Path(__file__).with_name("tests").joinpath("appartement_b.txt").read_text(encoding="utf-8")
+    result = (await post("/analyse", {"text": apartment, "lang": "fr"})).json()
+    rooms = result["rooms"]
+    if (len(rooms) != 9 or any(row["count"] != 1 for row in rooms)
+            or [row["area"] for row in rooms] != [5, 28, 12, 16, 12, 11, 6, 2, 8]
+            or [rooms[4]["name"], rooms[5]["name"]] != ["Chambre 2", "Chambre 3"]
+            or len(result.get("constraints", [])) != 4):
+        raise RuntimeError("Numbered rooms or constraints")
+    log.info("SMK261 apartment=9-rooms-100m2 constraints=4 analysis=ok write=none")
     text = ("Salon 24 m², cuisine 12 m², 2 chambres de 14 m² chacune, salle de bains 6 m². "
             "Prévoir un accès au jardin.")
     parsed = (await post("/analyse", {"text": text})).json()
