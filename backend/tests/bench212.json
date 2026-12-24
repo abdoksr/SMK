@@ -1,0 +1,301 @@
+{
+  "programs": {
+    "A01": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 9 m × 7.2 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A02": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8.5 m × 7.6 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A03": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8 m × 8.1 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A04": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 9.5 m × 6.8 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A05": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10 m × 6.5 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A06": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 6 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A07": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.5 m × 6.2 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "A08": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "A09": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.6 m × 8.3 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "A10": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11.4 m × 7.75 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "A11": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au sud.",
+      8,
+      "S"
+    ],
+    "A12": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée à l’est.",
+      8,
+      "E"
+    ],
+    "A13": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 25 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Cuisine fermée : 9 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "A14": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre 1 : 12 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Bureau : 7 m²\nContraintes :\n- Entrée au nord.",
+      9,
+      "N"
+    ],
+    "A15": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Salle d’eau 1 : 4 m²\n- Salle d’eau 2 : 4 m²\nContraintes :\n- Entrée au nord.",
+      9,
+      "N"
+    ],
+    "B01": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 9.3 m × 7 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 12.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au sud.",
+      7,
+      "S"
+    ],
+    "B02": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.4 m × 6.25 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.0 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.0 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "B03": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 9.6 m × 6.75 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 20.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée à l’ouest.",
+      7,
+      "O"
+    ],
+    "B04": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8.25 m × 7.9 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 12.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée à l’est.",
+      7,
+      "E"
+    ],
+    "B05": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8.7 m × 7.45 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.0 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.0 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "B06": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.8 m × 6.05 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 20.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au sud.",
+      7,
+      "S"
+    ],
+    "B07": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8.9 m × 7.35 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 12.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au sud.",
+      7,
+      "S"
+    ],
+    "B08": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 9.8 m × 6.65 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.0 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.0 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "B09": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.15 m × 6.4 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 20.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 13.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au sud.",
+      7,
+      "S"
+    ],
+    "B10": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 8.3 m × 7.8 m.\nMurs extérieurs : 20 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 3 m²\n- Séjour : 21.5 m²\n- Cuisine ouverte : 8 m²\n- Chambre : 12.5 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 4 m²\nContraintes :\n- Entrée au nord.",
+      7,
+      "N"
+    ],
+    "B11": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.35 m × 8.55 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "B12": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11.65 m × 7.6 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée au sud.",
+      8,
+      "S"
+    ],
+    "B13": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11.8 m × 7.5 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée à l’est.",
+      8,
+      "E"
+    ],
+    "B14": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.2 m × 8.65 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 24 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\nContraintes :\n- Entrée à l’ouest.",
+      8,
+      "O"
+    ],
+    "B15": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.85 m × 8.1 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 25 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Cuisine fermée : 9 m²\nContraintes :\n- Entrée au nord.",
+      8,
+      "N"
+    ],
+    "B16": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.75 m × 8.2 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Salle d’eau 1 : 4 m²\n- Salle d’eau 2 : 4 m²\nContraintes :\n- Entrée au sud.",
+      9,
+      "S"
+    ],
+    "B17": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11.15 m × 7.9 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre 1 : 12 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Bureau : 7 m²\nContraintes :\n- Entrée au nord.",
+      9,
+      "N"
+    ],
+    "B18": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10.4 m × 8.45 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 10 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Salle d’eau 1 : 4 m²\n- Salle d’eau 2 : 4 m²\nContraintes :\n- Entrée au nord.",
+      9,
+      "N"
+    ],
+    "B19": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 11.05 m × 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 25 m²\n- Chambre 1 : 14 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Cuisine fermée : 9 m²\nContraintes :\n- Entrée au sud.",
+      8,
+      "S"
+    ],
+    "B20": [
+      "Appartement de plain-pied.\nEnveloppe extérieure : 10 m × 8.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nPièces :\n- Entrée : 4 m²\n- Séjour : 21 m²\n- Cuisine ouverte : 8 m²\n- Chambre 1 : 12 m²\n- Chambre 2 : 11 m²\n- Salle de bain : 5 m²\n- WC : 2 m²\n- Dégagement : 6 m²\n- Bureau : 7 m²\nContraintes :\n- Entrée au sud.",
+      9,
+      "S"
+    ]
+  },
+  "phrases": [
+    [
+      "Je voudrais une entrée à l’est.",
+      "orientation entry east"
+    ],
+    [
+      "Place l’entrée à l’ouest.",
+      "orientation entry west"
+    ],
+    [
+      "L’entrée doit être au nord.",
+      "orientation entry north"
+    ],
+    [
+      "Je veux l’entrée au sud.",
+      "orientation entry south"
+    ],
+    [
+      "Entrée côté ouest.",
+      "orientation entry west"
+    ],
+    [
+      "Une entrée orientée à l’est.",
+      "orientation entry east"
+    ],
+    [
+      "Séjour au sud.",
+      "orientation living south"
+    ],
+    [
+      "Je souhaite que le salon donne au sud.",
+      "orientation living south"
+    ],
+    [
+      "Place le séjour au nord.",
+      "orientation living north"
+    ],
+    [
+      "La chambre parentale doit donner sur le sud.",
+      "orientation master south"
+    ],
+    [
+      "Grande fenêtre au sud.",
+      "orientation large_window south"
+    ],
+    [
+      "Prévoir une grande fenêtre dans le séjour.",
+      "window large_window"
+    ],
+    [
+      "Je voudrais une cuisine fermée.",
+      "separate kitchen"
+    ],
+    [
+      "Cuisine séparée du séjour.",
+      "separate kitchen"
+    ],
+    [
+      "La cuisine doit être fermée.",
+      "separate kitchen"
+    ],
+    [
+      "Je préfère une cuisine ouverte sur le séjour.",
+      "open_to kitchen living"
+    ],
+    [
+      "Cuisine ouverte sur le salon.",
+      "open_to kitchen living"
+    ],
+    [
+      "Je veux un WC indépendant.",
+      "separate wc"
+    ],
+    [
+      "Chaque chambre doit avoir une fenêtre.",
+      "window bedroom"
+    ],
+    [
+      "Les chambres ont chacune une fenêtre.",
+      "window bedroom"
+    ],
+    [
+      "Les chambres donnent sur le couloir.",
+      "access bedroom corridor"
+    ],
+    [
+      "Toutes les chambres sont desservies par le dégagement.",
+      "access bedroom corridor"
+    ],
+    [
+      "La salle d’eau est accessible depuis l’entrée.",
+      "access bath entry"
+    ],
+    [
+      "La salle de bain doit être accessible par l’entrée.",
+      "access bath entry"
+    ],
+    [
+      "Portes de 80 cm minimum.",
+      "min_door 800"
+    ],
+    [
+      "Je veux un passage libre de 90 cm minimum.",
+      "min_door 900"
+    ],
+    [
+      "Entrance on the east side.",
+      "orientation entry east"
+    ],
+    [
+      "I want a closed kitchen.",
+      "separate kitchen"
+    ],
+    [
+      "Each bedroom must have a window.",
+      "window bedroom"
+    ],
+    [
+      "Living room facing south.",
+      "orientation living south"
+    ]
+  ]
+}

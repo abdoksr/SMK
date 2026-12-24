@@ -192,6 +192,24 @@ def _architecture(page, download, screenshot):
     corrected = _post(page, "dialogue-send", "dialogue", prefix="").json()
     assert corrected["envelope"]["partition"] == .1 and len(corrected["rooms"]) == 4
     expect(find("dialogue-history")).to_be_visible()
+    import json
+    batch = json.loads((FIXTURES/"bench212.json").read_text(encoding="utf-8"))
+    for label in ("A06","A12","A13","A14","A15"):
+        source, count, _ = batch["programs"][label]
+        find("design-text").fill(source)
+        _post(page,"analyse","analyse")
+        verified = _post(page,"feasibility","feasibility").json()
+        assert verified["feasible"] and not any("geometry" in v for v in verified["variants"]), label
+        expect(find("design-draw")).to_be_disabled()
+        find("design-confirm").check()
+        example = _post(page,"draw","preview").json()
+        assert len(example["cells"]) == count
+        if label == "A06":
+            _verify_exports(find,download,count)
+            screenshot("design212-shallow")
+        if label == "A12":
+            assert any(not o["b"] and o["kind"]=="door" and o["box"][2]==11000 for o in example["openings"])
+    print("OK · lateral door, shallow T2, closed kitchen, office and two wet rooms in the app",flush=True)
     for name, count, area, width, depth in (
         ("studio", 4, 30, 7, 5), ("appartement_76", 8, 76, 11, 8), ("appartement_b", 9, 100, 13, 8.5),
     ):
@@ -323,6 +341,7 @@ def _advanced(page, download, screenshot):
     plan = _post(page, "draw", "preview").json()
     _post(page, "revision-start", "save", prefix="")
     expect(find("revision-protect")).to_be_checked()
+    expect(find("dialogue-history")).to_contain_text("Chambre parentale")
     find("revision-instruction").fill(
         "Déplace la cuisine près de l’entrée, agrandis la chambre parentale de 3 m², "
         "ajoute un dressing et conserve le salon ainsi que les murs extérieurs.")
@@ -358,6 +377,8 @@ def _workstation(page, download, dxf):
     expect(find("archicad-receipt")).to_have_count(0)
     find("archicad-width").fill("7000")
     expect(find("archicad-scale")).to_have_attribute("data-state", "ok")
+    find("archicad-return").set_input_files({"name":"local.dxf","mimeType":"application/dxf","buffer":dxf})
+    expect(find("archicad-return-result")).to_have_attribute("data-state","ok")
     find("archicad-version").fill("28")
     expect(find("archicad-receipt")).to_be_disabled()
     for key in ("layers", "annotations", "openings"):
@@ -458,6 +479,10 @@ def _stack_and_import(page, download, screenshot):
     find("design-mode-levels").click()
     for top in (1,2):
         find(f"levels-example-{top}").click()
+        if top == 2:
+            first = _post(page,"review","levels/review","levels-").json()
+            find("levels-compact").check()
+            expect(find("levels-confirm")).to_have_count(0)
         review = _post(page, "review", "levels/review", "levels-").json()
         assert review["feasible"] and len(review["floors"]) == top+1
         assert all("geometry" not in f for f in review["floors"])
@@ -465,6 +490,10 @@ def _stack_and_import(page, download, screenshot):
         find("levels-confirm").check()
         result = _post(page, "preview", "levels/preview", "levels-").json()
         assert result["token"] == review["token"]
+        if top == 2:
+            assert review["token"] != first["token"]
+            assert all(f["level"]["landing_depth_mm"] == 1000 for f in result["floors"])
+            print("OK · compact plans reconfirmed, 10.20 m2 per floor",flush=True)
         for n, plan in enumerate(result["floors"]):
             find(f"levels-floor-{n}").click()
             expect(find("levels-architecture-svg")).to_be_visible()
@@ -506,6 +535,7 @@ def _stack_and_import(page, download, screenshot):
             key=_post(page, "save","levels/save","levels-").json()["id"]
             page.reload()
             find("design-history").select_option(value=key)
+            expect(find("levels-compact")).to_be_checked()
             expect(find("levels-reprint")).not_to_be_checked()
             expect(find("levels-ifc")).to_be_disabled()
             find("levels-reprint").check()

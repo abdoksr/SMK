@@ -396,6 +396,11 @@ async def verify_v210(post):
     accepted = dict(body, token=report["token"], variant=report["variants"][0]["id"], confirmed=True)
     base = (await post("/preview", accepted)).json()
     base.pop("workspace")
+    items = [o["kind"] for o in base["objects"]]
+    if (items.count("dining_chair") != 4 or "fridge" not in items or "dining_table" not in items
+            or not any(o.get("folding") and o["clear"] >= 800 for o in base["openings"])):
+        raise RuntimeError("T4 fittings")
+    log.info("SMK212 furniture=verified wc=800mm")
     await verify_direct(post, text, base)
     request = Revision(source_id=digest(base), locked_rooms=[], lock_envelope=True,
                        instruction="Déplace la cuisine près du jardin au sud, agrandis le salon de 4 m², "
@@ -413,7 +418,7 @@ async def verify_v210(post):
     log.info("SMK210 revision=ok kitchen=south office=ok shell=locked dxf=ok")
 
     for top in (1,2):
-        request = dict(text=(files/f"levels{top}.txt").read_text(encoding="utf8"))
+        request = dict(text=(files/f"levels{top}.txt").read_text(encoding="utf8"), compact=top == 2)
         check = (await post("/levels/review", request)).json()
         if not check["feasible"] or any("geometry" in level for level in check["floors"]):
             raise RuntimeError("V2.10 stack review")
@@ -423,6 +428,10 @@ async def verify_v210(post):
         if quantities["stairs"] != top or not quantities["wall_m3"] or not quantities["slab_m2"]:
             raise RuntimeError("Missing model quantities")
         plans = preview["floors"]
+        if top == 2:
+            if any(p["level"]["landing_depth_mm"] != 1000 for p in plans):
+                raise RuntimeError("R+2 distribution")
+            log.info("SMK212 compact=verified landing=1000mm")
         if len(plans) != top+1 or not await asyncio.to_thread(levels.aligned, plans):
             raise RuntimeError("V2.10 alignment")
         for n, plan in enumerate(plans):
@@ -499,6 +508,12 @@ async def design(api, auth, other, get, project):
         await verify_architecture(post, get, path, history)
         await verify_v29(post)
         await verify_v210(post)
+        import plan_trials
+        results = await asyncio.to_thread(plan_trials.run)
+        totals = [sum(row["ok"] for key, row in results.items() if key.startswith(tag)) for tag in "ABP"]
+        if totals != [15, 20, 30]:
+            raise RuntimeError("SMK212 benchmark")
+        log.info("SMK212 benchmark=verified audit=%d additional=%d clauses=%d write=none", *totals)
     except Exception as error:
         log.error("SMK210 architecture=failed kind=%s", type(error).__name__)
         raise
