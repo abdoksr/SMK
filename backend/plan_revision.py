@@ -9,6 +9,7 @@ from shapely.errors import GEOSException
 
 import direct_edit
 import furnishing
+import revision_dialogue as dialogue
 from architecture_brief import interpret, parse_edit
 from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
@@ -25,6 +26,16 @@ def clean(value):
 def command(instruction):
     """Parse one complete edit, never a valid prefix of an unrelated command."""
     s = clean(instruction)
+    if s.startswith(("ajoute-y ", "add there ")):
+        # The command must refer to one storage item only, with no
+        # conflicting named destination.
+        plain = re.sub(r"^ajoute-y |^add there ", "ajoute ", s)
+        item = command(plain)
+        if item and item["action"] == "wardrobe" and not item["name"]:
+            return item
+        return None
+    if s.startswith(("transforme-", "convert it ", "lock it", "keep it")):
+        return dialogue.conversational(s)
     if re.fullmatch(r"(?:garde|conserve|verrouille|fige|keep|lock) (?:les |l'|the )?"
                     r"(?:murs exterieurs|facades?|enveloppe|external walls|envelope)", s):
         return dict(action="shell")
@@ -75,7 +86,8 @@ def command(instruction):
                          r"without changing (?:the )?total area))?", s)
     if match:
         sign = -1 if match[1].startswith(("redu", "dimi", "shrink")) else 1
-        return dict(action="delta", name=match[2], delta=sign*int(Decimal(match[3].replace(",", "."))*1000000))
+        name = None if match[2] in ("cette piece", "this room", "it") else match[2]
+        return dict(action="delta", name=name, delta=sign*int(Decimal(match[3].replace(",", "."))*1000000))
     match = re.fullmatch(r"(?:ajoute|ajouter|cree|add|create) (?:une |a )?(?:fenetre|window)"
                          r"(?: (?:de )?(\d{1,4}(?:[.,]\d{1,3})?)\s*(mm|cm|m))?"
                          r" (?:dans |dans l'|au |a |in |to |sur )(?:(?:le |la |l'|the ))?(.{1,64}?)"
@@ -89,7 +101,7 @@ def command(instruction):
             width = int(mm)
         side = {"nord": "north", "sud": "south", "ouest": "west", "est": "east"}.get(match[4], match[4])
         return dict(action="window", name=match[3], width=width, direction=side)
-    return None
+    return dialogue.conversational(s)
 
 
 _ALIASES = {"sejour": "living", "salon": "living", "living room": "living", "living": "living",
@@ -99,7 +111,7 @@ _ALIASES = {"sejour": "living", "salon": "living", "living room": "living", "liv
             "bedroom": "bedroom", "wc": "wc"}
 
 
-def _find(cells, phrase):
+def _matches(cells, phrase):
     name = clean(phrase)
     matches = [i for i, c in cells.items() if clean(c["name"]) == name]
     if not matches:
@@ -110,7 +122,7 @@ def _find(cells, phrase):
                        and re.fullmatch(r"(?:chambre|bedroom) "+match[1], clean(c["name"]))]
         elif name in _ALIASES:
             matches = [i for i, c in cells.items() if _ALIASES[name] == c["role"]]
-    return matches[0] if len(matches) == 1 else None
+    return matches
 
 
 def _locked(plan, locks, shell):
@@ -220,7 +232,7 @@ _OPERATIONS = (
     r"ajoute|ajouter|cree|installe|place|add|install|create|passe[r]?|modifie[r]?|fixe[r]?|set|change|"
     r"verrouille[r]?|deverrouille[r]?|unlock|lock|keep|preserve|conserve|garde|fige|"
     r"optimise[r]?|optimize|improve|ameliore|propose|genere|generate|show|suggest|"
-    r"deplace[r]?|rapproche|move|relocate|transforme[r]?|convertis|convertir|amenage|convert|turn"
+    r"transfere[r]?|transfer|deplace[r]?|rapproche|move|relocate|transforme[r]?|convertis|convertir|amenage|convert|turn"
 )
 _SEPARATOR = re.compile(r"(?:\s*[,.;]\s*(?:(?:puis|et|and|then) )?| (?:et|puis|and|then|and then) )"
                         r"(?=(?:" + _OPERATIONS + r")\b)")
@@ -243,7 +255,7 @@ def instructions(value):
             return []
         # A single locking clause may also lock the façade. No implicit
         # unlocking of rooms or façade is accepted through these suffixes.
-        if edit["action"] == "lock":
+        if edit["action"] == "lock" and edit["name"]:
             name = re.sub(r" (?:et|ainsi que|and|as well as) (?:les |l'|the )?"
                           r"(?:murs exterieurs|enveloppe|external walls|envelope)$", "", edit["name"])
             if name != edit["name"]:
@@ -355,37 +367,55 @@ def revise(source, source_id, text, request):
     initial = {c["number"]: c["requested"] for c in original}
     minima = {int(n): value for n, value in request.get("protected_minima", {}).items()}
     protect = request.get("protect_initial", False)
+    locks = set(request["locked_rooms"])
+    shell = request["lock_envelope"] or any(e["action"] in ("shell", "interior") for e in edits)
+    inherited = set(previous.get("locked_rooms", []))
+    if not inherited <= cells.keys():
+        return reject("SOURCE", "Verrous d’origine incohérents.", "Invalid original room locks.")
+    old_minima = {int(n): v for n, v in previous.get("protected_minima", {}).items()}
+    weakened = bool(inherited - locks or (previous.get("lock_envelope") and not shell)
+                    or (previous.get("protect_initial") and not protect)
+                    or any(minima.get(n, 0) < v for n, v in old_minima.items()))
+    released = weakened and request.get("release_protections", False)
+    if weakened and not released:
+        # Missing checkboxes in an old client must never discard restrictions.
+        locks.update(inherited)
+        shell |= previous.get("lock_envelope", False)
+        protect |= previous.get("protect_initial", False)
+        for number, amount in old_minima.items():
+            minima[number] = max(minima.get(number, 0), amount)
     if set(initial) != set(cells) or not all(isfinite(v) and v > 0 for v in initial.values()):
         return reject("SOURCE", "Cibles initiales incohérentes.", "Invalid original targets.")
     if not minima.keys() <= cells.keys() or not all(isfinite(v) and v > 0 for v in minima.values()):
         return reject("MINIMUM", "Vérifier les pièces et les surfaces minimales.", "Check rooms and minimum areas.")
 
-    locks = set(request["locked_rooms"])
-    shell = request["lock_envelope"] or any(e["action"] in ("shell", "interior") for e in edits)
-    last_target = None
-    locked, unlocked, changes = set(), set(), []
-    for edit in edits:
-        if "name" in edit:
-            target = _find(cells, edit["name"]) if edit["name"] else last_target
-            if target is None:
-                return reject("AMBIGUOUS", "Pièce inconnue ou ambiguë. Indiquer son nom exact avec son numéro.",
-                              "Unknown or ambiguous room. Use its exact name including its number.")
-            edit["target"] = target
-            if edit["action"] == "lock":
-                locked.add(target)
-            elif edit["action"] == "unlock":
-                unlocked.add(target)
-            else:
-                last_target = target
-        if edit["action"] not in _LOCKS:
-            changes.append(edit)
+    try:
+        focus, notes = dialogue.resolve(edits, cells, previous, request.get("answers", {}), _matches, tr)
+    except dialogue.Question as question:
+        report["clarification"] = question.data
+        return reject(question.code, question.data["question"], question.data["question"],
+                      tr("Précisez la demande avant de vérifier la modification.",
+                         "Clarify this request before checking the change."))
+    except dialogue.InvalidAnswer:
+        return reject("ANSWER", "Réponse périmée ou incompatible. Relancez la demande.",
+                      "Outdated or incompatible answer. Start the request again.")
+    if focus is None:
+        return reject("AMBIGUOUS", "Pièce inconnue. Indiquer son nom exact avec son numéro.",
+                      "Unknown room. Use its exact name including its number.")
+    if released:
+        notes.append(tr("Levée des protections décochées confirmée.", "Release of unticked protections confirmed."))
+    elif weakened:
+        notes.append(tr("Protections antérieures conservées.", "Previous protections retained."))
+    locked = {e["target"] for e in edits if e["action"] == "lock"}
+    unlocked = {e["target"] for e in edits if e["action"] == "unlock"}
+    changes = [e for e in edits if e["action"] not in _LOCKS]
     if not locks.issubset(cells):
         return reject("AMBIGUOUS", "Verrou sur une pièce inconnue.", "Lock on an unknown room.")
     if locked & unlocked or (changes and locks & unlocked):
         return reject("CONFLICT", "Verrous contradictoires. Décocher d’abord la pièce à modifier.",
                       "Conflicting locks. Uncheck the room you want to change first.")
     locks = (locks | locked) - unlocked
-    if any(e.get("target") in locks for e in changes):
+    if any(e.get("target") in locks or e.get("donor") in locks for e in changes):
         return reject("LOCKED", "La pièce demandée est verrouillée.", "The requested room is locked.",
                       tr("Décocher cette pièce pour autoriser la modification.", "Uncheck this room to allow the change."))
     if any(e["action"] == "window" for e in changes) and shell:
@@ -396,10 +426,6 @@ def revise(source, source_id, text, request):
     if len(kitchen_edits) > 1:
         return reject("CONFLICT", "Indiquer une seule destination pour la cuisine.",
                       "Choose only one kitchen destination.")
-    if any(e.get("side", "entry") is None for e in kitchen_edits):
-        return reject("GARDEN_SIDE", "De quel côté se trouve le jardin ?", "Which side faces the garden?",
-                      tr("Préciser la façade, par exemple « Déplace la cuisine près du jardin au sud ».",
-                         "Specify a façade, for example “Move the kitchen near the garden to the south”."))
     for e in changes:
         if e["action"] == "convert":
             e["lang"] = lang
@@ -422,8 +448,11 @@ def revise(source, source_id, text, request):
 
     fingerprint = _locked(source, locks, shell)
     fixed_mm2 = sum(_areas(source).values())
-    approved = [(source, [])]
-    targets = [edit["target"] for edit in changes if edit["action"] in ("delta", "set_area")]
+    approved = [(source, notes)]
+    # Reserve both ends of a named transfer throughout a chain. Do not take
+    # surface from another room when the intended neighbour is unavailable.
+    targets = [e["target"] for e in changes if e["action"] in ("delta", "set_area")]
+    targets += [e["donor"] for e in changes if "donor" in e]
     if len(targets) != len(set(targets)):
         return reject("CONFLICT", "Deux consignes de surface visent la même pièce.",
                       "Two area instructions affect the same room.")
@@ -434,7 +463,10 @@ def revise(source, source_id, text, request):
         if choice in ("delta", "set_area", "variants", "interior"):
             # Deltas refer to the verified source. An earlier resize must never
             # borrow from a later target before its own delta is evaluated.
-            active_locks.update(n for n in targets if n != step.get("target"))
+            if "donor" in step:
+                active_locks.update(cells.keys() - {step["donor"], step["target"]})
+            else:
+                active_locks.update(n for n in targets if n != step.get("target"))
         kitchen = kitchen or choice == "kitchen"
         seen, valid = set(), []
         lost_route = False
@@ -445,11 +477,20 @@ def revise(source, source_id, text, request):
                 result, event = direct_edit.apply(source, step["moves"], locks, shell, tr)
             except direct_edit.Blocked as exc:
                 return reject(*exc.reason)
-            options = [(source, [], result, event)]
+            options = [(source, approved[0][1], result, event)]
         else:
             options = _round_robin(approved, step, active_locks, shell)
         for before, notes, candidate, event in islice(options, MAX_TRIALS):
             report["attempts"] += 1
+            if "donor" in step:
+                donor, target = step["donor"], step["target"]
+                amounts, new_amounts = _areas(before), _areas(candidate)
+                transfer = new_amounts[target] - amounts[target]
+                if (abs(transfer-step["delta"]) > 5000 or transfer <= 0
+                        or amounts[donor]-new_amounts[donor] != transfer):
+                    continue
+                actual = f"{transfer/1e6:.4f}".replace(".", "," if lang == "fr" else ".")
+                notes = notes + [f"{cells[donor]['name']} → {cells[target]['name']} · {actual} m²"]
             # An open boundary can cut through the pullback zone without touching
             # the table itself. Keep locks and run the full audit after re-fitting.
             if "dining_seats" in before and event[0] in ("resize", "alternative", "wardrobe"):
@@ -529,6 +570,11 @@ def revise(source, source_id, text, request):
             if choice == "kitchen":
                 return reject("ADJACENCY", "Aucun déplacement local sûr pour ces pièces.",
                               "No safe local move for these rooms.")
+            if "donor" in step:
+                return reject("TRANSFER", "Aucun transfert direct vérifié entre ces pièces. Aucune autre pièce débitée.",
+                              "No verified direct transfer between these rooms. No area taken elsewhere.",
+                              tr("Choisir deux pièces contiguës ou demander une surface plus petite.",
+                                 "Choose adjoining rooms or request a smaller area."))
             if choice in ("set_area", "delta"):
                 target = step["target"]
                 if cells[target]["role"] not in ("entry", "living", "kitchen", "corridor"):
@@ -558,6 +604,12 @@ def revise(source, source_id, text, request):
                         instruction=instruction, locked_rooms=sorted(locks), lock_envelope=shell,
                         action=action, changes=lines, original_targets=original, tradeoffs=tradeoffs,
                         protected_minima={str(n): v for n, v in minima.items()}, protect_initial=protect)
+        if focus:
+            revision["focus_room"] = focus
+        if request.get("answers"):
+            revision["answers"] = dict(request["answers"])
+        if released:
+            revision["release_protections"] = True
         shape_id = digest([p["cells"], p["openings"], p["objects"]])
         p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score,
                  engine_version="2.11" if action == "direct" else "2.10", reasons=reasons)
@@ -582,7 +634,7 @@ def revise(source, source_id, text, request):
     report["issues"] = []
     report.update(feasible=True, token=digest([source_id, request, plans]))
     for p in plans:
-        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "metrics",
+        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "metrics", "comfort_study",
                                         "courtyard", "indoor_area", "coordination") if k in p}
         summary.update({k: p["revision"][k] for k in ("changes", "tradeoffs", "original_targets")})
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]

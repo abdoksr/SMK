@@ -194,7 +194,12 @@ def _measures(plan, scale, cells, ink):
         # its text on the extension line, immediately beyond an endpoint.
         tail = (hi-lo+w)/2+scale
         shifts = np.unique(np.r_[-steps, steps, -tail, tail])
-        shift = np.r_[np.arange(-18, 19), -36, -30, -24, 24, 30, 36]*scale
+        # Small opening dimensions get very few longitudinal positions.
+        # Sample the whole perpendicular range at 0.25 mm on paper for these
+        # short spans. Coarse 6 mm jumps can skip the only clear strip
+        # between a room label and the partition behind a door swing.
+        shift = (np.arange(-36, 36.25, .25) if hi-lo <= 2*w else
+                 np.r_[np.arange(-18, 19), -36, -30, -24, 24, 30, 36])*scale
         axes = np.array([axis]) if outer else axis+shift
         axes = np.unique(np.clip(axes, h/2, span-h/2))
         centres, lines = np.meshgrid(mid+shifts, axes)

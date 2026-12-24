@@ -18,6 +18,7 @@ from threading import BoundedSemaphore
 import architecture_brief
 import architectural_coordinator as coordinator
 import plan_circulation
+import habitat_quality
 import plan_diversity
 import side_entry
 from furnishing import dining_valid
@@ -95,7 +96,8 @@ def _check(rule, plan):
         # courtyard are interior. For stepped outlines the relevant boundary
         # may differ from the bounding rectangle and needs a site survey.
         if plan.get("footprint"):
-            return False
+            from extended_geometry import blind_side
+            return blind_side(plan, rule["direction"])
         index, edge = {"north": (3, round(plan["depth"]*1000)), "south": (1, 0),
                        "east": (2, round(plan["width"]*1000)), "west": (0, 0)}[rule["direction"]]
         return all(op["box"][index] != edge for op in plan["openings"])
@@ -180,6 +182,7 @@ def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral
 
 def _rank(plan, tr):
     score, reasons = quality(plan, tr)
+    plan["comfort_study"] = habitat_quality.analyse(plan)
     if plan.get("distribution") == "service_gallery":
         taken = plan["internal_area"] - sum(c["area_mm2"] for c in plan["cells"])/1e6
         reasons.append(tr(
@@ -303,7 +306,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
             r"\b(?:mezzanine|duplex|etages?|stairs?|escalier|sous-sol)\b", source):
         from extended_layout import evaluate_extended
         with _WORKERS:
-            extra = evaluate_extended(text, rooms, env, size, program, lang)
+            extra = evaluate_extended(text, rooms, env, size, program, lang, balanced=balanced)
         if extra is not None:
             return extra
     if program["levels"] not in (None, 1) or program["building_type"] in ("office", "villa") or re.search(
@@ -496,7 +499,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
     report.update(feasible=True, requirements=plans[0]["requirements"],
                   via_living=allow_living and not proof, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
-        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "coordination")}
+        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "coordination", "comfort_study")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
     if supported:

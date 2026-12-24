@@ -1,7 +1,7 @@
 """Area-balanced bands for modular offices, fit-outs and stepped floor plates.
 
 Enumerate admissible service assignments and proportion the two runs by net
-area. A north recess removes area from a room only for its actual overlap with
+area. A north or south recess removes area from a room only for its actual overlap with
 the recess. This permits rooms with returns without counting unbuilt areas.
 """
 from itertools import islice, permutations, product
@@ -10,6 +10,7 @@ from shapely import LineString, Polygon, box
 
 from comfort import bed_offset
 from extended_geometry import Drawing
+from wc_clearance import PAN_DEPTH
 
 
 def _roles(rows, office):
@@ -91,7 +92,10 @@ def _options(rows, size, profile, office):
             cut = ((W-x)//2-2*a, (W-x)//2+x, y)
         else:
             cut = (0, x, y) if profile["side"] == "west" else (w-x, w, y)
-    gross = w*h-(cut[1]-cut[0])*cut[2]
+    south_cut = bool(profile and profile.get("edge") == "south")
+    low_cut, high_cut = ((cut, (0, 0, 0)) if south_cut else ((0, 0, 0), cut))
+    loss = (cut[1]-cut[0])*cut[2]
+    gross = w*h-loss
     total = sum(r["target"] for r in rows)
     scale = (gross-2*w*t-(len(rows)-(3 if office else 4))*t*(h-2*t)/2)/max(1, total)
     if not .91 <= scale <= 1.09:
@@ -104,16 +108,16 @@ def _options(rows, size, profile, office):
         usable = w-t*(len(low)-(1 if office else 2))
         if usable <= 0:
             continue
-        sd = round(sum(r["target"] for r in low)*scale/usable)
+        sd = round((sum(r["target"] for r in low)*scale+(loss if south_cut else 0))/usable)
         nd = h-2*t-ch-sd
-        if min(sd, nd) < 1900 or nd-cut[2] < 1300 or max(sd, nd) > 7600:
+        if min(sd, nd) < 1900 or min(nd-high_cut[2], sd-low_cut[2]) < 1300 or max(sd, nd) > 7600:
             continue
-        base = _divide(low, w, sd, t, (0, 0, 0))
+        base = _divide(low, w, sd, t, low_cut)
         if not base:
             continue
         for sweep in (islice(permutations(high), min(80, 10000 // (1 << max(len(rows)-4, 1)))) if profile else
                       (high, high[1:]+high[:1], list(reversed(high)))):
-            top = _divide(sweep, w, nd, t, cut)
+            top = _divide(sweep, w, nd, t, high_cut)
             if not top:
                 continue
             if any(r-l < max(door+200, {"bedroom": 2620, "office": 2130, "meeting": 2380,
@@ -124,6 +128,11 @@ def _options(rows, size, profile, office):
             rank = sum(abs(1-actual/c["target"]) for c, _, _, _, actual in base+top)
             rank += .15*sum(abs(1-actual/(r-l)**2) for c, l, r, _, actual in base+top
                            if c["role"] in ("bedroom", "meeting", "office", "living"))
+            if south_cut:
+                # Rank the actual depth of the neck, not the whole day band.
+                # Prefer room for a worktop and two movement zones before
+                # spending the limited audit budget on tighter candidates.
+                rank += max(0, 600 + 2*door - (sd-cut[2])) / 500
             solutions.append((rank, base, top, sd, nd, hall["number"]))
     seen = set()
     for option in sorted(solutions, key=lambda item: item[0]):
@@ -133,18 +142,18 @@ def _options(rows, size, profile, office):
             yield option[1:]
 
 
-def _edges(shape):
+def _edges(shape, upper=True):
     """Candidate horizontal window runs at actual exterior edges."""
     coords = list(shape.exterior.coords)
     edges = []
-    y0 = shape.bounds[1]
+    y0 = shape.bounds[1 if upper else 3]
     for (x, y), (r, u) in zip(coords, coords[1:]):
         if y == u and y != y0:
             edges.append(tuple(map(round, (min(x, r), max(x, r), y))))
     return sorted(edges, key=lambda e: e[1]-e[0], reverse=True)
 
 
-def _equip(d, role, i, l, r, y, top, north):
+def _equip(d, role, i, l, r, y, top, north, *, pan=665):
     """Fit equipment against the façade, leaving a clear route from the door."""
     w, h = r-l, top-y
 
@@ -156,10 +165,10 @@ def _equip(d, role, i, l, r, y, top, north):
         if 1250 <= h < 1500 and w >= max(2720, d.door+1800):
             # A stepped façade can leave a wide, shallow WC. Turn the
             # toilet against the return rather than pointing at the door.
-            item("toilet", w-665, 220, 665, 390)
+            item("toilet", w-pan, 220, pan, 390)
             item("basin", w-2025, 0, 550, 410)
             return
-        item("toilet", w//2-195, 0, 390, 665)
+        item("toilet", w//2-195, 0, 390, pan)
         # Keep the hand basin beyond the WC's 800 mm approach.
         if h >= 1960 + d.door and w >= 1050:
             projection = min(350, w - 800)
@@ -212,7 +221,7 @@ def _equip(d, role, i, l, r, y, top, north):
         item("counter", 0, 0, w, 600)
 
 
-def _build(rows, env, size, kind, profile, option):
+def _build(rows, env, size, kind, profile, option, *, seats=4, kitchen_route=True):
     d = Drawing(rows, env, size, kind, profile)
     W, H, a, t, door = size
     low, high, sd, nd, hall = option
@@ -237,10 +246,12 @@ def _build(rows, env, size, kind, profile, option):
                 if not room.boundary.covers(LineString([(l+100, u), (l+200+d.plan["entrance"], u)])):
                     raise ValueError("Door off façade")
                 d.hinged(i, 0, l+100, u, -1)
-            d.hinged(i, hall, l+max(60, min(140, (r-l-door-100)//2)), edge-t if is_top else edge,
-                     1 if is_top else -1)
+            narrow = profile and profile.get("edge") == "south" and not room.equals(room.envelope)
+            if role != "kitchen" or (kitchen_route and not narrow):
+                d.hinged(i, hall, l+max(60, min(140, (r-l-door-100)//2)), edge-t if is_top else edge,
+                         1 if is_top else -1)
             if role not in ("storage", "entry", "bath", "wc"):
-                runs = _edges(room) if is_top else [(l, r, 0)]
+                runs = _edges(room, is_top)
                 if entry:
                     runs = [(max(x, l+350+d.plan["entrance"]), end, z) for x, end, z in runs if z == u]
                 if not runs:
@@ -250,18 +261,34 @@ def _build(rows, env, size, kind, profile, option):
                 if span < 620:
                     raise ValueError("No window run")
                 start = (x+end-span)//2
-                d.window(i, [start, z, start+span, z+a])
+                d.window(i, [start, z, start+span, z+a] if is_top else [start, z-a, start+span, z])
             height = int(min(e[2] for e in _edges(room))) if is_top else u
-            _equip(d, role, i, l, r, y, height, is_top)
-    return d.finish()
+            bottom = y if is_top else max(e[2] for e in _edges(room, False))
+            if role == "living" and not room.equals(room.envelope):
+                # Use a full-depth wing for the lounge rather than aligning
+                # the coffee table on the short edge inside the recess.
+                spans = [(end-start, start, end, z) for start, end, z in runs
+                         if end-start >= 2100 and height-z >= 2160]
+                if not spans:
+                    raise ValueError("No continuous bay for the lounge")
+                _, l, r, bottom = max(spans)
+            _equip(d, role, i, l, r, bottom, height, is_top, pan=PAN_DEPTH if profile or kind == "villa" else 665)
+    plan = d.finish()
+    if profile or kind == "villa":
+        from furnishing import improve, wall_fridge
+        plan["dining_seats"] = seats
+        improve(plan)
+        if not any(o["kind"] == "fridge" for o in plan["objects"]):
+            wall_fridge(plan, next(c for c in plan["cells"] if c["role"] == "kitchen"))
+    return plan
 
 
-def bands(rows, env, size, kind, profile):
+def bands(rows, env, size, kind, profile, *, seats=4):
     """At most 24 candidate constructions before independent geometry checks."""
     for index, option in enumerate(_options(rows, size, profile, kind == "office")):
         if index >= 24:
             break
         try:
-            yield _build(rows, env, size, kind, profile, option)
+            yield _build(rows, env, size, kind, profile, option, seats=seats, kitchen_route=not profile or not index % 2)
         except ValueError:
             continue

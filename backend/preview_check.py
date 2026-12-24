@@ -419,6 +419,46 @@ def replay_coordination(plan, rules):
     return draft, result
 
 
+def verify_habitat(mode, plans_checked, adjusted):
+    """Small synthetic exercises in addition to the existing 16-case preflight."""
+    from architecture_brief import interpret
+    from architecture_engine import evaluate
+    from plan_quality import audit
+    from plan_revision import revise
+    from plan_circulation import links
+
+    def proposals(file):
+        text = (Path(__file__).parent / "tests" / file).read_text(encoding="utf-8")
+        data = interpret(text)
+        result, plans = evaluate(text, data["rooms"], data["envelope"], balanced=mode == "balanced")
+        if not result["feasible"] or not plans:
+            raise RuntimeError("Missing residential proposal")
+        return text, plans
+
+    _, villas = proposals("villa_p10.txt")
+    if (len(villas) != 3 or len(set(map(links, villas))) != 3 or
+            any(not p["courtyard"] or any(o["box"][0] == 0 or o["box"][2] == 12000
+                                          for o in p["openings"] if o["kind"] != "open") for p in villas)):
+        raise RuntimeError("Courtyard access or party wall")
+    text, studios = proposals("studio.txt")
+    source = studios[0]
+    for i, instruction in enumerate(("Transfère 0,10 m² de la cuisine au séjour",
+                                     "Agrandis-le encore de 0,05 m²"), 1):
+        body = dict(lang="fr", instruction=instruction, lock_envelope=True, protect_initial=True,
+                    protected_minima={}, locked_rooms=[4] if i == 1 else [])
+        report, revised = revise(source, "a"*64, text, body)
+        if (not report["token"] or not revised or revised[0]["revision"]["locked_rooms"] != [4]
+                or revised[0]["revision"]["number"] != i or revised[0]["cells"][3] != studios[0]["cells"][3]
+                or any(e["severity"] == "critical" for e in audit(revised[0]))):
+            raise RuntimeError("Conversational revision or lock")
+        source = revised[0]
+    area_delta = source["cells"][1]["area_mm2"] - studios[0]["cells"][1]["area_mm2"]
+    if abs(area_delta - 150000) > 5000 or not adjusted or plans_checked != 39:
+        raise RuntimeError("Residential study verification")
+    log.info("SMK220 mode=%s studied=%d privacy_moves=%d patio=3 routes=3 blind_sides=2 "
+             "turns=2 protected=1 delta_mm2=%d write=none", mode, plans_checked, adjusted, area_delta)
+
+
 def verify_circulation(*, coordination=False):
     """Synthetic cases only. Keep unavailable trios separate from deliberate refusals."""
     import json
@@ -434,6 +474,7 @@ def verify_circulation(*, coordination=False):
     for mode in ("standard", "balanced"):
         trios = distinct = refusals = missing = 0
         repaired = tested = limited = galleries = 0
+        studied = adjusted = 0
         for expected, text, width, depth in cases:
             parsed = analyse(text, "fr")
             env = dict(width=width, depth=depth, wall=.25, partition=.1, min_door=.8)
@@ -454,12 +495,22 @@ def verify_circulation(*, coordination=False):
                 raise RuntimeError("Unexpected apartment series")
             if coordination and not trios:
                 from architecture_brief import interpret
-                _, proof = replay_coordination(plans[0], interpret(text)["program"]["requirements"])
+                # This fixture needs the bed to obstruct its original doorway.
+                # A privacy move may have already freed it. Check the displaced
+                # pair on those plans too, without requiring an artificial dead end.
+                fixture = next(p for p in plans if not p["coordination"].get("privacy_adjustment"))
+                rules = interpret(text)["program"]["requirements"]
+                from architectural_coordinator import coordinate
+                for option in plans:
+                    if option["coordination"].get("privacy_adjustment"):
+                        repaired_pair = coordinate(joint_obstacle(option, "bedroom"), rules)
+                        if not repaired_pair.plan or not repaired_pair.analysis["checked"]:
+                            raise RuntimeError("Unverified shifted bedroom")
+                _, proof = replay_coordination(fixture, rules)
                 log.info("SMK218 mode=%s fixture=rollback attempts=%d rollbacks=%d solutions=%d checked=yes write=none",
                          mode, proof.analysis["attempts"], proof.analysis["rollbacks"], proof.analysis["solutions"])
-                from architectural_coordinator import coordinate
                 for role in ("bath", "bedroom"):
-                    result = coordinate(joint_obstacle(plans[0], role), interpret(text)["program"]["requirements"])
+                    result = coordinate(joint_obstacle(fixture, role), rules)
                     if not result.plan or not result.analysis["checked"] or not any(
                             e["action"] == "COMMIT" and e.get("method") == "JOINT"
                             and len(e["object_indices"]) == 2 for e in result.analysis["events"]):
@@ -478,6 +529,15 @@ def verify_circulation(*, coordination=False):
                     if not journal["checked"] or any(t["severity"] == "CRITICAL" and t["status"] != "RESOLVED"
                                                     for t in journal["tickets"]):
                         raise RuntimeError("Unchecked repair")
+                    study = plan["comfort_study"]
+                    if not study["daylight"] or not study["through_air"] or study["version"] != 1:
+                        raise RuntimeError("Comfort study incomplete")
+                    studied += 1
+                    if move := journal.get("privacy_adjustment"):
+                        if (not move["checked"] or move["revision"] != journal["model_revision"]
+                                or len(move["after"]) >= len(move["before"]) or move["after"] != study["exposed"]):
+                            raise RuntimeError("Door not verified")
+                        adjusted += 1
                     repaired += sum(t["status"] == "RESOLVED" for t in journal["tickets"])
                     # Exercise the first trio and every new gallery variant in both formats.
                     gallery = plan.get("distribution") == "service_gallery"
@@ -503,6 +563,7 @@ def verify_circulation(*, coordination=False):
         if coordination:
             if missing or not repaired or galleries != 3 or tested != 12 or refusals != 3:
                 raise RuntimeError("Missing diagnosis or trace")
+            verify_habitat(mode, studied, adjusted)
             log.info("SMK219 mode=%s gallery=%d cases=%d trios=%d distinct=%d refusals=%d limited=%d resolved=%d exports=%d write=none",
                      mode, galleries, len(cases), trios, distinct, refusals, limited, repaired, tested)
         if not trios or distinct != trios or missing:
@@ -1072,6 +1133,7 @@ async def run(app):
             # Pure synthetic inputs. No accounts, project reads or writes.
             await asyncio.to_thread(verify_circulation, coordination=True)
             log.info("SMK219 complete=both write=none")
+            log.info("SMK220 complete=both write=none")
             return
         await verify(app)
     except Exception as error:

@@ -304,3 +304,46 @@ test("a proposed conversion must identify the prior room and preserve locked ide
   await click("revision-compare");
   expect(find("revision-ifc")).toBeNull();
 });
+
+test("clarification replies are rechecked, editable and never grant approval", async()=>{
+  await protectedRevision();
+  await change("revision-instruction","Agrandis la chambre");
+  const prompt = clarification=>({feasible:false,token:null,variants:[],issues:[],clarification});
+  const room = prompt({key:"room_0",question:"Quelle pièce ?",choices:[{value:"2",label:"Chambre 1"}]});
+  const amount = prompt({key:"delta_0",question:"Combien ?",choices:[]});
+  await response("revision-propose",room);
+  expect(find("revision-confirm")).toBeNull();
+  await response("revision-answer-room_0-2",amount);
+  expect(api.post.mock.calls.at(-1)[1].answers).toEqual({room_0:"2"});
+  await response("revision-back",room);
+  expect(api.post.mock.calls.at(-1)[1].answers).toBeUndefined();
+  await response("revision-answer-room_0-2",amount);
+  await change("revision-answer-amount","0");
+  expect(find("revision-answer-submit").disabled).toBe(true);
+  await change("revision-answer-amount","0,05");
+  await response("revision-answer-submit",report);
+  expect(api.post.mock.calls.at(-1)[1].answers).toEqual({room_0:"2",delta_0:"0.05"});
+  expect(find("revision-turns").textContent).toContain("Chambre 1");
+  expect(find("revision-confirm").checked).toBe(false);
+  expect(find("revision-preview").disabled).toBe(true);
+  await click("revision-confirm");
+  await response("revision-back",amount);
+  expect(find("revision-confirm")).toBeNull();
+  await change("revision-instruction","Autre demande");
+  expect(find("revision-turns")).toBeNull();
+  expect(find("revision-clarification")).toBeNull();
+});
+
+test("a saved follow-up keeps its referent and authorisation is never reused on edit",async()=>{
+  await protectedRevision("en",{revision:{number:1,instruction:"Add a wardrobe",focus_room:2,locked_rooms:[],lock_envelope:true}});
+  expect(find("revision-context").textContent).toContain("Current room · Chambre 1");
+  await click("revision-follow-up");
+  expect(find("revision-instruction").value).toBe("Increase this room");
+  expect(find("revision-release").checked).toBe(false);
+  await click("revision-release");
+  await response("revision-propose",report);
+  expect(api.post.mock.calls.at(-1)[1].release_protections).toBe(true);
+  await change("revision-instruction","Lock the room");
+  expect(find("revision-release").checked).toBe(false);
+  expect(find("revision-report")).toBeNull();
+});

@@ -392,6 +392,11 @@ async def render_plan(plan, project, fmt, lang):
 
 
 class Revision(Input):
+    # No browser coordinates. An answer must match an actual unresolved
+    # choice on the saved drawing. It is replayed before approval and export.
+    answers: dict[Annotated[str, Field(pattern=r"^(room|giver|delta|garden)_[0-7]$")],
+                  Annotated[str, Field(strict=True, min_length=1, max_length=12)]] = Field(default_factory=dict, max_length=12)
+    release_protections: bool = Field(default=False, strict=True)
     protected_minima: dict[Annotated[int, Field(ge=1, le=30)],
                            Annotated[float, Field(strict=True, gt=0, le=10000)]] = Field(default_factory=dict, max_length=30)
     protect_initial: bool = Field(default=False, strict=True)

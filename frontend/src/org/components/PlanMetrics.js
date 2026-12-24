@@ -1,3 +1,4 @@
+import { HabitatQuality } from "./HabitatQuality";
 import { formatArea } from "./StudioPlan";
 
 const border = {borderColor:"var(--org-border)"};
@@ -18,6 +19,7 @@ export function PlanMetrics({variants, index, fr, testId="design-metrics"}) {
     {maximumFractionDigits:1}) : "—";
   const emphasis = i=>i===index ? {color:"var(--org-accent)",fontWeight:600} : undefined;
   return <div data-testid={testId} className="min-w-0 space-y-2">
+    <HabitatQuality variants={variants} index={index} fr={fr}/>
     <div className="overflow-x-auto">
       <table className="w-full text-right text-xs tabular-nums sm:text-sm">
         <caption className="pb-2 text-left font-semibold">

@@ -4,7 +4,7 @@ One private wing receives the perimeter bedrooms. An L-shaped indoor gallery
 connects the entry, sanitary block and bedrooms, so no room relies on crossing
 the unroofed patio. The living room is measured as the exact remainder.
 """
-from itertools import permutations
+from itertools import islice, permutations
 from math import sqrt
 
 from shapely import box, union_all
@@ -67,6 +67,7 @@ def _options(rows, size):
                 continue
             if any(min(end, y)-max(start, foot) < door+220 for _, start, end in spans):
                 continue
+            profiles = []
             for ratio in (1, .92, 1.11, 1.24, .8):
                 pw = round(sqrt(target["patio"]*scale)*ratio)
                 ph = round(target["patio"]*scale/pw)
@@ -78,17 +79,20 @@ def _options(rows, size):
                 kitchen_y = arm-round(target["kitchen"]*scale/left)
                 if kitchen_y < 1550 or kitchen_y > arm-1800:
                     continue
-                # Explore genuinely different positions for the entrance
-                # and sanitary rooms while keeping the same patio and gallery.
-                for upper in (service, service[::-1], service[1:]+service[:1]):
-                    yield (spans, upper, west, y, foot, arm, width, left, bottom, kitchen_y)
+                profiles.append((left, bottom, kitchen_y))
+            if profiles:
+                # Explore several patio aspect ratios with the same outdoor
+                # area before varying bedroom order. Try the square again
+                # when an elongated patio leaves no room to dine.
+                orders = (service, service[::-1], service[1:]+service[:1])
+                for shift in range(len(profiles)):
+                    for i, upper in enumerate(orders):
+                        shape = profiles[(i+shift) % len(profiles)]
+                        yield (spans, upper, west, y, foot, arm, width, *shape)
                 break
-            else:
-                continue
-            break
 
 
-def _build(rows, env, size, option, seats):
+def _build(rows, env, size, option, seats, *, access, blind):
     d = Drawing(rows, env, size, "patio")
     W, H, a, t, door = size
     spans, service, west, y, foot, arm, width, left, bottom, kitchen_y = option
@@ -111,7 +115,12 @@ def _build(rows, env, size, option, seats):
         d.item(i, "bed", east-2000, edge, 1950, 1400)
         d.item(i, "wardrobe", x+t+90, low if not index else high-570, 1330, 570)
         start_window = high-1320 if not index else low+120
-        d.window(i, [east, start_window, W, start_window+1200])
+        if blind and len(blind) == 2 and len(spans) == 2:
+            # Both side walls closed. Each end bedroom can face its gable.
+            low_edge = north if index else 0
+            d.window(i, [east-1600, low_edge, east-400, low_edge+a])
+        else:
+            d.window(i, [east, start_window, W, start_window+1200])
 
     for index, (row, start, end) in enumerate(_runs(service, west, t)):
         i = row["number"]
@@ -141,19 +150,28 @@ def _build(rows, env, size, option, seats):
     rim = box(l, b, x-width, elbow)
     d.room(patio, rim.buffer(-a, join_style="mitre"))
     clear = min(1800, (x-width-l-2*a-500)//2)
-    d.sliding(lounge, patio, l+a+180, b, a, clear)
+    if access in ("living", "both"):
+        d.sliding(lounge, patio, l+a+180, b, a, clear)
+    else:
+        d.window(lounge, [l+a+180, b, l+a+180+clear, b+a], to=patio)
     # Daylight reaches the gallery and kitchen through actual cuts in the
     # courtyard walls. These are internal links, never street-facing windows.
     bay = min(2200, x-width-l-2*a-500)
     mid = (l+x-width)//2
-    d.window(hall, [mid-bay//2, elbow-a, mid-bay//2+bay, elbow], to=patio)
+    if access in ("gallery", "both"):
+        d.sliding(hall, patio, l+a+180, elbow-a, a, clear)
+    else:
+        d.window(hall, [mid-bay//2, elbow-a, mid-bay//2+bay, elbow], to=patio)
     bay = min(1900, elbow-a-max(ky, b+a)-470)
     if bay >= 720:
         d.window(k, [l, elbow-a-bay-210, l+a, elbow-a-210], to=patio)
     kitchen = box(a, ky, l, elbow)
     d.room(k, kitchen)
     d.item(k, "counter", a, ky+150, 600, min(3900, elbow-ky-300))
-    d.window(k, [0, ky+310, a, ky+1480])
+    if not blind:
+        d.window(k, [0, ky+310, a, ky+1480])
+    elif bay < 720:
+        raise ValueError("No verified kitchen bay to courtyard")
     living = box(a, a, x, top).difference(union_all([rim, kitchen, gallery]))
     d.room(lounge, living)
     d.item(lounge, "sofa", x-2850, a+150, 2300, 810)
@@ -169,9 +187,18 @@ def _build(rows, env, size, option, seats):
     return plan
 
 
-def courtyards(rows, env, size, *, seats=4):
-    for option in _options(rows, size):
-        try:
-            yield _build(rows, env, size, option, seats)
-        except ValueError:
-            continue
+def courtyards(rows, env, size, *, seats=4, blind=()):
+    """Vary access to the patio itself as well as the service frontage.
+
+    Cycle access patterns across different room layouts before trying fallbacks.
+    Do not count copies of the same allocation as distinct distributions.
+    """
+    options = list(islice(_options(rows, size), 6))
+    alternatives = ("living", "gallery", "both")
+    for offset in range(3):
+        for index, option in enumerate(options):
+            access = alternatives[(index+offset) % 3]
+            try:
+                yield _build(rows, env, size, option, seats, access=access, blind=blind)
+            except ValueError:
+                continue

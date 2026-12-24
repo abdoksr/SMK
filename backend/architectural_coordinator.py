@@ -147,7 +147,7 @@ def _effort(before, after):
 
 def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(),
                via_living=False, apartment=True, budget=None, propose=proposals, observer=None,
-               check_only=False):
+               check_only=False, optimise_privacy=False):
     """Find a fully valid revision, preserving the parent on every failed edge.
 
     A proposal must remove at least one original conflict and introduce no
@@ -349,6 +349,28 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                     "Choix après contrôle de l’usage, des alertes et du nombre d’éléments modifiés. "
                     "Programme et emprise conservés.",
                     "Selected by usability, findings and number of changes. Brief and footprint preserved.")
+            # Only newly generated apartments may receive a comfort adjustment.
+            # The P8 winner remains untouched on a failed or interrupted trial.
+            if (optimise_privacy and not check_only and not locks and not fixed_openings
+                    and not via_living and not report["budget_exhausted"] and monotonic() < deadline):
+                from habitat_quality import improvements
+                from plan_circulation import walkable
+                for trial, decision in improvements(chosen, tr, deadline):
+                    if monotonic() >= deadline:
+                        break
+                    if contract(trial) != contract(chosen):
+                        continue
+                    try:
+                        observed, verified = _analyse(trial, rules, lang, apartment, via_living)
+                        if (_blocking(observed) or not {_key(e) for e in observed} <= {_key(e) for e in findings}
+                                or walkable(chosen) != walkable(trial)):
+                            continue
+                    except _ERRORS:
+                        continue
+                    report["privacy_adjustment"] = dict(decision, previous_revision=_revision(chosen),
+                                                        revision=_revision(trial), checked=True)
+                    chosen, findings, checked = trial, observed, verified
+                    break
             report.update(checked=True, outcome="REPAIRED" if path else "VALID", model_revision=_revision(chosen))
             for finding in findings:
                 tickets.append(_ticket(finding, len(tickets)+1, "HUMAN_REVIEW_REQUIRED"))
@@ -389,7 +411,7 @@ def assemble(drawing, rules, lang, seats, *, apartment, via_living=False, budget
         draft.update(dining_seats=seats)
         improve(draft)
     return coordinate(draft, rules, lang, apartment=apartment, via_living=via_living,
-                      budget=budget, observer=observer)
+                      budget=budget, observer=observer, optimise_privacy=apartment and budget is None)
 
 
 def selection(candidates, balanced, apartment, rejected, lang):

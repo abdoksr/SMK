@@ -12,6 +12,37 @@ const border = {borderColor:"var(--org-border)"};
 const field = {...border,background:"var(--surface)",color:"var(--ink)"};
 const muted = {color:"var(--ink-muted)"};
 
+// A reply always recomputes a proposal. It cannot confirm, save or export.
+function ClarifyRevision({question, reply, busy, fr}) {
+  const [amount, setAmount] = useState("");
+  const value = amount.trim().replace(",",".");
+  const valid = /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && Number(value)>0;
+  return <fieldset className="min-w-0 space-y-2" data-testid="revision-clarification">
+    <legend className="font-medium">{question.question}</legend>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {question.choices.map(option=><GhostBtn key={option.value} disabled={busy}
+        testId={"revision-answer-"+question.key+"-"+option.value} onClick={()=>reply(option)}>
+        <span className="min-w-0 break-words">{option.label}</span>
+      </GhostBtn>)}
+      {question.key.startsWith("delta_") && <>
+        <label className="inline-flex min-w-0 items-center gap-1">
+          <input className="w-28 rounded-lg border px-2 py-2" data-testid="revision-answer-amount"
+            style={field} inputMode="decimal" autoComplete="off" maxLength={6}
+            aria-label={fr ? "Variation en m²" : "Area change in m²"} value={amount}
+            onChange={e=>setAmount(e.target.value)} disabled={busy}/> m²
+        </label>
+        <GhostBtn testId="revision-answer-submit" disabled={busy || !valid}
+          onClick={()=>reply({value,label:amount.trim()+" m²"})}>
+          {fr ? "Vérifier cette réponse" : "Check this answer"}
+        </GhostBtn>
+      </>}
+    </div>
+    {question.key.startsWith("delta_") && <p className="text-xs" style={muted}>
+      {fr ? "Saisissez une valeur positive à deux décimales maximum." : "Enter a positive value with up to two decimals."}
+    </p>}
+  </fieldset>;
+}
+
 // Compare the same numbered spaces in both plans, even when their display order changes.
 function Changes({ source, variant, fr }) {
   const tr = (a,b) => fr ? a : b;
@@ -86,6 +117,19 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
   const [before, showBefore] = useState(false);
   const [child, setChild] = useState(null);
   const [warning, warn] = useState("");
+  const [turns, setTurns] = useState([]);
+  const [release, setRelease] = useState(false);
+  const generation = useRef(0);
+  const prior = source.revision;
+  const focus = source.cells.find(c=>c.number===prior?.focus_room);
+  const weakened = [
+    ...source.cells.filter(c=>prior?.locked_rooms?.includes(c.number) && !locked.includes(c.number)).map(c=>c.name),
+    prior?.lock_envelope && !envelope && tr("Façades","Façades"),
+    prior?.protect_initial && !protect && tr("Surfaces initiales","Original areas"),
+    ...source.cells.filter(c=>(protected_minima[c.number]||0)<prior?.protected_minima?.[c.number])
+      .map(c=>tr("Minimum de ","Minimum for ")+c.name),
+  ].filter(Boolean);
+  const answers = list => Object.fromEntries(list.map(t=>[t.key,t.value]));
   const input = useRef(null);
   useEffect(() => { input.current?.focus(); }, []);
   const variant = report?.variants?.[index];
@@ -96,6 +140,8 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       Number.isFinite(c.requested) && Number.isFinite(c.area));
   const request = {source_id:sourceId, instruction:direct ? offsets : command.trim(), locked_rooms:locked,
     lock_envelope:envelope, lang,
+    ...(turns.length ? {answers:answers(turns)} : {}),
+    ...(weakened.length && release ? {release_protections:true} : {}),
     ...(supportsPolicy ? {protect_initial:protect,protected_minima} : {})};
   const needsTradeoffs = !!variant?.tradeoffs?.length;
   const accepted = ready && approved && (!needsTradeoffs || tradeoffsAccepted) && !invalid.length ?
@@ -136,26 +182,40 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     clearPreview(); setReport(null); setIndex(0); approve(false); acceptTradeoffs(false);
   }
   function change(fn) {
+    generation.current++;
+    setTurns([]); setRelease(false);
     reset(); onDirty(true); fn();
   }
-  function propose() {
+  function propose(next=turns) {
     if (!request.instruction || busy || invalid.length) return;
     run(async () => {
       reset();
-      const {data} = await api.post(path+"/revision/propose",request);
+      const seq = ++generation.current;
+      const payload = {...request};
+      if (next.length) payload.answers=answers(next);
+      else delete payload.answers;
+      setTurns(next);
+      const {data} = await api.post(path+"/revision/propose",payload);
+      if (generation.current!==seq) return;
       setReport(data);
     });
+  }
+  function reply(option) {
+    const question = report.clarification;
+    propose([...turns,{key:question.key,question:question.question,...option}]);
   }
   function checkPreview() {
     if (!accepted || busy) return;
     run(async () => {
       let data;
+      const seq=generation.current;
       try {
         ({data} = await api.post(path+"/revision/preview",accepted));
       } catch (error) {
-        if ([409,422].includes(error.response?.status)) reset();
+        if (seq===generation.current && [409,422].includes(error.response?.status)) reset();
         throw error;
       }
+      if (seq!==generation.current) return;
       if (!matchesPreview(data, source, variant) || data.id!==variant.id ||
           data.revision?.parent_id!==sourceId || data.revision.instruction!==request.instruction ||
           JSON.stringify(data.revision.tradeoffs || [])!==JSON.stringify(variant.tradeoffs || [])) {
@@ -188,7 +248,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       {" · "}{formatArea(source.area,fr)} m². {tr("Chaque modification enregistrée crée une nouvelle version. La source reste intacte.",
         "Each saved change creates a new version. The source stays intact.")}</p>
     {graphical && <>
-      <GhostBtn testId="direct-toggle" onClick={()=>{ reset(); setDirect(!direct); }}>
+      <GhostBtn testId="direct-toggle" onClick={()=>change(()=>setDirect(!direct))}>
         {direct ? tr("Revenir aux consignes","Return to instructions") : tr("Déplacer sur le plan","Move on plan")}
       </GhostBtn>
       <div hidden={!direct}>
@@ -196,6 +256,10 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       </div>
     </>}
     {!direct && <>
+    {prior?.instruction && <p className="break-words text-xs" style={muted} data-testid="revision-context">
+      {tr("Dernière demande · ","Last request · ")}{prior.instruction}
+      {focus && <span className="block font-medium">{tr("Pièce de référence · ","Current room · ")}{focus.name}</span>}
+    </p>}
     <label className="block space-y-1">
       <span>{tr("Quelle modification souhaitez-vous ?","What would you like to change?")}</span>
       <textarea ref={input} className="w-full min-w-0 rounded-lg border px-3 py-2" rows={2}
@@ -208,13 +272,17 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       {source.extended ? tr(
         "Vérifiez le changement d’usage ou de position proposé. Pour redimensionner les pièces, reprenez le programme.",
         "Check the proposed room use or relocation. To resize rooms, edit the brief.") :
-        tr("Pour combiner des demandes, utilisez « puis » et répétez le nom exact des pièces.",
-        "Use “then” to combine requests and repeat the exact room names.")}
+        tr("Utilisez « puis » pour enchaîner les demandes. Exemple · Transfère 0,10 m² de la cuisine au séjour.",
+        "Join requests with “then”. Example · Transfer 0.10 sqm from the kitchen to the living room.")}
     </p>}
     {supportsPolicy && kitchen && <p className="text-xs" style={muted}>{tr(
       "Si la cuisine doit donner sur le jardin, précisez le côté du jardin. Les réseaux restent à étudier.",
       "For a garden-facing kitchen, specify the garden side. Services still need review.")}</p>}
     <div className="flex min-w-0 flex-wrap gap-2 text-xs">
+      {focus && !source.extended && !locked.includes(focus.number) && <GhostBtn testId="revision-follow-up"
+        onClick={()=>change(()=>setCommand(tr("Agrandis cette pièce","Increase this room")))}>
+        <span className="min-w-0 break-words">{tr("Agrandir · ","Increase · ")}{focus.name}</span>
+      </GhostBtn>}
       {suggested.map((s,i)=><GhostBtn key={s} testId={"revision-advanced-"+i}
         onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
       {examples.map((s,i)=><GhostBtn key={i} testId={"revision-example-"+i}
@@ -243,14 +311,34 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     </fieldset>
     {supportsPolicy && <RevisionAreas {...{source,fr,protect,minima,invalid}}
       setProtect={next=>change(()=>setProtect(next))} setMinima={next=>change(()=>setMinima(next))}/>}
-    <PrimaryBtn testId="revision-propose" disabled={busy || !request.instruction || !!invalid.length} onClick={propose}>
+    {!!weakened.length && <div className="space-y-1">
+      <label className="flex items-start gap-2">
+        <input type="checkbox" checked={release} data-testid="revision-release"
+          onChange={e=>change(()=>setRelease(e.target.checked))}/>
+        <span className="min-w-0 break-words">{tr("J’autorise la levée des protections indiquées · ",
+          "I authorise releasing these protections · ")}{weakened.join(", ")}</span>
+      </label>
+      {!release && <p className="text-xs" style={muted}>{tr(
+        "Sans cet accord, les protections enregistrées restent en vigueur.",
+        "Until you agree, previously saved protections remain in force.")}</p>}
+    </div>}
+    {!!turns.length && <div className="space-y-2 break-words text-xs" data-testid="revision-turns">
+      {turns.map(t=><p key={t.key}>{t.question} <strong>{t.label}</strong></p>)}
+      <GhostBtn testId="revision-back" disabled={busy} onClick={()=>propose(turns.slice(0,-1))}>
+        {tr("Modifier la dernière réponse","Change the last answer")}
+      </GhostBtn>
+    </div>}
+    <PrimaryBtn testId="revision-propose" disabled={busy || !request.instruction || !!invalid.length} onClick={()=>propose()}>
       {tr("Vérifier la modification","Check the change")}
     </PrimaryBtn>
     {warning && <p role="alert" style={{color:"var(--danger)"}}>{warning}</p>}
     {report && <div data-testid="revision-report" className="min-w-0 space-y-3 rounded-lg border p-3" style={border}>
-      <h4 role="status" className="font-semibold">{ready ? tr("Comparer avant de tracer","Compare before drawing") :
+      <h4 role="status" className="font-semibold">{report.clarification ?
+        tr("Une précision avant de continuer","One detail before continuing") : ready ? tr("Comparer avant de tracer","Compare before drawing") :
         tr("Modification bloquée. L’étude est conservée.","Change blocked. Your study is preserved.")}</h4>
-      <Issues items={report.issues} fr={fr}/>
+      {report.clarification ?
+        <ClarifyRevision key={report.clarification.key} question={report.clarification} {...{reply,busy,fr}}/> :
+        <Issues items={report.issues} fr={fr}/>}
       {!!report.variants?.length && <fieldset className="flex min-w-0 flex-wrap gap-2">
         <legend className="sr-only">{tr("Variantes","Options")}</legend>
         {report.variants.map((v,i)=><label key={v.id} className="flex items-center gap-2 rounded-lg border px-3 py-2"

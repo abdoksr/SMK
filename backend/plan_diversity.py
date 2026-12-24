@@ -219,12 +219,19 @@ def select(plans, balanced, *, apartment=False):
 
     networks = [plan_circulation.walkable(p) for p in ordered] if apartment else []
 
+    from habitat_quality import preference
+    # Never trade an accepted route, a hard constraint or P6/P7 diversity
+    # for predicted comfort. Standard keeps its original area-based order.
+    profiles = ([preference(p["comfort_study"]) for p in ordered]
+                if balanced and all(p.get("comfort_study") for p in ordered) else [])
+
     def rank(trio):
         distances = [gaps[pair] for pair in combinations(trio, 2)]
         return (
             -sum(len(ordered[i]["issues"]) for i in trio),
             separation(distances),
             plan_circulation.contrast([networks[i] for i in trio]) if networks else (),
+            tuple(map(sum, zip(*(profiles[i] for i in trio)))) if profiles else (),
             sum(quality(ordered[i]) for i in trio),
         )
 

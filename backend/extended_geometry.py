@@ -6,7 +6,7 @@ across unbroken walls. No modelling operation changes an input project.
 """
 from math import cos, radians, sin
 
-from shapely import Polygon, box, get_parts, union_all
+from shapely import LineString, Polygon, box, get_parts, union_all
 
 from plan_changes import _polygon, _refresh
 from plan_geometry import opening
@@ -33,7 +33,11 @@ def envelope_shapes(plan):
         left = {"east": w-x, "west": 0, "center": (w-x)//2}[side]
         if side == "center" and left < 2*a+800:
             raise ValueError("Insufficient wing depth")
-        outer = outer.difference(box(left, h-y, left+x, h))
+        edge = profile.get("edge", "north")
+        if edge not in ("north", "south"):
+            raise ValueError("Invalid recess façade")
+        bottom = 0 if edge == "south" else h-y
+        outer = outer.difference(box(left, bottom, left+x, bottom+y))
     inside = outer.buffer(-a, join_style="mitre")
     if inside.geom_type != "Polygon" or not inside.is_valid or inside.is_empty:
         raise ValueError("Disconnected building")
@@ -48,6 +52,29 @@ def envelope_shapes(plan):
             raise ValueError("Courtyard not central or not wholly enclosed")
         inside = inside.difference(edged.difference(patio))
     return outer, inside
+
+
+def blind_side(plan, direction):
+    """Guard all faces with this outward normal, including recessed returns.
+
+    A party-wall request applies to street-facing openings with a positive
+    width. An indoor door or a window to an open courtyard is not such a cut.
+    Incomplete shell data must never serve as proof of a blind façade.
+    """
+    try:
+        outer, _ = envelope_shapes(plan)
+        edges = outer.boundary
+        for op in plan["openings"]:
+            if op["a"] and op["b"]:
+                continue
+            x, y, r, u = op["box"]
+            segment = {"west": ((x, y), (x, u)), "east": ((r, y), (r, u)),
+                       "south": ((x, y), (r, y)), "north": ((x, u), (r, u))}[direction]
+            if edges.intersection(LineString(segment)).length > 0:
+                return False
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _rectangles(shape):
@@ -134,7 +161,12 @@ class Drawing:
         self.ops.append(opening("door", i, j, bounds, clear, [point(hinge, base), *arc]))
         for low, high in ((offset, offset+50), (edge-50, edge)):
             self.g["doors"].append(outline(*point(low, axis), *point(high, axis+thickness)))
-        self.g["doors"].extend([[point(hinge, base), arc[-1]], arc])
+        leaf = [point(hinge, base), arc[-1]]
+        if self.plan.get("footprint") or self.plan.get("extended") == "villa":
+            # Stepped shells and villas use the full independent hinged-symbol audit.
+            leaf.extend([point(hinge+32*delta, base+sign*clear),
+                         point(hinge+32*delta, base), point(hinge, base)])
+        self.g["doors"].extend([leaf, arc])
 
     def sliding(self, i, j, offset, axis, thickness, clear):
         """Surface slider. Caller reserves a free panel length on the other half."""
@@ -200,9 +232,10 @@ class Drawing:
             left = {"east": self.w-nx, "west": 0, "center": (self.w-nx)//2}[profile["side"]]
             corner = left+nx if profile["side"] == "west" else left
             offset = -1 if profile["side"] == "west" else 1
+            south = profile.get("edge") == "south"
             self.plan["dimensions"].extend([
-                (0, left, left+nx, self.h-ny//4, self.h-ny),
-                (1, self.h-ny, self.h, corner+offset*nx//4, corner),
+                (0, left, left+nx, ny//4 if south else self.h-ny//4, ny if south else self.h-ny),
+                (1, 0 if south else self.h-ny, ny if south else self.h, corner+offset*nx//4, corner),
             ])
         self.plan["internal_area"] = inside.area/1e6
         outdoor = sum(c["area_mm2"] for c in self.cells.values() if c["role"] == "patio")

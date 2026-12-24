@@ -1,12 +1,11 @@
 """Bounded orthogonal families using the same review, audit and CAD model.
 
-Profiles describe a single north-facing recess, measured from the outside of
+Profiles describe a single north- or south-facing recess, measured from the outside of
 the overall enclosing rectangle. A patio is a separate open-air cell. No
 unmeasured recess, existing wall or storey is silently added to the design.
 """
 from collections import Counter
 
-from plan_quality import private_route
 from copy import deepcopy
 from decimal import Decimal
 from itertools import islice
@@ -15,8 +14,8 @@ import re
 from extended_bands import bands
 from extended_geometry import envelope_shapes
 from extended_patio import courtyards
-from plan_comparison import shortlist
-from plan_diversity import describe
+from plan_diversity import describe, select
+from plan_quality import private_route
 from plan_geometry import apartment, reflect
 from plan_solver import expand, layouts
 import studio_plan
@@ -24,7 +23,7 @@ import studio_plan
 _SHAPE = re.compile(r"\b(?:(?:forme|plan|maison|villa|logement|appartement|emprise|enveloppe) en ([lu])|([lu])[- ]shaped)\b")
 _RECESS = r"(?:retrait|decroche|encoche|notch)"
 _MEASURE = r"(\d{1,5}(?:[.,]\d{1,5})?)\s*(mm|cm|m)?"
-_CUT = re.compile(r"\b" + _RECESS + r"\s*(?:(nord[- ](?:est|ouest)|north[- ](?:east|west)|central|centre)\s*)?"
+_CUT = re.compile(r"\b" + _RECESS + r"\s*(?:((?:nord|sud)[- ](?:est|ouest)|(?:north|south)[- ](?:east|west)|(?:central|centre)(?: (?:nord|sud|north|south))?|(?:nord|sud|north|south))\s*)?"
                   r"(?:de|of|[:=])?\s*" + _MEASURE + r"\s*[×x*]\s*" + _MEASURE +
                   r"\b(?=[ \t]*(?:[.,;!?\n]|$))")
 _LABELS = {
@@ -51,11 +50,11 @@ def _profile(source):
     if not (ux or uy):
         raise ValueError("Missing unit")
     if shape == "U":
-        if corner and not corner.startswith("cent"):
+        if corner.endswith(("est", "ouest", "east", "west")):
             raise ValueError("U requires a central notch")
         side = "center"
     else:
-        if corner.startswith("cent"):
+        if corner and not corner.endswith(("est", "ouest", "east", "west")):
             raise ValueError("L requires a corner notch")
         side = "west" if corner.endswith(("ouest", "west")) else "east"
 
@@ -65,7 +64,10 @@ def _profile(source):
             raise ValueError("Fractional millimetres")
         return int(length)
 
-    return dict(shape=shape, side=side, notch_width_mm=mm(x, ux or uy), notch_depth_mm=mm(y, uy or ux))
+    profile = dict(shape=shape, side=side, notch_width_mm=mm(x, ux or uy), notch_depth_mm=mm(y, uy or ux))
+    if corner.startswith(("sud", "south")) or corner.endswith((" sud", " south")):
+        profile["edge"] = "south"
+    return profile
 
 
 def _rows(rooms):
@@ -79,11 +81,11 @@ def _rows(rooms):
     return rows
 
 
-def _generate(kind, rows, rooms, env, size, profile, lang, seats=4):
+def _generate(kind, rows, rooms, env, size, profile, lang, seats=4, blind=()):
     if kind == "patio":
-        yield from courtyards(rows, env, size, seats=seats)
+        yield from courtyards(rows, env, size, seats=seats, blind=blind)
     elif profile or kind == "office":
-        yield from bands(rows, env, size, kind, profile)
+        yield from bands(rows, env, size, kind, profile, seats=seats)
     elif studio_plan.eligible(rooms, env):
         for alternate in (False, True, "compact_bath", "wide_kitchen"):
             yield studio_plan.generate(rooms, env, lang, detailed=True, alternative=alternate)
@@ -93,20 +95,38 @@ def _generate(kind, rows, rooms, env, size, profile, lang, seats=4):
         if (1 <= counts["bedroom"] <= 4 and counts["wc"] <= 1 and
                 all(counts[r] == 1 for r in basic) and set(counts) <= basic | {"bedroom", "wc"}):
             for solution in layouts(rows, size):
-                yield apartment(rows, env, size, solution)
-        yield from bands(rows, env, size, kind, profile)
+                plan = apartment(rows, env, size, solution)
+                if kind == "villa":
+                    from furnishing import improve
+                    plan["dining_seats"] = seats
+                    improve(plan)
+                yield plan
+        yield from bands(rows, env, size, kind, profile, seats=seats)
 
 
 def _proposals(kind, rows, rooms, env, size, profile, lang, south, rules):
     from architecture_engine import _check
     side = [r for r in rules if r["kind"] in ("orientation", "no_opening") and r["direction"] in ("east", "west")]
     seats = next((r["seats"] for r in rules if r["kind"] == "dining"), 4)
-    for plan in _generate(kind, rows, rooms, env, size, profile, lang, seats):
+    blind = {r["direction"] for r in side if r["kind"] == "no_opening" and r["mandatory"]}
+    working = profile
+    east = False
+    if profile:
+        # Solve in entrance coordinates. The final model (including its
+        # exterior ring, dimensions and labels) must keep the input notch.
+        working = dict(profile)
+        if south:
+            working["edge"] = "north" if profile.get("edge") == "south" else "south"
+        if working.get("edge") == "south" and working["side"] == "west":
+            east = True
+            working["side"] = "east"
+    for plan in _generate(kind, rows, rooms, env, size, working, lang, seats, blind):
         plan.update(kind="architecture", version="2.8", engine_version="2.9", extended=kind)
         plan.setdefault("indoor_area", plan["area"])
         plan.setdefault("outdoor", 0)
         if profile:
-            # The cutout fixes the façade orientation.
+            reflect(plan, east=east, south=south)
+            plan["footprint"] = profile
             yield plan
         else:
             reflect(plan, south=south)
@@ -123,7 +143,7 @@ def _proposals(kind, rows, rooms, env, size, profile, lang, south, rules):
             yield plan
 
 
-def evaluate_extended(text, rooms, env, size, program, lang):
+def evaluate_extended(text, rooms, env, size, program, lang, *, balanced=True):
     """Called by architecture_engine after dimension checks, inside its worker."""
     from architecture_engine import MAX_TRIALS, _rank, checked_requirements, digest
 
@@ -154,8 +174,8 @@ def evaluate_extended(text, rooms, env, size, program, lang):
     except ValueError:
         return reject([problem("FOOTPRINT", tr("Retrait absent, ambigu ou incompatible avec l’enveloppe.",
                                                "Missing, ambiguous or incompatible notch."),
-                               tr("Préciser une forme en L ou en U et un seul retrait nord mesuré, par exemple « Retrait de 3 x 2 m ».",
-                                  "Specify L-shaped or U-shaped and one north notch, for example “Notch of 3 x 2 m”."))])
+                               tr("Préciser une forme en L ou en U et un seul retrait nord ou sud mesuré, par exemple « Retrait de 3 x 2 m ».",
+                                  "Specify L-shaped or U-shaped and one north or south notch, for example “Notch of 3 x 2 m”."))])
     patio = bool(re.search(r"\b(?:patio|courtyard|cour interieure)\b", source))
     interior = bool(re.search(r"\b(?:amenagement interieur|interior fit[- ]out)\b", source))
     office = program["building_type"] == "office" or any(r["role"] == "reception" for r in rows)
@@ -204,7 +224,7 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                 continue
             seen.add(signature)
             report["attempts"] += 1
-            if patio:
+            if patio or profile or (kind == "villa" and plan.get("furnishing")):
                 from coordination_checks import inspect_plan
                 errors, checks = inspect_plan(plan, rules, lang)
             else:
@@ -219,6 +239,10 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                 continue
             score, reasons = _rank(plan, tr)
             if patio:
+                direct = {c["name"] for c in plan["cells"] if any(
+                    o["kind"] == "door" and o["b"] == plan["courtyard"] and o["a"] == c["number"]
+                    for o in plan["openings"])}
+                reasons.append(tr("Accès au patio depuis ", "Courtyard access from ") + ", ".join(sorted(direct)))
                 reasons.append(tr(f"Patio à ciel ouvert {plan['outdoor']:.2f} m², hors surface intérieure.",
                                   f"Open courtyard {plan['outdoor']:.2f} m², excluded from indoor area."))
             if interior:
@@ -227,6 +251,8 @@ def evaluate_extended(text, rooms, env, size, program, lang):
             if profile:
                 corner = {"east": tr("nord-est", "north-east"), "west": tr("nord-ouest", "north-west"),
                           "center": tr("au nord, centré", "north, centred")}[profile["side"]]
+                if profile.get("edge") == "south":
+                    corner = corner.replace("nord", "sud").replace("north", "south")
                 reasons.append(tr("Retrait ", "Notch ")+corner+f" · {profile['notch_width_mm']} × {profile['notch_depth_mm']} mm")
             plan.update(issues=errors, requirements=checks, score=score, reasons=reasons, id=signature[:16])
             plans.append(plan)
@@ -248,10 +274,10 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                                             "No verified layout in the selected family."),
                                hints.get(kind, tr("Vérifier le dégagement, l’enveloppe et les surfaces.",
                                                   "Review corridor dimensions, footprint and room areas.")))])
-    plans = shortlist(plans)
+    plans = select(plans, balanced, apartment=bool(patio or profile))
     report.update(feasible=True, requirements=plans[0]["requirements"], token=digest([text, lang, rows, env, plans]))
     for p in plans:
-        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "extended",
+        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "comfort_study", "extended",
                                       "footprint", "courtyard", "indoor_area", "outdoor", "engine_version") if k in p}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
