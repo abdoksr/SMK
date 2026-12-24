@@ -25,15 +25,18 @@ export function Envelope({ envelope, fr }) {
 }
 
 // The preview and the exports share the same mm coordinates. Only the SVG Y axis is inverted.
-function StudioDrawing({ plan, fr, active }) {
+function StudioDrawing({ plan, fr, active, measured }) {
   const { geometry, cells } = plan;
+  const architecture = plan.kind === "architecture";
+  const title = architecture ? (fr ? "Esquisse, nord en haut" : "Sketch, north up") :
+    (fr ? "Esquisse du studio, nord en haut" : "Studio sketch, north up");
   const w = plan.width*1000, d = plan.depth*1000, u = Math.max(w,d)/35;
   const layers = [
     ["limits", "#8B735A", .9], ["fixtures", "#786553", 1], ["sanitary", "#446D68", 1],
     ["walls", "#3B3130", 1], ["partitions", "#3B3130", 1], ["windows", "#226862", 1.15], ["doors", wine, 1.2],
   ];
-  return <svg data-testid="studio-svg" className="w-full max-h-[30rem] rounded-lg bg-[#FDFBF7]"
-    role="img" aria-label={(fr ? "Esquisse du studio, nord en haut" : "Studio sketch, north up") +
+  return <svg data-testid={architecture ? "architecture-svg" : "studio-svg"} className={measured ? "w-full min-w-[52rem] rounded-lg bg-[#FDFBF7]" : "w-full max-h-[30rem] rounded-lg bg-[#FDFBF7]"}
+    role="img" aria-label={title +
       " · " + format(w,fr) + " × " + format(d,fr) + " mm"}
     viewBox={[-u*3.3,-u*3.3,w+u*6.3,d+u*4.4].join(" ")}>
     <g transform={"translate(0 " + d + ") scale(1 -1)"}>
@@ -52,7 +55,19 @@ function StudioDrawing({ plan, fr, active }) {
       })}
     </g>
     <g textAnchor="middle" fill={wine} fontSize={u*1.25} fontWeight="600">
-      {cells.map(c => <g key={c.number} transform={"translate(" + c.label[0] + " " + (d-c.label[1]) + ")"}>
+      {measured ? plan.dimensions.slice(2).map(([vertical,start,end,axis],i) => {
+        // Same dimension records as the CAD exporter, in model-space mm.
+        const mid = (start+end)/2, length = Math.abs(end-start), tick = u*.18;
+        const x = vertical ? axis : mid, y = d-(vertical ? mid : axis);
+        return <g data-layer="dimensions" key={i} transform={"translate("+x+" "+y+") rotate("+(vertical?-90:0)+")"}>
+          <g stroke={wine} strokeWidth={u*.035}>
+            <line x1={-length/2} x2={length/2}/>
+            {[-length/2,length/2].map(t => <line key={t} x1={t-tick} y1={tick} x2={t+tick} y2={-tick}/>)}
+          </g>
+          <text dominantBaseline="central" stroke="#FDFBF7" strokeWidth={u*.17} paintOrder="stroke"
+            fontSize={Math.min(u*.56, length/4)}>{format(length,fr)}</text>
+        </g>;
+      }) : cells.map(c => <g key={c.number} transform={"translate(" + c.label[0] + " " + (d-c.label[1]) + ")"}>
         <circle r={u} fill={active===c.number ? "#946234" : wine}/>
         <text dominantBaseline="central" fontSize={u} fill="#fff">{number(c.number)}</text>
       </g>)}
@@ -74,14 +89,26 @@ function StudioDrawing({ plan, fr, active }) {
 
 export default function StudioPlan({ plan, fr }) {
   const [active, focus] = useState(null);
+  const [measured, measure] = useState(false);
+  const architecture = plan.kind === "architecture";
   const tr = (a,b) => fr ? a : b;
   return <section data-testid="design-plan" className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4" style={border}>
     <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="font-semibold">{tr("Studio · Esquisse automatique", "Studio · Automatic sketch")}</h3>
+      <h3 className="font-semibold">{architecture ? tr("Esquisse préliminaire", "Preliminary sketch") :
+        tr("Studio · Esquisse automatique", "Studio · Automatic sketch")}</h3>
       <strong>{formatArea(plan.area,fr)} {tr("m² utiles","m² net")}</strong>
     </div>
     <div className="grid min-w-0 items-center gap-4 lg:grid-cols-[1.4fr_1fr]">
-      <StudioDrawing plan={plan} fr={fr} active={active}/>
+      <div className="min-w-0 space-y-2">
+        {architecture && plan.dimensions?.length > 2 && <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" data-testid="architecture-dimensions" checked={measured}
+            onChange={e => measure(e.target.checked)}/>
+          {tr("Afficher les cotes intérieures (mm)", "Show internal dimensions (mm)")}
+        </label>}
+        <div className="overflow-x-auto">
+          <StudioDrawing plan={plan} fr={fr} active={active} measured={measured}/>
+        </div>
+      </div>
       <table className="w-full table-fixed text-right text-xs tabular-nums sm:text-sm">
         <caption className="pb-2 text-left font-semibold">{tr("Surfaces utiles en m²","Net areas in m²")}</caption>
         <thead style={muted}><tr>
@@ -106,6 +133,10 @@ export default function StudioPlan({ plan, fr }) {
         </tr></tfoot>
       </table>
     </div>
+    {architecture ? <p className="text-xs" style={muted}>
+      {tr("Nord en haut. Les pointillés délimitent les usages sans cloison. Sélectionnez une pièce du tableau pour la repérer. Esquisse à vérifier par Khaoula, hors exécution.",
+        "North up. Dashed lines mark open areas. Select a room in the table to locate it. Subject to review by Khaoula. Not for construction.")}
+    </p> : <>
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       <li>{tr("Entrée nord","North entry")} · {format(plan.entrance,fr)} mm</li>
       <li>{tr("Porte de la salle d’eau","Bathroom door")} · {format(plan.door,fr)} mm</li>
@@ -115,5 +146,6 @@ export default function StudioPlan({ plan, fr }) {
       "Les pointillés séparent les usages sans cloison. L’esquisse suppose deux fenêtres hautes au nord et une porte coulissante pour la salle d’eau. Khaoula doit vérifier les passages, le site et les autres contraintes. Hors exécution.",
       "Dashed lines separate open areas. The sketch assumes two high windows to the north and a sliding bathroom door. Khaoula should check clearances, site conditions and remaining constraints. Not for construction."
     )}</p>
+    </>}
   </section>;
 }

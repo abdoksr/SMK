@@ -5,6 +5,7 @@ import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
 import ZoneDiagram, { families } from "./ZoneDiagram";
+import ArchitectureStudy, { dimensions, Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
 import { PrimaryBtn, GhostBtn } from "./kit";
 
@@ -50,6 +51,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [draft, set] = useState(initial);
   const [analysis, review] = useState(null);
   const [plan, show] = useState(null);
+  const [assessment, assess] = useState(null);
   const [accepted, accept] = useState(false);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -61,24 +63,30 @@ export default function DesignStudy({ id, tasks = [] }) {
   const { text, rooms, width, layout, grouped, studio } = draft;
   const studioPlan = plan?.kind === "studio";
   const adjusted = studioPlan && Number(plan.area)!==Number(plan.requested_area);
-  const needsConsent = adjusted && !accepted;
-  const needsAnalysis = studio && !analysis?.studio;
+  const architecture = draft.engine === "2.8";
+  const current = assessment?.lang === lang ? assessment : null;
+  const approved = current?.confirmed && validVariant(current.report,current.index);
+  const needsConsent = (adjusted && !accepted) || (architecture && !approved);
+  const needsAnalysis = (studio && !analysis?.studio) || (architecture && !analysis?.program);
   const count = rooms.reduce((n,r) => n+Number(r.count),0);
   const incomplete = !rooms.length || count > 30 || rooms.some(r => !r.name.trim() ||
     r.area == null || Number(r.area) <= 0 || Number(r.area)>10000 || !Number.isInteger(Number(r.count)) || Number(r.count)<1);
   const total = rooms.reduce((n,r) => n+Math.round(Number(r.area)*100)*Number(r.count),0)/100;
   const example = tr("Salon 24 m², cuisine 12 m², 2 chambres de 14 m² chacune, salle de bains 6 m². Prévoir un accès au jardin.",
     "Living room 24 m², kitchen 12 m², 2 bedrooms of 14 m² each, bathroom 6 m². Allow garden access.");
+  const studioExample = tr(
+    "Studio de plain-pied.\nEnveloppe extérieure 7 × 5 m. Murs extérieurs 20 cm. Cloisons 10 cm.\nProgramme\n- Entrée 3 m²\n- Séjour avec coin nuit 18 m²\n- Cuisine ouverte 5 m²\n- Salle d’eau avec WC 4 m²\nContraintes\n- Entrée au nord.\n- Grande fenêtre au sud.\n- Salle d’eau accessible depuis l’entrée.",
+    "Single-storey studio.\nOuter dimensions 7 × 5 m. Outer walls 20 cm. Partitions 10 cm.\nRooms\n- Entry 3 m²\n- Living room with sleeping area 18 m²\n- Open kitchen 5 m²\n- Bathroom with WC 4 m²\nConstraints\n- Entry facing north.\n- Large window facing south.\n- Bathroom accessible from the entry.");
   const confirmReplace = () => window.confirm(tr("Remplacer la saisie en cours ? Les études enregistrées restent disponibles.",
     "Replace current input? Saved studies will remain available."));
   function update(patch) {
     set({ ...draft, ...patch });
     if ("text" in patch) review(null);
-    accept(false); mark(true); show(null); notify(""); fail("");
+    assess(null); accept(false); mark(true); show(null); notify(""); fail("");
   }
   function replaceText(value) {
     if ((rooms.length || text.trim()) && !confirmReplace()) return;
-    update({ text: value, rooms: [], studio: undefined, width: "" });
+    update({ ...initial, text:value, studio:undefined, engine:undefined });
   }
   async function run(fn) {
     if (gate.current) return;
@@ -86,7 +94,10 @@ export default function DesignStudy({ id, tasks = [] }) {
     fail(""); notify(""); wait(true);
     try { await fn(); }
     catch (e) {
-      fail(e.response?.status === 422 ? await validationDetail(e.response.data) || tr("Vérifiez les surfaces et la largeur en mètres, avec deux décimales maximum. Limite de 30 pièces.",
+      fail(architecture && [409,422].includes(e.response?.status) ? await validationDetail(e.response.data) || tr(
+        "Vérifiez les dimensions en mètres et les surfaces à deux décimales, puis relancez la faisabilité.",
+        "Check dimensions in metres and areas to two decimals, then run the feasibility check again.") :
+        e.response?.status === 422 ? await validationDetail(e.response.data) || tr("Vérifiez les surfaces et la largeur en mètres, avec deux décimales maximum. Limite de 30 pièces.",
         "Check the areas and width in metres, up to two decimal places. Maximum 30 rooms.") :
         e.response?.status === 409 ? tr("Ce projet est archivé.", "This project is archived.") :
         tr("Action impossible. Votre saisie est conservée. Réessayez.", "Could not complete this action. Your input is still here. Try again."));
@@ -96,8 +107,14 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (rooms.length && !confirmReplace()) return;
     run(async () => {
       const { data } = await api.post(path + "/analyse", { text, lang });
-      update({ rooms: data.rooms, studio: data.studio || undefined,
-        width: data.studio ? data.envelope.width : studio ? "" : width });
+      if (data.program) {
+        const env = data.envelope || data.program.envelope || {};
+        update({ rooms:data.rooms, engine:"2.8", studio:undefined, width:env.width ?? "", depth:env.depth ?? "",
+          wall:env.wall ?? "", partition:env.partition ?? "", min_door:env.min_door ?? .8 });
+      } else {
+        update({ rooms:data.rooms, engine:undefined, studio:data.studio || undefined,
+          width:data.studio ? data.envelope.width : studio ? "" : width });
+      }
       // Older servers return only notes. Newer ones also copy constraints into
       // notes for older clients, so show each constraint just once here.
       const constraints = data.constraints ?? [];
@@ -106,13 +123,51 @@ export default function DesignStudy({ id, tasks = [] }) {
         "No room detected. Specify the areas or add rows manually."));
     });
   }
-  const payload = { ...draft, lang, rooms: rooms.map(r => ({ ...r, count: Number(r.count) })) };
+  // Only send the current study, never stale controls or an approval from history.
+  const base = { text, lang, layout, grouped, width, rooms:rooms.map(({name,area,group,count}) =>
+    ({name,area,group,count:Number(count)})) };
+  const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8" } : { ...base, studio };
+  const payload = architecture && approved ? { ...study, token:current.report.token,
+    variant:current.report.variants[current.index].id, confirmed:true } : study;
+
+  function proposeArea(phrase, receive) {
+    run(async () => {
+      try {
+        const {data} = await api.post(path + "/edit", {text:phrase, lang, rooms:base.rooms});
+        receive(data);
+      } catch (e) {
+        const detail = e.response?.status === 422 && await validationDetail(e.response.data);
+        receive({error:detail || tr("Modification impossible. Vérifiez le nom de la pièce et la surface.",
+          "Could not propose this edit. Check the room name and area.")});
+      }
+    });
+  }
+  function check() {
+    run(async () => {
+      show(null); assess(null);
+      const { data } = await api.post(path + "/feasibility", study);
+      assess({ report:data, lang, index:0, confirmed:false });
+    });
+  }
+  function choose(index,confirmed) {
+    show(null); fail(""); notify("");
+    assess({ ...current, index, confirmed });
+  }
   // Approval belongs to this preview only, never to a draft or a restored study.
   const approvedPayload = adjusted && accepted ? { ...payload, accepted_area: plan.area } : payload;
   function draw() {
+    if (architecture && !approved) return;
     run(async () => {
       accept(false); show(null);
       const { data } = await api.post(path + "/preview", payload);
+      if (architecture && !matchesPreview(data,study,current.report.variants[current.index])) {
+        assess(null);
+        const issue = data.issues?.find(i => i.severity==="critical");
+        fail(issue ? [issue.location,issue.message,issue.suggestion].filter(Boolean).join(" · ") :
+          tr("L’esquisse reçue diffère de la variante validée. Vérifiez à nouveau la faisabilité.",
+            "The requested sketch differs from the preview. Check feasibility again."));
+        return;
+      }
       if (studio && data.kind !== "studio") {
         fail(tr("Le serveur n’a pas renvoyé l’esquisse demandée. Relancez l’analyse.",
           "The server did not return the requested sketch. Analyse the brief again."));
@@ -127,7 +182,18 @@ export default function DesignStudy({ id, tasks = [] }) {
       const {data} = await api.get(path + "/history/" + key);
       const form = { ...data.study };
       delete form.accepted_area;
-      set(form); show(data.plan); accept(false); mark(false);
+      delete form.token;
+      delete form.variant;
+      delete form.confirmed;
+      assess(null); accept(false); mark(false);
+      if (data.plan.kind === "architecture") {
+        set({ ...form, engine:"2.8", studio:undefined }); show(data.plan);
+        review({ program:{}, notes:[], constraints:[], instructions:[] });
+        notify(tr("Aperçu enregistré en lecture seule. Vérifiez à nouveau la faisabilité et validez une variante pour exporter.",
+          "Read-only saved preview. Check feasibility again and approve an option before exporting."));
+        return;
+      }
+      set(form); show(data.plan);
       review(data.plan.kind === "studio" ? { studio:true, envelope:data.plan.envelope,
         constraints:[], notes:[], instructions:[] } : null);
       notify(tr("Étude rechargée. Les modifications formeront une nouvelle variante.", "Study loaded. Edits will create a new variant."));
@@ -138,7 +204,7 @@ export default function DesignStudy({ id, tasks = [] }) {
     run(async () => {
       const {data} = await api.post(path + "/export/" + fmt, approvedPayload, { responseType: "blob" });
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(data); link.download = (studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt;
+      link.href = URL.createObjectURL(data); link.download = (architecture ? "SMK-ESQUISSE-2D." : studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt;
       link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     });
   }
@@ -157,6 +223,9 @@ export default function DesignStudy({ id, tasks = [] }) {
         "Describe one level at a time, including room areas. The studio server classifies spaces without external AI services.")}</p>
       <div className="flex flex-wrap items-center gap-3">
         <GhostBtn testId="design-example" onClick={() => replaceText(example)}>{tr("Essayer un exemple", "Try an example")}</GhostBtn>
+        <GhostBtn testId="design-example-studio" onClick={() => replaceText(studioExample)}>
+          {tr("Essayer le studio de 30 m²", "Try the 30 m² studio")}
+        </GhostBtn>
         {!!tasks.length && <select value="" className="max-w-full rounded-lg border p-2" style={field} data-testid="design-task"
           onChange={e => {const t = tasks.find(row => row.id === e.target.value); if (t) replaceText([t.title,t.description].filter(Boolean).join("\n"));}}>
           <option value="">{tr("Reprendre une tâche", "Use a task")}</option>
@@ -171,6 +240,11 @@ export default function DesignStudy({ id, tasks = [] }) {
         {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
       {analysis && <aside className="space-y-2 break-words">
         {analysis.envelope && <Envelope envelope={analysis.envelope} fr={fr}/>}
+        {analysis.program?.building_type && <p>
+          {({studio:"Studio", apartment:tr("Appartement","Apartment"), villa:"Villa", house:tr("Maison","House"),
+            office:tr("Bureaux","Office")})[analysis.program.building_type] || tr("Type non précisé","Unspecified type")}
+          {" · "}{tr("Niveaux","Levels")} {analysis.program.levels ?? tr("à préciser","unspecified")}
+        </p>}
         {!!analysis.constraints.length && <div data-testid="design-constraints">
           <strong>{tr("Contraintes du programme", "Brief constraints")}</strong>
           <ul className="ml-5 list-disc">{analysis.constraints.map(line => <li key={line}>{line}</li>)}</ul>
@@ -184,7 +258,10 @@ export default function DesignStudy({ id, tasks = [] }) {
       </aside>}
       {rooms.length>0 && <>
         <h3 className="border-t pt-4 font-semibold" style={border}>{tr("Vérifier les surfaces", "Review areas")}</h3>
-        <p className="text-xs" style={muted}>{studio ? tr(
+        <p className="text-xs" style={muted}>{architecture ? tr(
+          "Vérifiez les pièces et leurs surfaces. Toute modification impose une nouvelle vérification.",
+          "Check each room and area. Any change requires a fresh check."
+        ) : studio ? tr(
           "Vérifiez les quatre espaces et leurs surfaces. Si vous modifiez la consigne, relancez l’analyse.",
           "Check the four rooms and their areas. If you edit the brief, analyse it again."
         ) : tr("Corrigez les quantités et les familles avant de tracer. Après modification de la consigne, relancez l’analyse ou ajustez ce tableau.",
@@ -200,7 +277,15 @@ export default function DesignStudy({ id, tasks = [] }) {
           count + tr(" pièces · ", " rooms · ") + total + " m²"}</strong>}
       </div>
       {!!rooms.length && <>
-        {(analysis?.studio || studio) && <label className="flex items-center gap-2">
+        {(analysis?.program || architecture) && <label className="flex items-center gap-2">
+          <input type="checkbox" data-testid="design-architecture" checked={architecture}
+            onChange={e => update({engine:e.target.checked ? "2.8" : undefined, studio:e.target.checked ? undefined : false})}/>
+          {tr("Esquisse architecturale · décocher pour un schéma de surfaces uniquement",
+            "Architectural sketch · uncheck for an area diagram only")}
+        </label>}
+        {architecture ? <ArchitectureStudy {...{fr,draft,update,incomplete,needsAnalysis,proposeArea,check,choose,draw,busy}}
+          assessment={current}/> : <>
+        {!analysis?.program && (analysis?.studio || studio) && <label className="flex items-center gap-2">
           <input type="checkbox" data-testid="design-studio" checked={!!studio}
             onChange={e => update({studio:e.target.checked, width:e.target.checked ? analysis.envelope.width : width})}/>
           {tr("Générer l’esquisse du studio dans l’enveloppe indiquée", "Generate the studio sketch within the given envelope")}
@@ -230,9 +315,11 @@ export default function DesignStudy({ id, tasks = [] }) {
         <PrimaryBtn testId="design-draw" disabled={incomplete || !(Number(width)>0) || busy || text.length>4000 || needsAnalysis}
           onClick={draw}>
           {studio ? tr("Tracer l’esquisse 2D", "Draw 2D sketch") : tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>
+        </>}
       </>}
       {plan && <>
-        {studioPlan ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
+        {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
+        {architecture && <Issues items={plan.issues?.filter(i => !current?.report.issues?.some(r => r.id===i.id))} fr={fr}/>}
         {adjusted && <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1" data-testid="studio-accept" checked={accepted}
             onChange={e => accept(e.target.checked)}/>
@@ -245,7 +332,7 @@ export default function DesignStudy({ id, tasks = [] }) {
             await api.post(path+"/save",approvedPayload); mark(false); await history.refetch();
             notify(tr("Étude enregistrée dans ce projet.", "Study saved in this project."));
           })}>{tr("Enregistrer l’étude", "Save study")}</PrimaryBtn>
-          {["pdf","dxf"].map(fmt => <GhostBtn key={fmt} testId={"design-"+fmt} onClick={() => download(fmt)}>
+          {(architecture ? ["pdf","dxf","png"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt} testId={"design-"+fmt} onClick={() => download(fmt)}>
             <Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </fieldset>
         <p className="text-xs" style={muted}>{tr("Pour Archicad, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",

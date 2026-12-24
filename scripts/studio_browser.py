@@ -203,7 +203,12 @@ def exercise(page, org_pw, finance_pw, team_pw):
     screenshot("dashboard")
     find("studio-status-open").click()
     page.goto(project)
-    exercise_design(page, download, screenshot)
+    # Feasibility and vector export can take longer than basic UI actions.
+    page.set_default_timeout(45000)
+    try:
+        exercise_design(page, download, screenshot)
+    finally:
+        page.set_default_timeout(9000)
     find("tab-contracts").click()
     find("edit-contract-data").click()
     for key, value in dict(client_address="Adresse fictive", land_title="TF-ESSAI", land_area="200",
