@@ -10,6 +10,16 @@ cleanup() {
 }
 trap cleanup EXIT
 docker build --pull -t "$tag" backend
+# Check the files read by the preproduction probes inside the built image as the app user.
+docker run --rm --network none --entrypoint sh "$tag" -ec '
+  for fixture in levels1.txt levels2.txt design29.json bench212.json circulation.json \
+    appartement_b.txt appartement_76.txt studio.txt villa_p10.txt verification_a.txt verification_b.txt; do
+    if [ ! -r "tests/$fixture" ] || [ ! -s "tests/$fixture" ]; then
+      echo "Missing preview fixture: $fixture" >&2
+      exit 1
+    fi
+  done
+'
 docker network create --internal "$tag" >/dev/null
 docker run -d --name "$tag-db" --network "$tag" mongo:7.0 >/dev/null
 for key in JWT_SECRET JWT_SECRET_ORG ADMIN_PASSWORD FOUNDER_PASSWORD; do

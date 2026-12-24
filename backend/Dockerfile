@@ -10,6 +10,6 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY *.py ./
 COPY logo-smk.png ./
-COPY tests/levels1.txt tests/levels2.txt tests/design29.json tests/bench212.json tests/circulation.json tests/appartement_b.txt tests/appartement_76.txt tests/studio.txt tests/verification_a.txt tests/verification_b.txt ./tests/
+COPY tests/levels1.txt tests/levels2.txt tests/design29.json tests/bench212.json tests/circulation.json tests/appartement_b.txt tests/appartement_76.txt tests/studio.txt tests/villa_p10.txt tests/verification_a.txt tests/verification_b.txt ./tests/
 USER smk
 CMD ["sh", "-c", "exec uvicorn server:app --no-access-log --host 0.0.0.0 --port ${PORT:-8000}"]
