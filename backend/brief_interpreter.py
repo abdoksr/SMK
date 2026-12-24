@@ -196,6 +196,10 @@ _END = r"(?= *(?:$|[.,;!\n\r)]|(?:et|and|avec|with)\b))"
 _OUTER = re.compile(
     r"(?:\b(?:enveloppe(?: exterieure| rectangulaire)?|emprise au sol|building footprint|"
     r"(?:(?:building|external|exterior|outer) )?envelope)|"
+    # A dwelling can identify its own footprint in prose. Require an article
+    # or a fresh field for standalone type codes to exclude labels like "chambre T2".
+    r"\b(?:appartement|logement|apartment|flat|studio)(?: (?:de type )?[tf][1-9]\d?)?|"
+    r"(?:^|(?<=[.;!?\n\r])|\b(?:un|le|mon|ce|du|type) )[-–—*• ]*[tf][1-9]\d?|"
     # Bare 'external dimensions' must start a field. A room can also have dimensions.
     r"(?:^|(?<=[.;!?\n\r]))[-–—*• ]*(?:dimensions exterieures|(?:external|exterior|outer) dimensions))\b"
     + _LINK + r"(?:rectangle (?:de |of )?)?"

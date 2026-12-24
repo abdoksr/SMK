@@ -13,6 +13,27 @@ def example(name):
 
 
 class ArchitecturalBrief(unittest.TestCase):
+    def test_spoken_flat_dimensions_are_not_room_dimensions(self):
+        text = ("Je voudrais un T2 de 9 m sur 7,2 m avec une entrée de 4 m², un séjour de 22 m², "
+                "une cuisine ouverte de 8 m², une chambre de 12 m², une salle de bain de 5 m², "
+                "un WC de 1,5 m² et un dégagement de 3,5 m². L'entrée au nord.")
+        for read in (analyse, interpret):
+            data = read(text)
+            self.assertEqual(data["envelope"], {"width": 9, "depth": 7.2})
+            self.assertEqual([r["area"] for r in data["rooms"]], [4, 22, 8, 12, 5, 1.5, 3.5])
+        self.assertEqual(interpret(text)["program"]["missing"], ["wall", "partition"])
+
+    def test_dwelling_units_scope_and_ambiguity(self):
+        for line in ("Un appartement de 1050 cm sur 8,1 m avec une chambre de 3 x 4 m.",
+                     "F3 de 10,5 × 8,1 m. Terrain de 20 m sur 15 m.",
+                     "An apartment 10.5 m by 8100 mm with a 4 m by 3 m kitchen."):
+            self.assertEqual(analyse(line).get("envelope"), dict(width=10.5, depth=8.1), line)
+        for line in ("Un T2 avec une cuisine de 3 m sur 2 m.",
+                     "Terrain de 9 m sur 7,2 m pour un T3.", "Chambre T2 de 4 m sur 3 m.",
+                     "T3 de 10 x 8 m. Enveloppe de 11 x 8 m.", "T2 de 35 m².",
+                     "Un T2 de 9 m sur 7 m ou 8 m sur 8 m."):
+            self.assertNotIn("envelope", analyse(line), line)
+
     def test_preserve_originals(self):
         for name, area, size, count in (
             ("studio", 30, (7, 5), 5),
