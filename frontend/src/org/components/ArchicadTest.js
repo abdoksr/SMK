@@ -13,6 +13,7 @@ function Workstation({ plan, fr }) {
   const [software, selectSoftware] = useState("Archicad");
   const autocad = software==="AutoCAD";
   const [status, setStatus] = useState("pending");
+  const [returned, setReturned] = useState("pending");
   const [width, setWidth] = useState("");
   const [depth, setDepth] = useState("");
   const [version, setVersion] = useState("");
@@ -35,7 +36,7 @@ function Workstation({ plan, fr }) {
     "I checked the floor label and the alignment of the stair opening.")]);
   const reviewed = checklist.every(([key]) => checks[key]);
   const match = scale === "ok" && status === "ok";
-  const finished = match && reviewed && validVersion;
+  const finished = match && reviewed && validVersion && ["ok","pending"].includes(returned);
   const dxfLabels = {
     pending: tr("Choisissez le DXF original de l’esquisse affichée.", "Select the original DXF of the displayed sketch."),
     reading: tr("Vérification locale…", "Checking locally…"),
@@ -59,7 +60,7 @@ function Workstation({ plan, fr }) {
     const file = event.target.files[0];
     if (!file) return;
     event.target.value = "";
-    setStatus("reading");
+    setReturned("pending"); setStatus("reading");
     setChecks({}); setWidth(""); setDepth(""); setVersion("");
     try {
       const eligible = /\.dxf$/i.test(file.name) && file.size > 0 && file.size <= 2000000;
@@ -68,6 +69,27 @@ function Workstation({ plan, fr }) {
       setStatus("invalid");
     }
   }
+  async function inspectReturn(e) {
+    const file=e.target.files?.[0];
+    e.target.value="";
+    if(!file) return;
+    setReturned("reading");setChecks({});
+    try {
+      if(!/\.dxf$/i.test(file.name) || file.size>2000000) throw new Error();
+      setReturned(checkDrawing(await file.text(),plan,true));
+    } catch {setReturned("invalid");}
+  }
+  const returnMessage={
+    pending:tr("Retour DXF non testé.","Returned DXF not tested."),
+    reading:tr("Comparaison locale…","Comparing locally…"),
+    invalid:tr("DXF de retour non comparable. Conserver les polylignes fermées 2D et les calques SMK.",
+      "Cannot compare. Keep the closed 2D polylines and SMK layers."),
+    units:tr("Unité modifiée ou absente. Vérifiez l’export en millimètres.","Missing or changed units. Check the millimetre export."),
+    mismatch:tr("Écart de tracé ou de calques. Contrôlez les murs, cloisons et contours de pièces.",
+      "Geometry or layer mismatch. Check walls, partitions and room outlines."),
+    ok:tr("Contours de retour identiques au micromètre près. Logiciel d’origine non vérifiable.",
+      "Return contours match to the nearest micrometre. Source software cannot be verified."),
+  };
   function receipt() {
     if (!finished) return;
     const lines = [
@@ -78,6 +100,7 @@ function Workstation({ plan, fr }) {
       tr("Référence SMK", "SMK reference")+" · "+dimensions,
       tr("Contrôle local du DXF", "Local DXF check")+" · "+dxfLabels.ok,
       tr("Mesures déclarées", "Entered measurements")+" · "+measured.map(measuredMm).join(" × ")+" mm",
+      returnMessage[returned],
       ...checklist.map(([, label]) => "✓ "+label),
       tr("Essai manuel. Aucune validation BIM, réglementaire ou de conception.",
         "Manual check only. No BIM, regulatory or design approval."),
@@ -100,8 +123,8 @@ function Workstation({ plan, fr }) {
         "This check stays in your browser. It sends no DXF or results and does not launch any software.")}</p>
       <label className="flex flex-wrap items-center gap-2">{tr("Logiciel testé", "Application tested")}
         <select data-testid="cad-software" className="rounded-lg border p-2" style={field} value={software}
-          disabled={status==="reading"} onChange={e=>{
-            selectSoftware(e.target.value); setChecks({});setWidth("");setDepth("");setVersion("");
+          disabled={status==="reading" || returned==="reading"} onChange={e=>{
+            selectSoftware(e.target.value); setReturned("pending"); setChecks({});setWidth("");setDepth("");setVersion("");
           }}>
           <option value="Archicad">Archicad</option>
           <option value="AutoCAD">AutoCAD</option>
@@ -113,7 +136,7 @@ function Workstation({ plan, fr }) {
         "Download this option’s PDF and DXF. Select the DXF to compare its outlines before importing.")}</p>
       <label className="inline-flex cursor-pointer rounded-lg border px-3 py-2 font-medium focus-within:ring" style={border}>
         {tr("Sélectionner le DXF", "Choose DXF")}
-        <input type="file" className="sr-only" accept=".dxf" disabled={status==="reading"}
+        <input type="file" className="sr-only" accept=".dxf" disabled={status==="reading" || returned==="reading"}
           data-testid="archicad-dxf" onChange={select}/>
       </label>
       <p data-testid="archicad-dxf-result" data-state={status} role="status"
@@ -139,6 +162,15 @@ function Workstation({ plan, fr }) {
         </div>
         <p data-testid="archicad-scale" data-state={scale} role="status" style={["ok","pending"].includes(scale) ? muted : {color:"var(--danger)"}}>
           {scaleLabels[scale]}</p>
+        <div className="space-y-1">
+          <label className="block">{tr("Comparer une copie DXF réexportée depuis ","Compare a DXF copy re-exported from ")}{software}
+            <input type="file" className="block w-full min-w-0" accept=".dxf" data-testid="archicad-return"
+              disabled={returned==="reading"} onChange={inspectReturn}/>
+          </label>
+          <p style={muted}>{tr("Facultatif. Contrôle des calques SMK des murs, cloisons et surfaces, en 2D et en millimètres. L’ordre des contours et leur sens peuvent changer.",
+            "Optional. Tests 2D SMK walls, partitions and surface layers in millimetres, regardless of contour order and winding.")}</p>
+          <p role="status" data-testid="archicad-return-result" data-state={returned}>{returnMessage[returned]}</p>
+        </div>
         {match && <>
           <h5 className="font-medium">{tr("3. Comparer au PDF", "3. Compare with the PDF")}</h5>
           {checklist.map(([key,label]) => <label className="flex items-start gap-2" key={key}>

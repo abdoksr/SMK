@@ -329,6 +329,7 @@ export default function DesignStudy({ id, tasks = [] }) {
         <CadStudy {...{path,lang,run,busy}} snapshot={snapshot.dxf} saved={()=>history.refetch()}/>
       </div>
       <div hidden={mode!=="study"} className="min-w-0 space-y-4">
+      {editing && saved && <BriefHistory text={text} fr={fr} revision/>}
       {editing && saved ? <PlanRevision key={saved.id+lang} path={path} lang={lang} sourceId={saved.id} source={plan}
         {...{run,busy,download}} cancel={cancelRevision} saveDone={()=>history.refetch()} openSaved={reopen} onDirty={mark}
         onDisplay={next=>display(next ? {lang,plan:next} : null)}/> : <>
@@ -344,7 +345,7 @@ export default function DesignStudy({ id, tasks = [] }) {
             </GhostBtn>
           </div>
         </div>
-        <BriefHistory text={text} fr={fr}/>
+        <BriefHistory text={text} fr={fr} revision/>
         <p className="break-words">{revision.instruction}</p>
         <Tradeoffs items={revision.tradeoffs} fr={fr}/>
         {Object.keys(revision.protected_minima || {}).length>0 && <p className="break-words text-xs" style={muted}>

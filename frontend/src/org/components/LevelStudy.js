@@ -103,6 +103,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const [values,change]=useState({});
   const [key,restored]=useState(null);
   const [stored,note]=useState(false);
+  const [compact,preferCompact]=useState(false);
   const [report,review] = useState(null);
   const [approved,accept] = useState(false);
   const [result,display] = useState(null);
@@ -116,13 +117,13 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   useEffect(()=>{
     if (!snapshot) return;
     const {key,study,plan}=snapshot;
-    restored(key); note(false); review(null); accept(false); warn(""); select(0);
+    preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
     change(study.section||{}); display(plan);
   },[snapshot]);
   const floor = result?.floors?.[index];
   useEffect(()=>onDisplay(floor || null),[onDisplay,floor]);
   const ready = approvedReport(report) && [2,3].includes(report.floors?.length) && report.floors.every(validFloor);
-  const payload = {text:text.trim(), lang};
+  const payload = {text:text.trim(), lang, ...(compact ? {compact:true} : {})};
   const confirmed = {...payload, confirmed:true, token:report?.token};
   const stairs = floor?.level?.stairs;
   function clear() {
@@ -167,6 +168,12 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         {tr("Exemple R+","Example R+")}{n}
       </GhostBtn>)}
     </div>
+    <label className="flex min-w-0 items-start gap-2 text-sm">
+      <input className="mt-1" type="checkbox" data-testid="levels-compact" disabled={busy}
+        checked={compact} onChange={e=>{clear();preferCompact(e.target.checked);}}/>
+      {tr("Réduire les dégagements en conservant les surfaces demandées à ±5 % et le passage libre.",
+        "Prioritise compact halls while keeping requested areas within ±5% and maintaining clear passage.")}
+    </label>
     <label className="block space-y-1">
       <span>{tr("Programme par niveau","Room schedule by level")}</span>
       <textarea rows={8} maxLength={4000} className="block w-full rounded-lg border p-3 text-sm" style={field}

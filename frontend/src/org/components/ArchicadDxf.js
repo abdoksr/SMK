@@ -10,7 +10,19 @@ const numeric = value => {
   return Number(value);
 };
 
-export function checkDrawing(text, plan) {
+// Some CAD writers change entity order, winding and the start vertex. Keep
+// the original export check strict and normalise only explicit return files.
+function boundaryKey(path) {
+  const points=path.map(([x,y])=>Math.round(x*1000)+","+Math.round(y*1000));
+  if(points[0]===points[points.length-1]) points.pop();
+  if(points.length<3 || new Set(points).size!==points.length) return null;
+  const start=points.reduce((best,x,i)=>x<points[best]?i:best,0);
+  const sequence=points.slice(start).concat(points.slice(0,start));
+  const reversed=[sequence[0],...sequence.slice(1).reverse()];
+  return [sequence.join(";"),reversed.join(";")].sort()[0];
+}
+
+export function checkDrawing(text, plan, roundTrip=false) {
   if (!text || text.length > 2000000 || text.includes("\0")) return "invalid";
   const lines = text.replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/, 120001);
   if (lines.length % 2 || lines.length > 120000) return "invalid";
@@ -46,7 +58,9 @@ export function checkDrawing(text, plan) {
     } else if (entity) {
       if (code === 8) entity.layer = value;
       if (code === 67) entity.paper = value === "1";
-      if (code === 70) entity.closed = value === "1";
+      if (code === 70) entity.closed = value === "1" || (roundTrip && value === "129");
+      if (roundTrip && (([30,38,210,220].includes(code) && numeric(value)!==0)
+          || (code===230 && numeric(value)!==1))) entity.curved=true;
       if (code === 90) entity.count = numeric(value);
       if (code === 10) entity.x.push(numeric(value));
       if (code === 20) entity.y.push(numeric(value));
@@ -56,7 +70,12 @@ export function checkDrawing(text, plan) {
   if (!complete || !units) return complete ? "units" : "invalid";
   const paths = { ...plan.geometry, surfaces:plan.cells.map(c => c.polygon) };
   for (const key of Object.keys(geometry)) {
-    if (!geometry[key].length || JSON.stringify(geometry[key]) !== JSON.stringify(paths[key])) return "mismatch";
+    if (!geometry[key].length || geometry[key].length!==paths[key]?.length) return "mismatch";
+    if (roundTrip) {
+      const keys=geometry[key].map(boundaryKey).sort();
+      const expected=paths[key].map(boundaryKey).sort();
+      if (keys.some((k,i)=>!k || k!==expected[i])) return "mismatch";
+    } else if (JSON.stringify(geometry[key])!==JSON.stringify(paths[key])) return "mismatch";
   }
   return "ok";
 }

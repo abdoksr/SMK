@@ -203,3 +203,14 @@ test("AutoCAD workstation declarations never inherit Archicad measurements or ce
   expect(find("receipt").disabled).toBe(false);
   expect(api.post).not.toHaveBeenCalled();
 });
+
+
+test("a returned DXF may start at a different corner or reverse winding without losing the strict original test",()=>{
+  const flipped=sample.replace(entity("SMK-MURS",wall).join("\n"),
+    entity("SMK-MURS",[wall[1],wall[0],wall[3],wall[2]]).join("\n"));
+  expect(checkDrawing(flipped,drawn)).toBe("mismatch");
+  expect(checkDrawing(flipped,drawn,true)).toBe("ok");
+  expect(checkDrawing(flipped.replace("7000","7001"),drawn,true)).toBe("mismatch");
+  expect(checkDrawing(flipped.replace("70\n4","70\n6"),drawn,true)).toBe("units");
+  expect(checkDrawing(flipped.replace("LWPOLYLINE","LWPOLYLINE\n38\n20"),drawn,true)).toBe("invalid");
+});

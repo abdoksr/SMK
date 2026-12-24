@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { orientation, renderPrisms } from "./buildingRenderer";
 import { GhostBtn } from "./kit";
+import NativeComparison from "./NativeComparison";
 
 const border={borderColor:"var(--org-border)"};
 const limit=(n,min,max)=>Math.min(max,Math.max(min,n));
@@ -68,6 +69,7 @@ export default function BuildingView({scene,fr,prefix=""}) {
         <dt style={{color:"var(--ink-muted)"}}>{name}</dt>
         <dd className="text-sm font-semibold tabular-nums">{q[key].toLocaleString(fr?"fr-FR":"en-GB",{maximumFractionDigits:2})} {unit}</dd>
       </div>)}</dl>
+      {Number.isInteger(q.walls) && <NativeComparison key={JSON.stringify(q)} {...{fr,q,prefix}}/>}
       <ul className="ml-4 list-disc" style={{color:"var(--ink-muted)"}}>{scene.assumptions.map((s,i)=><li key={i}>{s}</li>)}</ul>
     </div>}
   </details>;

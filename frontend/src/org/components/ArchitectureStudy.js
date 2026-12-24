@@ -208,6 +208,10 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
       <h3 className="font-semibold" role="status">{ready ? tr("À valider avant le dessin", "Review before drawing") :
         tr("Dessin bloqué · vérifiez le programme", "Drawing blocked · check the brief")}</h3>
       <Issues items={report.issues} fr={fr}/>
+      {!ready && report.issues?.[0]?.adjustment && <GhostBtn testId="design-try-size" disabled={busy}
+        onClick={()=>{const {width,depth}=report.issues[0].adjustment;update({width,depth});}}>
+        {tr("Reporter ces dimensions dans le formulaire","Use these dimensions in the form")}
+      </GhostBtn>}
       <Requirements items={variant?.requirements || report.requirements} fr={fr}/>
       {report.feasible && !!report.variants?.length && <fieldset className="flex min-w-0 flex-wrap gap-2" data-testid="design-variants">
         <legend className="pb-1 font-semibold">{tr("Variantes", "Options")}</legend>

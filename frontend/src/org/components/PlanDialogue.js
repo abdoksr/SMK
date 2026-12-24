@@ -24,12 +24,13 @@ function context(draft, tr) {
   return {rooms,envelope};
 }
 
-export function BriefHistory({text, fr}) {
+export function BriefHistory({text, fr, revision=false}) {
   const [original, ...answers] = text.split(separator);
-  if (!answers.length) return null;
-  return <details className="min-w-0 break-words" data-testid="dialogue-history">
+  if (!answers.length && !revision) return null;
+  return <details open={revision || undefined} className="min-w-0 break-words" data-testid="dialogue-history">
     <summary className="cursor-pointer text-xs font-medium">
-      {fr ? "Programme initial et précisions" : "Original brief and replies"} ({answers.length})
+      {answers.length ? (fr ? "Programme initial et précisions" : "Original brief and replies")+" ("+answers.length+")"
+        : (fr ? "Demande initiale" : "Original brief")}
     </summary>
     <p className="mt-2 whitespace-pre-wrap text-xs" style={muted}>{original}</p>
     <ol className="mt-2 ml-5 list-decimal space-y-1 text-xs">
