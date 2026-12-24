@@ -5,10 +5,9 @@ consent to a canonical input and the exact audited proposals. No user text or
 drawings cached between requests. The solver explores bounded discrete families;
 running out of candidates is not a proof of general infeasibility.
 """
-from copy import deepcopy
 from collections import Counter
 
-from plan_comparison import quality, shortlist
+from plan_comparison import quality
 from decimal import Decimal
 from hashlib import sha256
 from itertools import islice
@@ -17,6 +16,7 @@ import re
 from threading import BoundedSemaphore
 
 import architecture_brief
+import plan_diversity
 import side_entry
 from furnishing import dining_valid, improve
 from partition_bounds import trial_changes, two_band_excess
@@ -141,16 +141,21 @@ def _check(rule, plan):
 
 def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral=False):
     if studio_plan.eligible(rooms, env):
-        for mirror in (False, True):
-            yield reflect(studio_plan.generate(rooms, env, lang, detailed=True), mirror, south)
+        for option in (False, True):
+            yield reflect(studio_plan.generate(rooms, env, lang, detailed=True, alternative=option), south=south)
         return
-    for sol in layouts(rows, size, allow_living=allow_living, lateral=lateral):
-        try:
-            drawing = apartment(rows, env, size, sol)
-        except ValueError:
-            # A disconnected residual area disqualifies this placement only.
-            continue
-        yield reflect(drawing, False, south)
+    solutions = layouts(rows, size, allow_living=allow_living, lateral=lateral)
+
+    def drawings():
+        for sol in plan_diversity.distributions(solutions, rows, size, MAX_TRIALS):
+            try:
+                drawing = apartment(rows, env, size, sol)
+            except ValueError:
+                # A disconnected residual area disqualifies this placement only.
+                continue
+            yield reflect(drawing, False, south)
+
+    yield from plan_diversity.spread(drawings(), MAX_TRIALS)
 
 
 def _rank(plan, tr):
@@ -163,18 +168,16 @@ def _rank(plan, tr):
 
 def _explore(rows, rooms, env, size, south, lang, balanced, allow_living):
     """Bound alternatives while preserving the old 2.8 family for API clients."""
-    if not balanced:
-        yield from _candidates(rows, rooms, env, size, south, lang, allow_living)
-        return
-    if studio_plan.eligible(rooms, env):
-        yield from _candidates(rows, rooms, env, size, south, lang, allow_living)
-        for mirror in (False, True):
-            yield reflect(studio_plan.generate(rooms, env, lang, detailed=True, alternative=True), mirror, south)
+    base = _candidates(rows, rooms, env, size, south, lang, allow_living)
+    if balanced and studio_plan.eligible(rooms, env):
+        def studios():
+            yield from base
+            for objective in ("compact_bath", "wide_kitchen"):
+                drawing = studio_plan.generate(rooms, env, lang, detailed=True, alternative=objective)
+                yield reflect(drawing, south=south)
+        yield from plan_diversity.spread(studios(), MAX_TRIALS)
     else:
-        for j, plan in enumerate(_candidates(rows, rooms, env, size, south, lang, allow_living)):
-            yield plan
-            if j in (0, 2):
-                yield reflect(deepcopy(plan), True, False)
+        yield from base
 
 
 def _oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living):
@@ -188,9 +191,7 @@ def _oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_livi
     rotated = dict(env, width=env["depth"], depth=env["width"])
     dims = [size[1], size[0], *size[2:]]
     for drawing in _explore(rows, rooms, rotated, dims, not east, lang, balanced, allow_living):
-        # The balanced generator may still mirror this candidate on resume.
-        # Transpose a copy so reflection remains in the original coordinates.
-        yield side_entry.transpose(deepcopy(drawing))
+        yield side_entry.transpose(drawing)
 
 
 def _resize_options(size, net):
@@ -430,15 +431,12 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
         if failed:
             return reject(min(failed, key=len))
         return layout_refusal([default])
-    if balanced:
-        plans = shortlist(plans)
-    else:
-        # Maintain the area-based order for 2.8 integrations.
-        plans.sort(key=lambda p: (len(p["issues"]), -p["metrics"]["area"]))
+    plans = plan_diversity.select(plans, balanced)
     report.update(feasible=True, requirements=plans[0]["requirements"],
                   via_living=allow_living, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
         summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
+    plan_diversity.describe(plans, report["variants"], tr)
     return report, plans

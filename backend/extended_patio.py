@@ -76,7 +76,10 @@ def _options(rows, size):
                 kitchen_y = arm-round(target["kitchen"]*scale/left)
                 if kitchen_y < 1550 or kitchen_y > arm-1800:
                     continue
-                yield (spans, service, west, y, foot, arm, width, left, bottom, kitchen_y)
+                # Explore genuinely different positions for the entrance
+                # and sanitary rooms while keeping the same patio and gallery.
+                for upper in (service, service[::-1], service[1:]+service[:1]):
+                    yield (spans, upper, west, y, foot, arm, width, left, bottom, kitchen_y)
                 break
             else:
                 continue

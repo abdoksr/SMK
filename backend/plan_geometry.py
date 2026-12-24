@@ -217,13 +217,14 @@ def apartment(rows, envelope, size, sol):
                 item(i, "toilet", centre-195, ty, centre+195, ty+PAN_DEPTH, True)
             x = lft-t
 
-    K = a+sol["kw"]
+    west = a+sol.get("kitchen_x", 0)
+    K = west+sol["kw"]
     L = N-sol["day"]
     if axial:
         space(kitchen, a, a, K, D+t)
     else:
-        space(kitchen, a, L, K, N)
-    start = K
+        space(kitchen, west, L, K, N)
+    start = a+sol.get("entry_x", sol["kw"])
     if cells[kitchen].get("closed"):
         # The two returns and the door threshold consume real floor area.
         # Both are included in the width solver before this drawing is made.
@@ -247,14 +248,14 @@ def apartment(rows, envelope, size, sol):
     else:
         space(entry, start, N-sol.get("entry_depth", sol["day"]), start+sol["ew"], N)
         hinged(entry, 0, start+100, N, -1, plan["entrance"])
-    window(kitchen, a+sol["kw"]//2, 1100, not axial)
+    window(kitchen, west+sol["kw"]//2, 1100, not axial)
     old_fixtures = len(g["fixtures"])
-    item(kitchen, "counter", a, N-600, K, N)
-    item(kitchen, "counter", a, L+100, a+600, N-600)
-    g["fixtures"].append(outline(a+sol["kw"]//2-325, N-480, a+sol["kw"]//2+325, N-110))
+    item(kitchen, "counter", west, N-600, K, N)
+    item(kitchen, "counter", west, L+100, west+600, N-600)
+    g["fixtures"].append(outline(west+sol["kw"]//2-325, N-480, west+sol["kw"]//2+325, N-110))
     for dx in (160, 410):
         for dy in (780, 1020):
-            g["fixtures"].append(ellipse(a+dx, N-dy, 84, 84))
+            g["fixtures"].append(ellipse(west+dx, N-dy, 84, 84))
 
     if axial:
         for o in objects:
@@ -271,6 +272,8 @@ def apartment(rows, envelope, size, sol):
     cells[living]["polygon"] = [(int(x), int(y)) for x, y in list(floor.exterior.coords)[:-1]]
     left = K if axial else a
     yspan = sol["day"] if axial else (U-t if sol.get("lateral") else L)-a
+    if west > a:
+        yspan = N-a  # The west wall now belongs to the living room.
     xspan = hall_right-left-sum(width+t for _, width, _ in sol["south"])
     dims.extend([(0, left, left+xspan, D-170, D), (1, a, a+yspan, left+880, a)])
     window(living, left+xspan//2, min(2800, xspan-430), False)

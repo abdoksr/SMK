@@ -317,8 +317,29 @@ def _verify_wc_square(plan):
                 raise RuntimeError("WC folding clearance")
 
 
+def _layout_footprint(plan):
+    """Canonicalise actual room contours without relying on the solver or IDs."""
+    from shapely import Polygon
+
+    width, depth = (round(plan[key] * 1000) for key in ("width", "depth"))
+
+    def contour(points, flip_x, flip_y):
+        room = Polygon([(width - x if flip_x else x, depth - y if flip_y else y) for x, y in points])
+        if not room.is_valid or room.area <= 0:
+            raise RuntimeError("Invalid preview contour")
+        # Start at a corner before dropping redundant vertices on straight edges.
+        return tuple(room.normalize().simplify(0).exterior.coords)
+
+    # Reflect the entire apartment together. Renaming two bedrooms, changing
+    # the drawing order or moving furniture cannot create another footprint.
+    return min(tuple(sorted((cell["role"], contour(cell["polygon"], fx, fy)) for cell in plan["cells"]))
+               for fx in (False, True) for fy in (False, True))
+
+
 async def verify_wc(post):
     """Probe the two canonical briefs and all variants without saving a drawing."""
+    from itertools import combinations
+    from plan_diversity import Allocation
     from plan_quality import private_route
 
     briefs = [
@@ -343,6 +364,8 @@ async def verify_wc(post):
             if (not report["feasible"] or not report["token"] or report.get("via_living")
                     or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
                 raise RuntimeError("WC alternatives")
+            footprints = set()
+            allocations = []
             for variant in ids:
                 choice = dict(request, variant=variant, token=report["token"], confirmed=True)
                 plan = (await post("/preview", choice)).json()
@@ -351,10 +374,19 @@ async def verify_wc(post):
                         or not await asyncio.to_thread(private_route, plan)):
                     raise RuntimeError("WC preview")
                 await asyncio.to_thread(_verify_wc_square, plan)
+                footprints.add(await asyncio.to_thread(_layout_footprint, plan))
+                allocations.append(await asyncio.to_thread(Allocation, plan))
                 if variant == ids[0]:
                     await asyncio.to_thread(_architecture_dxf, (await post("/export/dxf", choice)).content, plan)
             log.info("SMK215 mode=%s brief=%s variants=3 zone=800x800 overlap=0 route=direct dxf=mm write=none",
                      mode, name)
+            if len(footprints) != 3:
+                raise RuntimeError("Duplicate or mirrored preview layouts")
+            minimum = min(a.distance(b) for a, b in combinations(allocations, 2))
+            if minimum < .10:
+                raise RuntimeError("Closely spaced preview layouts")
+            log.info("SMK216 mode=%s brief=%s variants=3 distinct=3 mirrors=0 write=none min_pct=%.2f",
+                     mode, name, minimum * 100)
 
 
 async def verify_revisions(plan, text):

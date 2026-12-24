@@ -10,6 +10,7 @@ from shapely import LineString, Polygon
 from architecture_brief import interpret
 from architecture_engine import evaluate
 from architecture_files import dxf
+from plan_geometry import reflect
 from plan_quality import audit
 from test_plan_revision import brief, source
 from test_redistribution import edit, studies
@@ -87,7 +88,13 @@ class HandleMoves(unittest.TestCase):
 
     def test_direction_survives_reflection_and_alternative_programme(self):
         other, choices = studies("appartement_76")
-        for text, plan in ((self.text, self.plans[1]), (other, choices[0])):
+        # P6 no longer fills slot 2 with a mirror of slot 1. Construct the
+        # reflected fixture explicitly and exercise the same serialised edit.
+        self.assertGreater(common_height(self.plans[0]), 0)
+        reflected = json.loads(json.dumps(reflect(deepcopy(self.plans[0]), east=True)))
+        self.assertFalse(audit(reflected))
+        self.assertNotEqual(reflected["cells"], self.plans[1]["cells"])
+        for text, plan in ((self.text, reflected), (other, choices[0])):
             pair = "5/6" if text == self.text else "6/5"
             report, options = edit(text, plan, f"Partition {pair} -15 mm", lang="en")
             self.assertTrue(options, report)

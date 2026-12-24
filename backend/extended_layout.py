@@ -16,6 +16,7 @@ from extended_bands import bands
 from extended_geometry import envelope_shapes
 from extended_patio import courtyards
 from plan_comparison import shortlist
+from plan_diversity import describe
 from plan_geometry import apartment, reflect
 from plan_solver import expand, layouts
 import studio_plan
@@ -84,7 +85,7 @@ def _generate(kind, rows, rooms, env, size, profile, lang):
     elif profile or kind == "office":
         yield from bands(rows, env, size, kind, profile)
     elif studio_plan.eligible(rooms, env):
-        for alternate in (False, True):
+        for alternate in (False, True, "compact_bath", "wide_kitchen"):
             yield studio_plan.generate(rooms, env, lang, detailed=True, alternative=alternate)
     else:
         counts = Counter(r["role"] for r in rows)
@@ -96,7 +97,9 @@ def _generate(kind, rows, rooms, env, size, profile, lang):
         yield from bands(rows, env, size, kind, profile)
 
 
-def _proposals(kind, rows, rooms, env, size, profile, lang, south):
+def _proposals(kind, rows, rooms, env, size, profile, lang, south, rules):
+    from architecture_engine import _check
+    side = [r for r in rules if r["kind"] == "orientation" and r["direction"] in ("east", "west")]
     for plan in _generate(kind, rows, rooms, env, size, profile, lang):
         plan.update(kind="architecture", version="2.8", engine_version="2.9", extended=kind)
         plan.setdefault("indoor_area", plan["area"])
@@ -105,8 +108,18 @@ def _proposals(kind, rows, rooms, env, size, profile, lang, south):
             # The cutout fixes the façade orientation.
             yield plan
         else:
-            yield reflect(plan, south=south)
-            yield reflect(deepcopy(plan), east=True)
+            reflect(plan, south=south)
+            # A side constraint can require the other hand, but the two
+            # hands must never use two slots in the same comparison.
+            if side:
+                other = reflect(deepcopy(plan), east=True)
+
+                def matches(p):
+                    return sum(r["mandatory"] and _check(r, p) for r in side), sum(_check(r, p) for r in side)
+
+                if matches(other) > matches(plan):
+                    plan = other
+            yield plan
 
 
 def evaluate_extended(text, rooms, env, size, program, lang):
@@ -183,7 +196,7 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                 for r in ([r for r in orientations if r["mandatory"]] or orientations))
     seen, failed, plans = set(), [], []
     try:
-        candidates = _proposals(kind, rows, rooms, env, size, profile, lang, south)
+        candidates = _proposals(kind, rows, rooms, env, size, profile, lang, south, rules)
         for plan in islice(candidates, MAX_TRIALS):
             signature = digest([(c["number"], c["polygon"]) for c in plan["cells"]])
             if signature in seen:
@@ -237,4 +250,5 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                                       "footprint", "courtyard", "indoor_area", "outdoor", "engine_version") if k in p}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
+    describe(plans, report["variants"], tr)
     return report, plans

@@ -102,7 +102,12 @@ def _fit(iw, ih, t, door, main, wants, detailed=False, alternative=False):
             if any(abs(a-wants[k]) > 5000 for a, k in zip(areas, ("bath", "kitchen", "entry"))):
                 continue
             score = (2*abs(bw-bh)+abs(kh-bh), abs(eh-1500), abs(remaining-wants["living"]))
-            if alternative:
+            if alternative == "compact_bath":
+                # Prioritise frontage for the entrance instead of a square shower room.
+                score = (bw, kw, abs(eh-1500))
+            elif alternative == "wide_kitchen":
+                score = (-kw, bw, abs(eh-1500))
+            elif alternative:
                 # Explore a deeper kitchen and a different entrance distribution.
                 score = (-kh, abs(eh-1500), abs(bw-bh), abs(remaining-wants["living"]))
             if best is None or score < best[0]:

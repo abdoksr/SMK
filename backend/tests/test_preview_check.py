@@ -70,6 +70,31 @@ class Preview(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             preview_check._verify_wc_square(plan)
 
+    def test_footprint_ignores_reflections_and_labels_but_detects_layout_changes(self):
+        cells = [
+            {"role": "living", "polygon": [(0, 0), (7000, 0), (7000, 2500), (3000, 2500), (3000, 5000), (0, 5000)]},
+            {"role": "bedroom", "polygon": [(3000, 2500), (5000, 2500), (5000, 5000), (3000, 5000)]},
+            {"role": "bedroom", "polygon": [(5000, 2500), (7000, 2500), (7000, 5000), (5000, 5000)]},
+        ]
+
+        def footprint(items):
+            return preview_check._layout_footprint({"width": 7, "depth": 5, "cells": items})
+
+        original = footprint(cells)
+        for fx, fy in ((False, False), (True, False), (False, True), (True, True)):
+            others = []
+            for i, cell in enumerate(reversed(cells)):
+                points = [(7000 - x if fx else x, 5000 - y if fy else y) for x, y in cell["polygon"]]
+                points = list(reversed(points[1:] + points[:1]))
+                others.append(dict(cell, number=i, name=str(i), polygon=points + [points[0]]))
+            self.assertEqual(original, footprint(others))
+        extra = [(2000, 0)] + cells[0]["polygon"][1:] + [(0, 0)]
+        self.assertEqual(original, footprint([dict(cells[0], polygon=extra), *cells[1:]]))
+        shifted = [dict(cell, polygon=[(x + 300 if x == 5000 else x, y) for x, y in cell["polygon"]])
+                   for cell in cells]
+        self.assertNotEqual(original, footprint(shifted))
+        self.assertNotEqual(original, footprint([dict(cells[0], role="kitchen"), *cells[1:]]))
+
     @unittest.skipUnless(os.getenv("SMK_TEST_MONGO_URL"), "SMK_TEST_MONGO_URL required")
     def test_preview(self):
         client = MongoClient(os.environ["SMK_TEST_MONGO_URL"])
@@ -88,7 +113,8 @@ class Preview(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=180, capture_output=True, text=True)
         logs = "\n".join(line for line in result.stderr.splitlines()
-                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210", "SMK211", "SMK212", "SMK213", "SMK214", "SMK215")))
+                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210", "SMK211",
+                                                               "SMK212", "SMK213", "SMK214", "SMK215", "SMK216")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -104,6 +130,7 @@ class Preview(unittest.TestCase):
             for brief in ("T2", "T3"):
                 self.assertIn(f"SMK215 mode={mode} brief={brief} variants=3 zone=800x800 overlap=0 "
                               "route=direct dxf=mm write=none", logs)
+                self.assertIn(f"SMK216 mode={mode} brief={brief} variants=3 distinct=3 mirrors=0 write=none", logs)
             for seats in (4, 6):
                 self.assertIn(f"SMK213 mode={mode} seats={seats} variants=3 route=direct dxf=mm pdf=A3 write=none", logs)
         for marker in ("SMK212 furniture=verified", "SMK212 compact=verified",

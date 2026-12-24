@@ -90,25 +90,12 @@ def quality(plan, tr):
 
 
 def different(a, b):
-    """Portion of the two plans assigned to different rooms, including recesses."""
-    other = {c["number"]: Polygon(c["polygon"]) for c in b["cells"]}
-    return sum(Polygon(c["polygon"]).symmetric_difference(other[c["number"]]).area
-               for c in a["cells"])/(2e6*a["area"])
+    """Fraction with different uses after aligning the entire footprint."""
+    from plan_diversity import Allocation
+    return Allocation(a).distance(Allocation(b))
 
 
 def shortlist(plans):
-    """Prefer reviewed quality first, then distinct allocations over near duplicates."""
-    if not plans:
-        return []
-    pool = sorted(plans, key=lambda p: (len(p["issues"]), -p["score"]))
-    picked = [pool.pop(0)]
-    while pool and len(picked) < 3:
-        options = [(min(different(p,s) for s in picked), p) for p in pool]
-        candidates = [(d,p) for d,p in options if d >= .025]
-        if not candidates:
-            break
-        _, winner = max(candidates, key=lambda pair: (-len(pair[1]["issues"]),
-                                                      pair[1]["score"]+min(pair[0],.30)*30))
-        picked.append(winner)
-        pool.remove(winner)
-    return picked
+    """Choose among audited drawings only, with the same rule across families."""
+    from plan_diversity import select
+    return select(plans, balanced=True)
