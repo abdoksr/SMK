@@ -5,6 +5,9 @@ import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
 import PlanRevision from "./PlanRevision";
+import { Tradeoffs } from "./RevisionAreas";
+import { planExamples } from "./planExamples";
+import PlanDialogue, { BriefHistory } from "./PlanDialogue";
 import ZoneDiagram, { families } from "./ZoneDiagram";
 import ArchitectureStudy, { dimensions, Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
@@ -91,6 +94,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const studioExample = tr(
     "Studio de plain-pied.\nEnveloppe extérieure 7 × 5 m. Murs extérieurs 20 cm. Cloisons 10 cm.\nProgramme\n- Entrée 3 m²\n- Séjour avec coin nuit 18 m²\n- Cuisine ouverte 5 m²\n- Salle d’eau avec WC 4 m²\nContraintes\n- Entrée au nord.\n- Grande fenêtre au sud.\n- Salle d’eau accessible depuis l’entrée.",
     "Single-storey studio.\nOuter dimensions 7 × 5 m. Outer walls 20 cm. Partitions 10 cm.\nRooms\n- Entry 3 m²\n- Living room with sleeping area 18 m²\n- Open kitchen 5 m²\n- Bathroom with WC 4 m²\nConstraints\n- Entry facing north.\n- Large window facing south.\n- Bathroom accessible from the entry.");
+  const examples = planExamples(fr, studioExample);
   const confirmReplace = () => window.confirm(tr("Remplacer la saisie en cours ? Les études enregistrées restent disponibles.",
     "Replace current input? Saved studies will remain available."));
   function update(patch) {
@@ -117,30 +121,56 @@ export default function DesignStudy({ id, tasks = [] }) {
         tr("Action impossible. Votre saisie est conservée. Réessayez.", "Could not complete this action. Your input is still here. Try again."));
     } finally { gate.current = false; wait(false); }
   }
+  function applyAnalysis(data, patch = {}) {
+    if (data.program) {
+      const env = data.envelope || data.program.envelope || {};
+      update({ ...patch, rooms:data.rooms, engine:"2.8", studio:undefined, width:env.width ?? "", depth:env.depth ?? "",
+        wall:env.wall ?? "", partition:env.partition ?? "", min_door:env.min_door ?? .8 });
+    } else {
+      update({ ...patch, rooms:data.rooms, engine:undefined, studio:data.studio || undefined,
+        width:data.studio ? data.envelope.width : studio ? "" : width });
+    }
+    // A new orientation can replace a previous one. Keep the old wording
+    // in history, and show only the rules still active in the interpretation.
+    const raw = data.constraints ?? [];
+    const applied = data.program?.requirements?.map(r=>r.source).filter(Boolean);
+    const constraints = [...new Set(applied?.length ? applied : raw)];
+    review({ ...data, constraints, notes: (data.notes || []).filter(note => !raw.includes(note) && !constraints.includes(note)),
+      instructions:data.instructions || [] });
+    if (!data.rooms.length) notify(tr("Aucune pièce reconnue. Précisez les surfaces ou ajoutez les lignes à la main.",
+      "No room detected. Specify the areas or add rows manually."));
+  }
   function interpret() {
     if (rooms.length && !confirmReplace()) return;
     run(async () => {
       const { data } = await api.post(path + "/analyse", { text, lang });
-      if (data.program) {
-        const env = data.envelope || data.program.envelope || {};
-        update({ rooms:data.rooms, engine:"2.8", studio:undefined, width:env.width ?? "", depth:env.depth ?? "",
-          wall:env.wall ?? "", partition:env.partition ?? "", min_door:env.min_door ?? .8 });
-      } else {
-        update({ rooms:data.rooms, engine:undefined, studio:data.studio || undefined,
-          width:data.studio ? data.envelope.width : studio ? "" : width });
+      applyAnalysis(data);
+    });
+  }
+  function answer(request, warn) {
+    run(async () => {
+      try {
+        const { data } = await api.post(path + "/dialogue", { text, lang, ...request });
+        if (!data.program || !Array.isArray(data.rooms) || typeof data.text!=="string" ||
+            data.text.trim()!==text.trim()+"\n\n↳ "+request.reply) {
+          warn(tr("Réponse incohérente. Votre programme est conservé.",
+            "The response did not match your reply. Your brief has been kept."));
+          return;
+        }
+        applyAnalysis(data, {text:data.text});
+        notify(tr("Programme mis à jour. Vérifiez les surfaces et les contraintes.",
+          "Brief updated. Check the room areas and constraints."));
+      } catch (e) {
+        const detail = e.response?.status===422 && await validationDetail(e.response.data);
+        warn(detail || tr("Votre réponse est conservée. Vérifiez les valeurs puis réessayez.",
+          "Your reply is still here. Check the values and try again."));
       }
-      // Older servers return only notes. Newer ones also copy constraints into
-      // notes for older clients, so show each constraint just once here.
-      const constraints = data.constraints ?? [];
-      review({ ...data, constraints, notes: data.notes.filter(note => !constraints.includes(note)) });
-      if (!data.rooms.length) notify(tr("Aucune pièce reconnue. Précisez les surfaces ou ajoutez les lignes à la main.",
-        "No room detected. Specify the areas or add rows manually."));
     });
   }
   // Only send the current study, never stale controls or an approval from history.
   const base = { text, lang, layout, grouped, width, rooms:rooms.map(({name,area,group,count}) =>
     ({name,area,group,count:Number(count)})) };
-  const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8" } : { ...base, studio };
+  const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8", balanced:true } : { ...base, studio };
   const payload = architecture && approved ? { ...study, token:current.report.token,
     variant:current.report.variants[current.index].id, confirmed:true } : study;
 
@@ -204,7 +234,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       if (data.plan.kind === "architecture") {
         set({ ...form, engine:"2.8", studio:undefined }); show(data.plan);
         record({id:key,opened:true});
-        review({ program:{}, notes:[], constraints:[], instructions:[] });
+        review({ program:{}, dialogue:{}, notes:[], constraints:[], instructions:[] });
         notify(tr("Étude enregistrée en lecture seule. Vous pouvez exporter cette version ou en créer une nouvelle.",
           "Read-only saved study. You can export this version or create a new one."));
         return;
@@ -274,7 +304,14 @@ export default function DesignStudy({ id, tasks = [] }) {
             </GhostBtn>
           </div>
         </div>
+        <BriefHistory text={text} fr={fr}/>
         <p className="break-words">{revision.instruction}</p>
+        <Tradeoffs items={revision.tradeoffs} fr={fr}/>
+        {Object.keys(revision.protected_minima || {}).length>0 && <p className="break-words text-xs" style={muted}>
+          {tr("Minimums conservés","Saved minimums")} · {plan.cells
+            .filter(c=>revision.protected_minima[c.number]!=null)
+            .map(c=>c.name+" "+formatArea(revision.protected_minima[c.number],fr)+" m²").join(", ")}
+        </p>}
         <p className="break-words text-xs" style={muted}>
           {tr("Verrous conservés","Saved locks")} · {[
             ...(revision.lock_envelope ? [tr("Enveloppe et ouvertures de façade","Envelope and façade openings")] : []),
@@ -289,6 +326,12 @@ export default function DesignStudy({ id, tasks = [] }) {
         <GhostBtn testId="design-example-studio" onClick={() => replaceText(studioExample)}>
           {tr("Essayer le studio de 30 m²", "Try the 30 m² studio")}
         </GhostBtn>
+        <select className="max-w-full rounded-lg border p-2" style={field} value="" data-testid="design-example-more"
+          aria-label={tr("Autres exemples de programmes","More sample briefs")}
+          onChange={e=>{const row=examples.find(x=>x.id===e.target.value); if (row) replaceText(row.text);}}>
+          <option value="">{tr("Autres exemples","More examples")}</option>
+          {examples.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}
+        </select>
         {!!tasks.length && <select value="" className="max-w-full rounded-lg border p-2" style={field} data-testid="design-task"
           onChange={e => {const t = tasks.find(row => row.id === e.target.value); if (t) replaceText([t.title,t.description].filter(Boolean).join("\n"));}}>
           <option value="">{tr("Reprendre une tâche", "Use a task")}</option>
@@ -302,7 +345,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       <PrimaryBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
         {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
       {analysis && <aside className="space-y-2 break-words">
-        {analysis.envelope && <Envelope envelope={analysis.envelope} fr={fr}/>}
+        {analysis.envelope && <Envelope envelope={architecture ? dimensions(draft) : analysis.envelope} fr={fr}/>}
         {analysis.program?.building_type && <p>
           {({studio:"Studio", apartment:tr("Appartement","Apartment"), villa:"Villa", house:tr("Maison","House"),
             office:tr("Bureaux","Office")})[analysis.program.building_type] || tr("Type non précisé","Unspecified type")}
@@ -318,6 +361,8 @@ export default function DesignStudy({ id, tasks = [] }) {
           <summary className="cursor-pointer">{tr("Consignes de dessin extraites", "Extracted drawing instructions")}</summary>
           <ul className="ml-5 mt-2 list-disc">{analysis.instructions.map((n,i) => <li key={i}>{n}</li>)}</ul>
         </details>}
+        {architecture && (analysis.dialogue || saved?.opened) && <PlanDialogue key={id+"-"+text}
+          {...{fr,draft,busy}} dialogue={analysis.dialogue} send={answer} onDirty={mark}/>}
       </aside>}
       {rooms.length>0 && <>
         <h3 className="border-t pt-4 font-semibold" style={border}>{tr("Vérifier les surfaces", "Review areas")}</h3>

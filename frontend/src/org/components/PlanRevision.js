@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import api from "@/org/lib/api";
 import { Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
+import { PlanMetrics, CourtyardAreas } from "./PlanMetrics";
+import { RevisionAreas, Tradeoffs, minimaPolicy } from "./RevisionAreas";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
 
@@ -12,7 +14,9 @@ const muted = {color:"var(--ink-muted)"};
 // Compare the same numbered spaces in both plans, even when their display order changes.
 function Changes({ source, variant, fr }) {
   const tr = (a,b) => fr ? a : b;
-  const rows = variant.cells.map(c => ({...c, before:source.cells.find(p=>p.number===c.number)?.area}));
+  const hasTargets = !!variant.original_targets?.length;
+  const rows = variant.cells.map(c => ({...c, before:source.cells.find(p=>p.number===c.number)?.area,
+    original:variant.original_targets?.find(row=>row.number===c.number)?.requested}));
   const delta = (a,b) => (a-b).toLocaleString(fr ? "fr-FR" : "en-GB",
     {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:"exceptZero"});
   return <div className="min-w-0 space-y-3">
@@ -21,9 +25,11 @@ function Changes({ source, variant, fr }) {
     </ul>}
     <div className="overflow-x-auto">
       <table className="w-full text-right text-xs tabular-nums sm:text-sm" data-testid="revision-comparison">
-        <caption className="pb-2 text-left font-semibold">{tr("Surfaces utiles en m²","Net areas in m²")}</caption>
+        <caption className="pb-2 text-left font-semibold">{variant.courtyard ? tr("Programme avec patio en m²","Schedule including patio in m²") :
+          tr("Surfaces utiles en m²","Net areas in m²")}</caption>
         <thead style={muted}>
           <tr><th className="text-left" scope="col">{tr("Pièce","Room")}</th>
+            {hasTargets && <th className="pl-2" scope="col">{tr("Cible initiale","Original target")}</th>}
             <th className="pl-2" scope="col">{tr("Avant","Before")}</th>
             <th className="pl-2" scope="col">{tr("Cible","Target")}</th>
             <th className="pl-2" scope="col">{tr("Après","After")}</th>
@@ -32,6 +38,7 @@ function Changes({ source, variant, fr }) {
         </thead>
         <tbody>{rows.map(c => <tr key={c.number} className="border-t" style={border}>
           <th scope="row" className="max-w-[11rem] break-words py-2 text-left font-normal">{c.name}</th>
+          {hasTargets && <td className="pl-2">{Number.isFinite(c.original) ? formatArea(c.original,fr) : "—"}</td>}
           <td className="pl-2">{formatArea(c.before,fr)}</td>
           <td className="pl-2">{formatArea(c.requested,fr)}</td>
           <td className="pl-2 font-medium">{formatArea(c.area,fr)}</td>
@@ -39,12 +46,14 @@ function Changes({ source, variant, fr }) {
         </tr>)}</tbody>
         <tfoot className="border-t font-semibold" style={border}><tr>
           <th className="pt-2 text-left" scope="row">Total</th>
+          {hasTargets && <td>{formatArea(variant.original_targets.reduce((n,c)=>n+Number(c.requested),0),fr)}</td>}
           <td>{formatArea(source.area,fr)}</td>
           <td>{formatArea(rows.reduce((n,c)=>n+c.requested,0),fr)}</td>
           <td>{formatArea(variant.area,fr)}</td><td>{delta(variant.area,source.area)}</td>
         </tr></tfoot>
       </table>
     </div>
+    <CourtyardAreas {...{variant,fr}}/>
     {!!variant.reasons?.length && <ul className="ml-4 list-disc break-words text-xs" style={muted}>
       {variant.reasons.map((s,i) => <li key={i}>{s}</li>)}
     </ul>}
@@ -60,6 +69,12 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
   const [command, setCommand] = useState("");
   const [locked, setLocked] = useState(source.revision?.locked_rooms || []);
   const [envelope, setEnvelope] = useState(source.revision?.lock_envelope ?? true);
+  // Legacy unversioned studies have no revision area policy.
+  const supportsPolicy = !!(source.version || source.engine_version);
+  const [protect, setProtect] = useState(source.revision?.protect_initial ?? true);
+  const [minima, setMinima] = useState(source.revision?.protected_minima || {});
+  const {protected_minima,invalid} = minimaPolicy(minima);
+  const [tradeoffsAccepted, acceptTradeoffs] = useState(false);
   const [report, setReport] = useState(null);
   const [index, setIndex] = useState(0);
   const [approved, approve] = useState(false);
@@ -75,30 +90,46 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       source.cells.some(row=>row.number===c.number && row.name===c.name) &&
       Number.isFinite(c.requested) && Number.isFinite(c.area));
   const request = {source_id:sourceId, instruction:command.trim(), locked_rooms:locked,
-    lock_envelope:envelope, lang};
-  const accepted = ready && approved ? {...request, token:report.token, variant:variant.id, confirmed:true} : null;
+    lock_envelope:envelope, lang,
+    ...(supportsPolicy ? {protect_initial:protect,protected_minima} : {})};
+  const needsTradeoffs = !!variant?.tradeoffs?.length;
+  const accepted = ready && approved && (!needsTradeoffs || tradeoffsAccepted) && !invalid.length ?
+    {...request, token:report.token, variant:variant.id, confirmed:true,
+      ...(needsTradeoffs ? {accept_tradeoffs:true} : {})} : null;
   const displayed = before || !preview ? source : preview;
   const bedroom = source.cells.find(c=>c.role==="bedroom");
   const living = source.cells.find(c=>c.role==="living");
+  const entry = source.cells.find(c=>c.role==="entry");
   const room = bedroom || living;
   const article = /^chambre\b/i.test(room?.name) ? "la " : /^(séjour|salon)\b/i.test(room?.name) ? "le " : "";
-  const examples = [
+  // Non-rectangular layouts and other extended types support locks and
+  // wardrobes only. Keep suggestions within the capabilities of each plan.
+  const storageRoom = entry || bedroom || living ||
+    source.cells.find(c=>!["bath","wc","corridor","patio"].includes(c.role));
+  const examples = source.extended ? [
+    storageRoom && tr("Ajoute un placard dans "+storageRoom.name, "Add a wardrobe in "+storageRoom.name),
+    tr("Verrouille les façades", "Lock the envelope"),
+  ].filter(Boolean) : [
     room && tr("Ajoute une fenêtre dans "+article+room.name, "Add a window in "+room.name),
     tr("Optimise les circulations", "Optimize circulation"),
     tr("Propose trois variantes", "Propose three variants"),
+    supportsPolicy && entry && tr("Ajoute un placard dans l’entrée","Add a wardrobe in the entry"),
+    supportsPolicy && bedroom && tr(
+      "Agrandis "+article+room.name+" de 1 m² et ajoute un dressing dans "+article+room.name,
+      "Increase "+room.name+" by 1 m² and add a wardrobe in "+room.name),
   ].filter(Boolean);
 
   function clearPreview() {
     draw(null); showBefore(false); setChild(null); warn(""); onDisplay(null);
   }
   function reset() {
-    clearPreview(); setReport(null); setIndex(0); approve(false);
+    clearPreview(); setReport(null); setIndex(0); approve(false); acceptTradeoffs(false);
   }
   function change(fn) {
     reset(); onDirty(true); fn();
   }
   function propose() {
-    if (!request.instruction || busy) return;
+    if (!request.instruction || busy || invalid.length) return;
     run(async () => {
       reset();
       const {data} = await api.post(path+"/revision/propose",request);
@@ -116,7 +147,8 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
         throw error;
       }
       if (!matchesPreview(data, source, variant) || data.id!==variant.id ||
-          data.revision?.parent_id!==sourceId || data.revision.instruction!==request.instruction) {
+          data.revision?.parent_id!==sourceId || data.revision.instruction!==request.instruction ||
+          JSON.stringify(data.revision.tradeoffs || [])!==JSON.stringify(variant.tradeoffs || [])) {
         reset();
         warn(tr("La version reçue diffère de la proposition validée. Relancez la vérification.",
           "The returned version differs from your approval. Check the request again."));
@@ -150,9 +182,16 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       <textarea ref={input} className="w-full min-w-0 rounded-lg border px-3 py-2" rows={2}
         data-testid="revision-instruction" style={field} value={command} maxLength={240}
         onChange={e => change(()=>setCommand(e.target.value))}
-        placeholder={tr("Agrandis le séjour de 1 m² sans modifier la surface totale",
+        placeholder={source.extended ? examples[0] : tr("Agrandis le séjour de 1 m² sans modifier la surface totale",
           "Increase the living room by 1 m² without changing the total area")}/>
     </label>
+    {supportsPolicy && <p className="text-xs" style={muted}>
+      {source.extended ? tr(
+        "Ici, vous pouvez verrouiller des éléments ou ajouter un placard. Pour modifier le plan, reprenez le programme et relancez le calcul.",
+        "You can lock items or add a wardrobe here. To change the layout, edit the brief and run the checks again.") :
+        tr("Pour combiner des demandes, utilisez « puis » et répétez le nom exact des pièces.",
+        "Use “then” to combine requests and repeat the exact room names.")}
+    </p>}
     <div className="flex min-w-0 flex-wrap gap-2 text-xs">
       {examples.map((s,i)=><GhostBtn key={i} testId={"revision-example-"+i}
         onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
@@ -172,11 +211,14 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
           <span className="min-w-0 break-words">{String(c.number).padStart(2,"0")} · {c.name}</span>
         </label>)}
       </div>
-      <p style={muted} className="text-xs">{tr(
+      <p style={muted} className="text-xs">{source.extended ? tr(
+        "Décochez la pièce avant d’y ajouter un rangement.", "Unlock a room before adding storage.") : tr(
         "Décochez les éléments à libérer, y compris ceux verrouillés par une consigne précédente. Pour ajouter une fenêtre, décochez l’enveloppe et la pièce concernée.",
         "Untick items to release them, including locks from earlier instructions. To add a window, untick the envelope and the room concerned.")}</p>
     </fieldset>
-    <PrimaryBtn testId="revision-propose" disabled={busy || !request.instruction} onClick={propose}>
+    {supportsPolicy && <RevisionAreas {...{source,fr,protect,minima,invalid}}
+      setProtect={next=>change(()=>setProtect(next))} setMinima={next=>change(()=>setMinima(next))}/>}
+    <PrimaryBtn testId="revision-propose" disabled={busy || !request.instruction || !!invalid.length} onClick={propose}>
       {tr("Vérifier la modification","Check the change")}
     </PrimaryBtn>
     {warning && <p role="alert" style={{color:"var(--danger)"}}>{warning}</p>}
@@ -189,13 +231,23 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
         {report.variants.map((v,i)=><label key={v.id} className="flex items-center gap-2 rounded-lg border px-3 py-2"
           style={index===i ? {borderColor:"var(--org-accent)"} : border}>
           <input type="radio" data-testid={"revision-variant-"+i} checked={index===i}
-            onChange={()=>{clearPreview();setIndex(i);approve(false);}}/>
+            onChange={()=>{clearPreview();setIndex(i);approve(false);acceptTradeoffs(false);}}/>
           {tr("Variante ","Option ")}{i+1} · {formatArea(v.area,fr)} m²
         </label>)}
       </fieldset>}
       <Issues items={variant?.issues} fr={fr}/>
       {ready && <>
+        <PlanMetrics variants={report.variants} {...{index,fr}} testId="revision-metrics"/>
         <Changes {...{source,variant,fr}}/>
+        {needsTradeoffs && <>
+          <Tradeoffs items={variant.tradeoffs} fr={fr}/>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" data-testid="revision-accept-tradeoffs" checked={tradeoffsAccepted}
+              onChange={e=>{clearPreview();acceptTradeoffs(e.target.checked);}}/>
+            {tr("J’accepte ces écarts par rapport aux surfaces initiales.",
+              "I accept these differences from the original room areas.")}
+          </label>
+        </>}
         <label className="flex items-start gap-2">
           <input type="checkbox" data-testid="revision-confirm" checked={approved}
             onChange={e=>{clearPreview();approve(e.target.checked);}}/>

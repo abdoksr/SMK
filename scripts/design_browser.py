@@ -84,7 +84,12 @@ def exercise_design(page, download, screenshot):
     expect(find("room-name-4")).to_have_value("Chambre 2")
     expect(find("room-name-5")).to_have_value("Chambre 3")
     constraints = find("design-constraints").locator("li")
-    expect(constraints).to_have_count(4)
+    # The four compound sentences expand to six distinct active clauses.
+    expect(constraints).to_have_text([
+        "Entrée au nord", "séjour et chambre parentale au sud", "Cuisine ouverte sur le séjour",
+        "WC séparé", "sans accès direct depuis le séjour ou la cuisine",
+        "Chaque chambre a une fenêtre et un accès par le dégagement",
+    ])
     for instruction in constraints.all_text_contents():
         expect(page.get_by_text(instruction, exact=True)).to_have_count(1)
     expect(find("design-architecture")).to_be_checked()
@@ -95,7 +100,7 @@ def exercise_design(page, download, screenshot):
     expect(find("design-status")).to_contain_text("Aucune pièce reconnue")
     expect(find("room-name-0")).to_have_count(0)
     expect(find("design-draw")).to_have_count(0)
-    print("OK · apartment brief, 9 rooms, 100 m², four separate constraints, no stale rooms", flush=True)
+    print("OK · apartment brief, 9 rooms, 100 m², six active clauses, no stale rooms", flush=True)
     find("design-task").select_option(index=1)
     assert find("design-text").input_value()
     find("design-example").click()
@@ -179,6 +184,13 @@ def _verify_exports(find, download, room_count, prefix="design-"):
 def _architecture(page, download, screenshot):
     """End-to-end checks on the same unedited programmes used in the API tests."""
     find = page.get_by_test_id
+    find("design-example-more").select_option("dialogue")
+    pending = _post(page, "analyse", "analyse").json()
+    assert pending["dialogue"]["questions"]
+    find("dialogue-answer").fill("Cloisons 10 cm")
+    corrected = _post(page, "dialogue-send", "dialogue", prefix="").json()
+    assert corrected["envelope"]["partition"] == .1 and len(corrected["rooms"]) == 4
+    expect(find("dialogue-history")).to_be_visible()
     for name, count, area, width, depth in (
         ("studio", 4, 30, 7, 5), ("appartement_76", 8, 76, 11, 8), ("appartement_b", 9, 100, 13, 8.5),
     ):
@@ -192,7 +204,8 @@ def _architecture(page, download, screenshot):
         expect(find("design-depth")).to_have_value(str(depth))
         expect(find("design-draw")).to_be_disabled()
         report = _post(page, "feasibility", "feasibility").json()
-        assert report["feasible"] and report["variants"], (name, report["issues"])
+        assert report["feasible"] and len(report["variants"]) == 3, (name, report["issues"])
+        expect(find("design-metrics").first).to_be_visible()
         assert not any(row["status"] == "blocked" for row in report["requirements"])
         expect(find("design-requirements")).to_be_visible()
         expect(find("design-comparison").locator("tbody tr")).to_have_count(count)
@@ -280,6 +293,50 @@ def _architecture(page, download, screenshot):
     expect(find("design-feasibility")).to_be_disabled()
     expect(find("design-dxf")).to_have_count(0)
     print("OK · V2.8 impossible and incomplete studies blocked before drawing or export", flush=True)
+    _advanced(page, download, screenshot)
+
+
+def _advanced(page, download, screenshot):
+    find = page.get_by_test_id
+    for example in ("interior", "villa", "office", "L", "U", "patio"):
+        find("design-example-more").select_option(example)
+        parsed = _post(page, "analyse", "analyse").json()
+        variants = _post(page, "feasibility", "feasibility").json()["variants"]
+        assert 2 <= len(variants) <= 3 and variants[0]["extended"] == example
+        find("design-confirm").check()
+        plan = _post(page, "draw", "preview").json()
+        assert plan["id"] == variants[0]["id"]
+        expect(find("architecture-svg")).to_be_visible()
+        if example == "patio":
+            assert plan["indoor_area"] < plan["area"]
+            _verify_exports(find, download, len(parsed["rooms"]))
+            screenshot("design29-patio")
+        print("OK · V2.9", example, len(variants), flush=True)
+
+    find("design-text").fill((FIXTURES / "appartement_b.txt").read_text(encoding="utf-8"))
+    _post(page, "analyse", "analyse")
+    _post(page, "feasibility", "feasibility")
+    find("design-variant-2").check()
+    find("design-confirm").check()
+    plan = _post(page, "draw", "preview").json()
+    _post(page, "revision-start", "save", prefix="")
+    expect(find("revision-protect")).to_be_checked()
+    find("revision-instruction").fill(
+        "Déplace la cuisine près de l’entrée, agrandis la chambre parentale de 3 m², "
+        "ajoute un dressing et conserve le salon ainsi que les murs extérieurs.")
+    assert not _post(page, "propose", "revision/propose", prefix="revision-").json()["feasible"]
+    find("revision-protect").uncheck()
+    proposal = _post(page, "propose", "revision/propose", prefix="revision-").json()
+    assert len(proposal["variants"][0]["tradeoffs"]) == 2
+    find("revision-confirm").check()
+    expect(find("revision-preview")).to_be_disabled()
+    find("revision-accept-tradeoffs").check()
+    child = _post(page, "preview", "revision/preview", prefix="revision-").json()
+    assert child["geometry"]["walls"] == plan["geometry"]["walls"]
+    expect(find("revision-result").get_by_test_id("architecture-svg")).to_be_visible()
+    _verify_exports(find, download, len(plan["cells"]), prefix="revision-")
+    screenshot("design29-combined")
+    print("OK · V2.9 compound revision, protected rooms, explicit consent and exports", flush=True)
 
 
 def _select_dxf(find, dxf, state):

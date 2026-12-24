@@ -90,7 +90,7 @@ test("editing a new preview explicitly saves the parent once",async()=>{
   expect(find("revision-start").textContent).toContain("Enregistrer");
   expect(api.post.mock.calls.some(c=>c[0].endsWith("/save"))).toBe(false);
   await response("revision-start",{id:"original"});
-  expect(api.post).toHaveBeenLastCalledWith(path+"/save",{...study,token:"draft",variant:proposal.id,confirmed:true});
+  expect(api.post).toHaveBeenLastCalledWith(path+"/save",{...study,balanced:true,token:"draft",variant:proposal.id,confirmed:true});
   expect(find("revision-lock-envelope").checked).toBe(true);
   expect(find("revision-source")).toBeTruthy();
   expect(find("revision-propose").disabled).toBe(true);
@@ -186,4 +186,97 @@ test("blocked proposals and a stale preview never expose the save or export acti
     expect(host.querySelector('[role="alert"]').textContent).toContain("differs");
     expect(find("revision-instruction").value).toBe(instruction);
   }
+});
+
+async function protectedRevision(lang="fr", extra={}) {
+  api.get.mockImplementation(async url=>url.endsWith("/history/original") ?
+    {data:{study,plan:{...source,version:"2.8",engine_version:"2.9",...extra}}} :
+    {data:{items}});
+  await begin(lang);
+}
+
+test("versioned sketches guard original targets and use exact per-room minimums including decimal commas",async()=>{
+  await protectedRevision();
+  expect(find("revision-protect").checked).toBe(true);
+  await response("revision-propose",report);
+  const expected={...body,protect_initial:true,protected_minima:{}};
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/propose",expected);
+  await click("revision-confirm");
+  await click("revision-min-open");
+  for (const value of ["3,222","nan","0","1e2","4 m²","-1","12.3.5"]) {
+    await change("revision-min-1",value);
+    expect(find("revision-propose").disabled).toBe(true);
+    expect(find("revision-preview")).toBeNull();
+  }
+  await change("revision-min-1","19,25");
+  expect(find("revision-propose").disabled).toBe(false);
+  await response("revision-propose",report);
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/propose",
+    {...expected,protected_minima:{"1":19.25}});
+  await click("revision-confirm");
+  await click("revision-protect");
+  expect(find("revision-confirm")).toBeNull();
+  expect(find("revision-min-1").value).toBe("19,25");
+  await change("revision-min-1","");
+  await response("revision-propose",report);
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/propose",{...expected,protect_initial:false});
+});
+
+test("explicit trade-off approval is bound to the chosen variant and saved separately",async()=>{
+  const original_targets=[{number:1,requested:18.5},{number:2,requested:11.5}];
+  const tradeoffs=["Living area 18.5 → 20 m²"];
+  const revised = {...proposal,tradeoffs,original_targets,metrics:{area:80,daylight:91,storage:0,circulation:76,privacy:84}};
+  const policy = {protect_initial:false,protected_minima:{"1":17.25},original_targets,tradeoffs};
+  const withPolicy = {...source,revision:{...revision.revision,...policy,locked_rooms:[],lock_envelope:true}};
+  await protectedRevision("en",withPolicy);
+  expect(find("revision-min-1").value).toBe("17.25");
+  expect(find("revision-protect").checked).toBe(false);
+  await response("revision-propose",{...report,variants:[revised,{...revised,id:"other"}]});
+  expect(find("revision-metrics").textContent).toContain("Storage");
+  expect(find("revision-comparison").textContent).toContain("Original target");
+  expect(find("revision-comparison").textContent).toContain("18.50");
+  expect(find("revision-tradeoffs").textContent).toContain(tradeoffs[0]);
+  await click("revision-confirm");
+  expect(find("revision-preview").disabled).toBe(true);
+  await click("revision-accept-tradeoffs");
+  expect(find("revision-preview").disabled).toBe(false);
+  await click("revision-variant-1");
+  expect(find("revision-accept-tradeoffs").checked).toBe(false);
+  expect(find("revision-confirm").checked).toBe(false);
+  await click("revision-variant-0");
+  await click("revision-accept-tradeoffs");
+  await click("revision-confirm");
+  const req = {...accepted,lang:"en",protect_initial:false,protected_minima:{"1":17.25},accept_tradeoffs:true};
+  await response("revision-preview",{...revision,revision:{...revision.revision,...policy}});
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/preview",req);
+  expect(find("revision-save")).toBeTruthy();
+  await click("revision-accept-tradeoffs");
+  expect(find("revision-save")).toBeNull();
+  expect(find("revision-preview").disabled).toBe(true);
+  await click("revision-accept-tradeoffs");
+  await response("revision-preview",revision);
+  expect(find("revision-save")).toBeNull();
+  expect(find("revision-report")).toBeNull();
+});
+
+test("compound example is editable as a single request and does not send a message by itself",async()=>{
+  await protectedRevision();
+  await click("revision-example-3");
+  const message=find("revision-instruction").value;
+  expect(message).toMatch(/Agrandis .* et ajoute un dressing/);
+  expect(api.post).not.toHaveBeenCalled();
+  await response("revision-propose",report);
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/propose",
+    {...body,instruction:message,protect_initial:true,protected_minima:{}});
+});
+
+test("extended layouts only suggest locks or wardrobe edits",async()=>{
+  await protectedRevision("en",{...source,extended:"L"});
+  expect(find("revision-editor").textContent).toContain("edit the brief");
+  await click("revision-example-0");
+  expect(find("revision-instruction").value).toBe("Add a wardrobe in Chambre 1");
+  await click("revision-example-1");
+  expect(find("revision-instruction").value).toBe("Lock the envelope");
+  expect(find("revision-example-2")).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
 });

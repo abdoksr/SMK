@@ -27,7 +27,7 @@ const plan = {kind:"architecture", dimensions:[[0,0,7000,100,100],[1,0,5000,100,
     polygon,label:[1000+i*1500,3300]})),
   geometry:{walls:[polygon],partitions:[polygon],doors:[line],windows:[line],fixtures:[line],sanitary:[line],limits:[line]},
 };
-const form = {...envelope, layout:"horizontal",grouped:true,rooms,text,lang:"fr",engine:"2.8"};
+const form = {...envelope, layout:"horizontal",grouped:true,rooms,text,lang:"fr",engine:"2.8",balanced:true};
 const variant = {id:"first", cells:plan.cells, area:plan.area, reasons:["Conserver les surfaces."], score:9};
 const report = {feasible:true,token:"test-only",issues:[],
   requirements:[{id:"R1",source:"Entrée au nord",status:"applied",message:"Orientation nord"}],
@@ -179,7 +179,8 @@ test("dimension parser accepts metric units and rejects truncated or ambiguous i
 
 test("an inconsistent or critical preview never reaches the drawing or exports", async () => {
   await analyse();
-  for (const patch of [{width:12}, {issues:[{severity:"critical",message:"Collision"}]}]) {
+  for (const patch of [{width:12}, {engine_version:"2.9",id:"stale"}, {engine_version:"2.9"},
+    {issues:[{severity:"critical",message:"Collision"}]}]) {
     await check();
     await click("design-confirm");
     api.post.mockResolvedValueOnce({data:{...plan,...patch}});
@@ -245,4 +246,164 @@ test("an ambiguous, stale or cancelled English edit cannot change a room",async 
   await setField("room-area-0","2.95");
   expect(find("design-edit-apply")).toBeNull();
   expect(find("room-area-2").value).toBe("5");
+});
+
+const dialogue = {mode:"local",scope:"Un niveau",corrections:["séjor → séjour"],
+  questions:[{id:"width",message:"Quelle largeur ?",hint:"Largeur 7 m"}],
+  levels:[{label:"RDC", rooms:["Cuisine"]},{label:"R+1",rooms:["Chambre"]}]};
+
+async function interactive(lang="fr") {
+  await mount(lang);
+  await setField("design-text",text);
+  api.post.mockResolvedValueOnce({data:{...analysis,dialogue,envelope:{...envelope,width:null}}});
+  await click("design-analyse");
+}
+
+test("clarifications preserve the original brief, manual room changes, incomplete values and earlier replies",async()=>{
+  await interactive();
+  expect(find("dialogue-questions").textContent).toContain("Quelle largeur");
+  expect(find("dialogue-corrections").textContent).toContain("séjor → séjour");
+  expect(find("dialogue-levels").textContent).toContain("R+1");
+  expect(find("design-envelope").textContent).not.toContain("0 ×");
+  await setField("room-area-0","2.75");
+  await setField("room-area-3","");
+  await setField("design-wall","25 cm");
+  await setField("dialogue-answer","Largeur 7 m");
+  const rows = rooms.map((r,i)=>i===0?{...r,area:2.75}:i===3?{...r,area:null}:r);
+  const env = {...envelope,wall:.25};
+  const first = text+"\n\n↳ Largeur 7 m";
+  api.post.mockResolvedValueOnce({data:{...analysis,text:first,rooms:rows,envelope:env,dialogue:{questions:[]}}});
+  await click("dialogue-send");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/dialogue",{text,lang:"fr",reply:"Largeur 7 m",
+    rooms:rows,envelope:{...env,width:null}});
+  expect(find("dialogue-answer").value).toBe("");
+  expect(find("design-text").value).toBe(first);
+  expect(find("room-area-0").value).toBe("2.75");
+  expect(find("dialogue-questions")).toBeNull();
+  expect(find("design-feasibility").disabled).toBe(true);
+  const second = "Salle d’eau 4 m²";
+  await setField("dialogue-answer",second);
+  const complete = first+"\n\n↳ "+second;
+  const filled = rows.map((r,i)=>i===3?{...r,area:4}:r);
+  api.post.mockResolvedValueOnce({data:{...analysis,text:complete,rooms:filled,envelope:env,dialogue:{questions:[]}}});
+  await click("dialogue-send");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/dialogue",{text:first,lang:"fr",reply:second,rooms:rows,envelope:env});
+  expect(find("dialogue-history").textContent).toContain(second);
+  expect(find("dialogue-history").textContent).toContain("Largeur 7 m");
+  await check();
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",{...form,...env,rooms:filled,text:complete});
+  await click("design-confirm");
+  await setField("dialogue-answer","Cloisons 12 cm");
+  api.post.mockResolvedValueOnce({data:{...analysis,envelope:{...env,partition:.12},text:complete+"\n\n↳ Cloisons 12 cm",dialogue:{}}});
+  await click("dialogue-send");
+  expect(find("design-confirm")).toBeNull();
+  expect(find("design-draw").disabled).toBe(true);
+});
+
+test("unrecognized and stale replies leave both brief and reply available in English",async()=>{
+  await interactive("en");
+  await setField("dialogue-answer","Make it bigger");
+  api.post.mockRejectedValueOnce({response:{status:422,data:{detail:"Please name the room."}}});
+  await click("dialogue-send");
+  expect(find("dialogue-error").textContent).toContain("Please name the room");
+  expect(find("dialogue-answer").value).toBe("Make it bigger");
+  expect(find("design-text").value).toBe(text);
+  api.post.mockResolvedValueOnce({data:{...analysis,dialogue,text:"Different study"}});
+  await click("dialogue-send");
+  expect(find("design-text").value).toBe(text);
+  expect(find("dialogue-error").textContent).toContain("brief has been kept");
+  await setField("design-depth","two");
+  expect(find("dialogue-send").disabled).toBe(true);
+  await setField("design-depth","7");
+  await setField("room-area-1","-5");
+  expect(find("dialogue-send").disabled).toBe(true);
+  await setField("room-area-1","15");
+  expect(find("dialogue-send").disabled).toBe(false);
+});
+
+test("compares five design indicators, distinguishes patio and interior, and revokes consent between options",async()=>{
+  await analyse();
+  const metrics = {privacy:76,daylight:88,circulation:83,area:95,storage:0};
+  const courtyard = {...variant,metrics,indoor_area:25.95,outdoor:4,courtyard:4,score:81};
+  await check({...report,variants:[courtyard,{...courtyard,id:"other",score:80}]});
+  expect(find("design-metrics").textContent).toContain("Rangements");
+  expect(find("design-metrics").textContent).toContain("Lumière naturelle");
+  expect(find("design-metrics").textContent).toContain("81");
+  expect(find("design-comparison").textContent).toContain("Programme avec patio");
+  await click("design-confirm");
+  await click("design-variant-1");
+  expect(find("design-confirm").checked).toBe(false);
+  await click("design-confirm");
+  api.post.mockResolvedValueOnce({data:plan});
+  await click("design-draw");
+  expect(find("design-plan")).toBeNull();
+  await check({...report,variants:[courtyard]});
+  await click("design-confirm");
+  api.post.mockResolvedValueOnce({data:{...plan,...courtyard}});
+  await click("design-draw");
+  expect(find("design-plan").textContent).toContain("Intérieur · 25,95 m²");
+  expect(find("design-plan").textContent).not.toContain("29,95 m² utiles");
+});
+
+test("the room table also answers clarification questions and the latest orientation replaces stale wording",async()=>{
+  await interactive();
+  await setField("design-width","7000 mm");
+  expect(find("dialogue-questions")).toBeNull();
+  expect(find("design-envelope").textContent).toContain("7 × 5");
+  await setField("design-width","");
+  expect(find("dialogue-questions")).not.toBeNull();
+  const reply = "Entrée au sud";
+  await setField("dialogue-answer",reply);
+  api.post.mockResolvedValueOnce({data:{...analysis,text:text+"\n\n↳ "+reply,notes:["Entrée au nord"],
+    program:{...analysis.program,requirements:[{source:reply},{source:reply}]},dialogue:{}}});
+  await click("dialogue-send");
+  expect(find("design-constraints").querySelectorAll("li")).toHaveLength(1);
+  expect(find("design-constraints").textContent).toContain(reply);
+  expect(host.textContent).not.toContain("Entrée au nord");
+});
+
+test.each(["fr","en"])("all examples are editable %s briefs, selecting them never automatically starts a study", async lang=>{
+  await mount(lang);
+  const confirm = jest.spyOn(window,"confirm").mockReturnValue(true);
+  try {
+    const selector = find("design-example-more");
+    for (const option of [...selector.options].slice(1)) {
+      await setField("design-example-more",option.value);
+      const value = find("design-text").value;
+      expect(value).toContain("m²");
+      if (option.value==="dialogue") expect(value).not.toMatch(/Cloisons|Partitions/);
+      if (option.value==="levels") expect(value).toContain(lang==="fr" ? "R+1" : "Floor 1");
+      if (["L","U"].includes(option.value)) expect(value).toContain(lang==="fr"?"Retrait":"Notch");
+      expect(selector.value).toBe("");
+    }
+    expect(find("design-text").readOnly).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+    confirm.mockReturnValue(false);
+    const last = find("design-text").value;
+    await setField("design-example-more","dialogue");
+    expect(find("design-text").value).toBe(last);
+  } finally { confirm.mockRestore(); }
+});
+
+test("a reopened sketch keeps replies for the next turn and never reuses a previous approval",async()=>{
+  const original = text+"\n\n↳ Largeur 7 m", reply="Cloisons 12 cm";
+  const next=original+"\n\n↳ "+reply;
+  api.get.mockResolvedValueOnce({data:{items:[{id:"saved",created:"2026-12-24",area:29.95,count:4}]}});
+  await mount();
+  for (let i=0;i<20&&!find("design-history");i++)
+    await act(async () => { await new Promise(r=>setTimeout(r,10)); });
+  api.get.mockResolvedValueOnce({data:{study:{...approved,text:original},plan}});
+  await setField("design-history","saved");
+  expect(find("dialogue-history").textContent).toContain("Largeur 7 m");
+  await setField("room-area-0","2.9");
+  await setField("dialogue-answer",reply);
+  const rows = rooms.map((r,i)=>i===0?{...r,area:2.9}:r);
+  api.post.mockResolvedValueOnce({data:{...analysis,envelope:{...envelope,partition:.12},text:next,rooms:rows,dialogue:{}}});
+  await click("dialogue-send");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/dialogue",{text:original,lang:"fr",reply,rooms:rows,envelope});
+  expect(find("design-draw").disabled).toBe(true);
+  expect(find("design-text").value).toBe(next);
+  await check();
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",{...form,text:next,rooms:rows,partition:.12});
+  expect(find("design-confirm").checked).toBe(false);
 });

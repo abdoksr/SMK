@@ -12,13 +12,14 @@ export const formatArea = (n,fr) => Number(n).toLocaleString(fr ? "fr-FR" : "en-
 
 export function Envelope({ envelope, fr }) {
   const { width, depth, wall, partition, min_door } = envelope;
+  const dim = number => number == null ? "—" : format(number,fr);
   const items = [
     [fr ? "Murs" : "Walls", wall],
     [fr ? "Cloisons" : "Partitions", partition],
     [fr ? "Passage minimal" : "Minimum clear opening", min_door],
   ];
   return <div data-testid="design-envelope" className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-    <strong>{fr ? "Enveloppe extérieure" : "Outer envelope"} · {format(width,fr)} × {format(depth,fr)} m</strong>
+    <strong>{fr ? "Enveloppe extérieure" : "Outer envelope"} · {dim(width)} × {dim(depth)} m</strong>
     {items.filter(([,value]) => value != null).map(([label,value]) =>
       <span key={label} style={muted}>{label} {format(value*1000,fr)} mm</span>)}
   </div>;
@@ -41,7 +42,7 @@ function StudioDrawing({ plan, fr, active, measured }) {
     viewBox={[-u*3.3,-u*3.3,w+u*6.3,d+u*4.4].join(" ")}>
     <g transform={"translate(0 " + d + ") scale(1 -1)"}>
       {cells.map(c => <polygon key={c.number} points={points(c.polygon)}
-        fill={families[c.group][2]} opacity={active && active !== c.number ? .32 : .9}>
+        fill={(families[c.group] || families.other)[2]} opacity={active && active !== c.number ? .32 : .9}>
         <title>{c.name} · {formatArea(c.area,fr)} m²</title>
       </polygon>)}
       {layers.map(([key,color,size]) => {
@@ -96,8 +97,16 @@ export default function StudioPlan({ plan, fr }) {
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="font-semibold">{architecture ? tr("Esquisse préliminaire", "Preliminary sketch") :
         tr("Studio · Esquisse automatique", "Studio · Automatic sketch")}</h3>
-      <strong>{formatArea(plan.area,fr)} {tr("m² utiles","m² net")}</strong>
+      <strong>{formatArea(plan.area,fr)} {plan.courtyard ? tr("m² avec patio","m² including patio") : tr("m² utiles","m² net")}</strong>
     </div>
+    {plan.courtyard && Number.isFinite(plan.indoor_area) && <p className="text-xs" style={muted}>
+      {tr("Intérieur","Indoors")} · {formatArea(plan.indoor_area,fr)} m²
+      {Number.isFinite(plan.outdoor) && <> · Patio · {formatArea(plan.outdoor,fr)} m²</>}
+    </p>}
+    {plan.footprint?.shape && <p className="text-xs" style={muted}>
+      {tr("Enveloppe en ","Footprint shape ")}{plan.footprint.shape} · {tr("Retrait","Notch")}{" "}
+      {format(plan.footprint.notch_width_mm,fr)} × {format(plan.footprint.notch_depth_mm,fr)} mm
+    </p>}
     <div className="grid min-w-0 items-center gap-4 lg:grid-cols-[1.4fr_1fr]">
       <div className="min-w-0 space-y-2">
         {architecture && plan.dimensions?.length > 2 && <label className="flex items-center gap-2 text-xs">
@@ -110,7 +119,8 @@ export default function StudioPlan({ plan, fr }) {
         </div>
       </div>
       <table className="w-full table-fixed text-right text-xs tabular-nums sm:text-sm">
-        <caption className="pb-2 text-left font-semibold">{tr("Surfaces utiles en m²","Net areas in m²")}</caption>
+        <caption className="pb-2 text-left font-semibold">{plan.courtyard ? tr("Programme avec patio en m²","Schedule including patio in m²") :
+          tr("Surfaces utiles en m²","Net areas in m²")}</caption>
         <thead style={muted}><tr>
           <th scope="col" className="w-1/2 text-left">{tr("Espace","Room")}</th>
           <th scope="col" className="break-words">{tr("Demandé","Requested")}</th>
@@ -120,7 +130,7 @@ export default function StudioPlan({ plan, fr }) {
           <th scope="row" className="py-2 text-left font-normal">
             <button type="button" onClick={() => focus(active===c.number ? null : c.number)}
               className="flex w-full items-center gap-1.5 text-left" aria-pressed={active===c.number}>
-              <span className="shrink-0 rounded px-1 text-xs" style={{background:families[c.group][2],color:wine}}>{number(c.number)}</span>
+              <span className="shrink-0 rounded px-1 text-xs" style={{background:(families[c.group] || families.other)[2],color:wine}}>{number(c.number)}</span>
               <span className="min-w-0 break-words">{c.name}</span>
             </button>
           </th>

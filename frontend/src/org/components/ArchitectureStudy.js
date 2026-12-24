@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
+import { PlanMetrics, CourtyardAreas } from "./PlanMetrics";
 
 const border = { borderColor: "var(--org-border)" };
 const muted = { color: "var(--ink-muted)" };
@@ -41,6 +42,10 @@ export function validVariant(report, index) {
 export function matchesPreview(plan, study, variant) {
   return plan.kind === "architecture" && !blocked(plan.issues) && !!plan.geometry &&
     Number(plan.width) === study.width && Number(plan.depth) === study.depth &&
+    // Versioned engines return the proposal identifier. Legacy plans may
+    // identify the stored study instead, so compare their geometry below.
+    (!plan.engine_version || plan.id===variant.id) && !!plan.courtyard===!!variant.courtyard &&
+    (!variant.courtyard || (variant.courtyard===plan.courtyard && plan.indoor_area===variant.indoor_area)) &&
     plan.cells?.length === variant.cells.length && variant.cells.every(c => {
       const drawn = plan.cells.find(row => row.number === c.number);
       return drawn?.name === c.name && Math.abs(drawn.area-c.area) <= .005 &&
@@ -85,7 +90,8 @@ function Comparison({ variant, fr }) {
   const total = variant.cells.reduce((sum,c) => sum + Number(c.requested), 0);
   return <div className="min-w-0 overflow-x-auto">
     <table className="w-full text-right text-xs tabular-nums sm:text-sm" data-testid="design-comparison">
-      <caption className="pb-2 text-left font-semibold">{fr ? "Surfaces utiles en m²" : "Net areas in m²"}</caption>
+      <caption className="pb-2 text-left font-semibold">{variant.courtyard ? (fr ? "Programme avec patio en m²" : "Schedule including patio in m²") :
+        (fr ? "Surfaces utiles en m²" : "Net areas in m²")}</caption>
       <thead style={muted}><tr>
         <th className="text-left" scope="col">{fr ? "Espace" : "Room"}</th>
         <th className="pl-2" scope="col">{fr ? "Demandé" : "Requested"}</th>
@@ -213,12 +219,14 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
       </fieldset>}
       <Issues items={variant?.issues} fr={fr}/>
       {ready && <>
-        {Number.isFinite(variant.score) && <p className="text-xs" style={muted}>
+        <PlanMetrics variants={report.variants} {...{index,fr}}/>
+        {!variant.metrics && Number.isFinite(variant.score) && <p className="text-xs" style={muted}>
           {tr("Fidélité aux surfaces", "Area fit")} · {variant.score.toLocaleString(fr?"fr-FR":"en-GB")}/100
           {" · "}{tr("100 moins les écarts absolus maximal et moyen en %. Ce score mesure uniquement les surfaces.",
             "100 minus the maximum and mean absolute deviations in %. This measures area fit only.")}
         </p>}
         <Comparison variant={variant} fr={fr}/>
+        <CourtyardAreas {...{variant,fr}}/>
         <h4 className="font-semibold">{tr("Hypothèses et limites", "Assumptions and limitations")}</h4>
         <p className="text-xs" style={muted}>{tr(
           "Un seul niveau, nord en haut. L’esquisse reste à vérifier par Khaoula avant tout usage technique.",
