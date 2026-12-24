@@ -10,5 +10,6 @@
 !tests/levels2.txt
 !tests/design29.json
 !tests/bench212.json
+!tests/circulation.json
 !tests/verification_a.txt
 !tests/verification_b.txt

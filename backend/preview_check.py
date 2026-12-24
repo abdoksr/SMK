@@ -336,6 +336,79 @@ def _layout_footprint(plan):
                for fx in (False, True) for fy in (False, True))
 
 
+def _circulation_network(plan):
+    """Measure direct links from the preview itself, independently of the ranker.
+
+    A link joins two uses, irrespective of door position, room numbering or
+    reflection. Adjacent open segments count once and must individually
+    provide 800 mm clear. Outside is the endpoint numbered zero.
+    """
+    roles = {c["number"]: c["role"] for c in plan["cells"]}
+    roles[0] = "outside"
+    return frozenset(
+        (op["kind"], *sorted((roles[op["a"]], roles[op["b"]])))
+        for op in plan["openings"]
+        if op["kind"] in ("door", "open") and op["clear"] >= 800
+    )
+
+
+def _checked_passages(plan):
+    """Ignore door style and require the actual 800 mm approach on both sides."""
+    from plan_circulation import walkable
+    expected = frozenset((a, b) for _, a, b in _circulation_network(plan) if "outside" not in (a, b))
+    if walkable(plan) != expected:
+        raise RuntimeError("Obstructed direct passage")
+    return expected
+
+
+def verify_circulation():
+    """Synthetic cases only. Keep unavailable trios separate from deliberate refusals."""
+    import json
+    from itertools import combinations
+
+    from architecture_engine import evaluate
+    from brief_interpreter import analyse
+    from dining import dining_valid
+    from plan_diversity import Allocation
+    from plan_quality import audit, private_route
+
+    cases = json.loads(Path(__file__).with_name("tests").joinpath("circulation.json").read_text(encoding="utf-8"))
+    for mode in ("standard", "balanced"):
+        trios = distinct = refusals = missing = 0
+        for expected, text, width, depth in cases:
+            parsed = analyse(text, "fr")
+            env = dict(width=width, depth=depth, wall=.25, partition=.1, min_door=.8)
+            if expected == "plan" and any(parsed["envelope"][key] != env[key] for key in ("width", "depth")):
+                raise RuntimeError("Envelope mismatch")
+            report, plans = evaluate(text, parsed["rooms"], env, "fr", balanced=mode == "balanced")
+            if not plans:
+                if not report["issues"]:
+                    raise RuntimeError("Unexplained refusal")
+                if expected == "refus":
+                    refusals += 1
+                else:
+                    missing += 1
+                continue
+            if expected != "plan" or len(plans) != 3 or report.get("via_living"):
+                raise RuntimeError("Unexpected apartment series")
+            networks = set()
+            for plan in plans:
+                if audit(plan) or not private_route(plan) or not dining_valid(plan):
+                    raise RuntimeError("Apartment quality")
+                if not any(item["kind"] == "fridge" for item in plan["objects"]):
+                    raise RuntimeError("Missing fridge")
+                _verify_wc_square(plan)
+                networks.add(_checked_passages(plan))
+            if min(a.distance(b) for a, b in combinations(map(Allocation, plans), 2)) < .10:
+                raise RuntimeError("Insufficient layout variation")
+            trios += 1
+            distinct += len(networks) == 3
+        log.info("SMK217 mode=%s cases=%d trios=%d distinct=%d expected_refusals=%d missing=%d write=none",
+                 mode, len(cases), trios, distinct, refusals, missing)
+        if not trios or distinct != trios or missing > 1:
+            raise RuntimeError("Circulation regression")
+
+
 async def verify_wc(post):
     """Probe the two canonical briefs and all variants without saving a drawing."""
     from itertools import combinations
@@ -365,6 +438,7 @@ async def verify_wc(post):
                     or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
                 raise RuntimeError("WC alternatives")
             footprints = set()
+            networks = set()
             allocations = []
             for variant in ids:
                 choice = dict(request, variant=variant, token=report["token"], confirmed=True)
@@ -375,6 +449,7 @@ async def verify_wc(post):
                     raise RuntimeError("WC preview")
                 await asyncio.to_thread(_verify_wc_square, plan)
                 footprints.add(await asyncio.to_thread(_layout_footprint, plan))
+                networks.add(await asyncio.to_thread(_checked_passages, plan))
                 allocations.append(await asyncio.to_thread(Allocation, plan))
                 if variant == ids[0]:
                     await asyncio.to_thread(_architecture_dxf, (await post("/export/dxf", choice)).content, plan)
@@ -387,6 +462,10 @@ async def verify_wc(post):
                 raise RuntimeError("Closely spaced preview layouts")
             log.info("SMK216 mode=%s brief=%s variants=3 distinct=3 mirrors=0 write=none min_pct=%.2f",
                      mode, name, minimum * 100)
+            if len(networks) != 3:
+                raise RuntimeError("Repeated circulation")
+            log.info("SMK217 mode=%s brief=%s variants=3 networks=%d write=none",
+                     mode, name, len(networks))
 
 
 async def verify_revisions(plan, text):
@@ -725,6 +804,14 @@ async def design(api, auth, other, get, project):
 
     async def post(route, body):
         return (await api.post(path + route, headers=auth, json=body)).raise_for_status()
+
+    if os.getenv("SMK_PREVIEW_SUITE") == "circulation":
+        await verify_wc(post)
+        await asyncio.to_thread(verify_circulation)
+        if history != await get(path + "/history"):
+            raise RuntimeError("Architecture history changed")
+        log.info("SMK217 history=unchanged")
+        return
 
     await verify_studio(post, get, path, history)
     try:

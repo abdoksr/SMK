@@ -1,0 +1,98 @@
+[
+  [
+    "plan",
+    "Enveloppe extérieure : 9 m x 7.2 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 4 m²\n- Séjour : 22 m²\n- Cuisine : 8 m²\n- Chambre : 12 m²\n- Salle de bain : 5 m²\n- WC : 1.5 m²\n- Dégagement : 3.5 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    9,
+    7.2
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 12 m x 7.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    12,
+    7.8
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 13 m x 8.5 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 28 m²\n- Cuisine : 12 m²\n- Chambre parentale : 16 m²\n- Chambre 2 : 12 m²\n- Chambre 3 : 11 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 8 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    13,
+    8.5
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 10 m x 6.5 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 4 m²\n- Séjour : 22 m²\n- Cuisine : 8 m²\n- Chambre : 12 m²\n- Salle de bain : 5 m²\n- WC : 1.5 m²\n- Dégagement : 3.5 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    10,
+    6.5
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 11 m x 6 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 4 m²\n- Séjour : 22 m²\n- Cuisine : 8 m²\n- Chambre : 12 m²\n- Salle de bain : 5 m²\n- WC : 1.5 m²\n- Dégagement : 3.5 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    11,
+    6
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 10 m x 9.3 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    10,
+    9.3
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 8.5 m x 11 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    8.5,
+    11
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 12 m x 7.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au sud.\n- Séjour au nord.\n",
+    12,
+    7.8
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 12 m x 7.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée à l'est.\n",
+    12,
+    7.8
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 12 m x 7.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine fermée : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    12,
+    7.8
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 13 m x 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\n- Salle d'eau : 4 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    13,
+    8
+  ],
+  [
+    "plan",
+    "Enveloppe extérieure : 13 m x 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 13 m²\n- Chambre 2 : 12 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\n- Bureau : 8 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    13,
+    8
+  ],
+  [
+    "refus",
+    "Enveloppe extérieure : 8 m x 8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 28 m²\n- Cuisine : 12 m²\n- Chambre parentale : 16 m²\n- Chambre 2 : 12 m²\n- Chambre 3 : 11 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 8 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    8,
+    8
+  ],
+  [
+    "refus",
+    "Enveloppe extérieure : 12 m x 7.8 m.\nMurs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n- Entrée : 5 m²\n- Séjour : 26 m²\n- Cuisine : 10 m²\n- Chambre 1 : 40 m²\n- Chambre 2 : 40 m²\n- Salle de bain : 6 m²\n- WC : 2 m²\n- Dégagement : 7 m²\nContraintes :\n- Entrée au nord.\n- Séjour au sud.\n",
+    12,
+    7.8
+  ],
+  [
+    "plan",
+    "Je voudrais un T2 de 9 m sur 7,2 m avec une entrée de 4 m², un séjour de 22 m², une cuisine ouverte de 8 m², une chambre de 12 m², une salle de bain de 5 m², un WC de 1,5 m² et un dégagement de 3,5 m². L'entrée au nord.",
+    9,
+    7.2
+  ],
+  [
+    "refus",
+    "Fais-moi un joli appartement lumineux.",
+    10,
+    8
+  ]
+]

@@ -16,6 +16,7 @@ import re
 from threading import BoundedSemaphore
 
 import architecture_brief
+import plan_circulation
 import plan_diversity
 import side_entry
 from furnishing import dining_valid, improve
@@ -144,18 +145,27 @@ def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral
         for option in (False, True):
             yield reflect(studio_plan.generate(rooms, env, lang, detailed=True, alternative=option), south=south)
         return
-    solutions = layouts(rows, size, allow_living=allow_living, lateral=lateral)
-
-    def drawings():
-        for sol in plan_diversity.distributions(solutions, rows, size, MAX_TRIALS):
+    def drawings(program):
+        solutions = layouts(program, size, allow_living=allow_living, lateral=lateral)
+        options = plan_diversity.distributions(solutions, program, size, MAX_TRIALS)
+        if not allow_living:
+            options = plan_circulation.routes(options, program, size)
+        for sol in options:
             try:
-                drawing = apartment(rows, env, size, sol)
+                drawing = apartment(program, env, size, sol)
             except ValueError:
-                # A disconnected residual area disqualifies this placement only.
+                # A disconnected residual or a missing return excludes only this placement.
                 continue
             yield reflect(drawing, False, south)
 
-    yield from plan_diversity.spread(drawings(), MAX_TRIALS)
+    # Try a separately solved enclosed kitchen only if the brief leaves it
+    # open to interpretation and the default routes lack a diverse trio.
+    alternate = None
+    kitchen = next(r for r in rows if r["role"] == "kitchen")
+    if not (allow_living or lateral or kitchen.get("open_kitchen") or kitchen.get("closed")
+            or re.search(r"\b(?:ouverte|open)\b", studio_plan.folded(kitchen["name"]))):
+        alternate = drawings([dict(r, closed=True) if r is kitchen else r for r in rows])
+    yield from plan_diversity.spread(drawings(rows), MAX_TRIALS, apartment=True, alternate=alternate)
 
 
 def _rank(plan, tr):
@@ -343,8 +353,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
         ("entry", "south"), ("living", "north"), ("large_window", "north")} for r in required or orientations)
     lateral = next((r["direction"] for r in required or orientations if r["subject"] == "entry"
                     and r["direction"] in ("east","west")), None)
-    if lateral and any(r["kind"] == "open_to" and {r["subject"], r["target"]} == {"kitchen", "living"}
-                       for r in rules):
+    if kitchen and any(r["kind"] == "open_to" and "kitchen" in (r["subject"], r["target"]) for r in rules):
         kitchen["open_kitchen"] = True
     # Only the rectangular apartment solver uses this accounting identity.
     # A route through the living room cannot repair a proven area surplus.
@@ -431,12 +440,14 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
         if failed:
             return reject(min(failed, key=len))
         return layout_refusal([default])
-    plans = plan_diversity.select(plans, balanced)
+    plans = plan_diversity.select(plans, balanced, apartment=supported)
     report.update(feasible=True, requirements=plans[0]["requirements"],
                   via_living=allow_living, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
         summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
+    if supported:
+        plan_circulation.describe(plans, report["variants"], tr)
     plan_diversity.describe(plans, report["variants"], tr)
     return report, plans

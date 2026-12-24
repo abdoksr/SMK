@@ -101,7 +101,9 @@ def _fridge(plan, cell):
         def point(a, b):
             return (a, b) if horizontal else (b, a)
 
-        for start in (hi-600, lo, (lo+hi)//2-300):
+        # A new kitchen doorway can obstruct the end modules. Also test the
+        # next whole module on either side, with the same clear approach.
+        for start in (hi-600, lo, (lo+hi)//2-300, hi-1200, lo+600):
             cabinet = box(*point(start, back), *point(start+600, face))
             if any(item.distance(cabinet) < 25 for item in insets):
                 continue

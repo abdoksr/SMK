@@ -9,6 +9,8 @@ from itertools import combinations, islice
 
 from shapely import Polygon, STRtree
 
+import plan_circulation
+
 # Ranking preference, never a validity condition.
 SEPARATION = 0.10
 
@@ -113,36 +115,74 @@ class Allocation:
         return (total - best) / total
 
 
-def spread(drawings, limit):
-    """Try new uses of the floor before close dimensional refinements."""
-    pool = {}
-    for p in drawings:
-        a = Allocation(p)
-        if a.total > 0 and all(shape.is_valid for shape in a.views[0]):
-            pool.setdefault(a.key, (p, a))
-    options = list(pool.values())
+def spread(drawings, limit, *, apartment=False, alternate=None):
+    """Choose a trio before furnishing. Preserve the bounded full-audit budget.
+
+    Several door configurations can share one shell. Cache intersections
+    by shell, while retaining distinct circulation choices until selection.
+    """
+    options, networks, shells, seen = [], [], {}, set()
 
     @cache
-    def distance(i, j):
-        return options[i][1].distance(options[j][1])
+    def separation_of(a, b):
+        return a.distance(b)
 
-    # Prefer the first complete trio. A central seed can sit within 10%
-    # of two alternatives which are well separated from each other.
-    chosen = []
-    best = (-1,)
-    for trio in combinations(range(len(options)), 3):
-        gaps = [distance(i, j) for i, j in combinations(trio, 2)]
-        result = separation(gaps)
-        if result > best:
-            best = result
-            chosen = list(trio)
-            if best[0] == 3:
-                break
+    def distance(i, j):
+        return separation_of(options[i][1], options[j][1])
+
+    @cache
+    def bedroom_breadth(i):
+        # For equal routes, prefer a wider bottleneck in the night wing.
+        # A slender bedroom leaves little scope to move its shared wall.
+        a = options[i][1]
+        return min((min(r-x, t-y) for role, shape in zip(a.roles, a.views[0])
+                    if role == "bedroom" for x, y, r, t in [shape.bounds]), default=0)
+
+    chosen, best = [], (-1,)
+    for batch in (drawings, alternate):
+        if batch is None:
+            continue
+        start = len(options)
+        for p in batch:
+            coords = tuple((c["role"], tuple(map(tuple, c["polygon"]))) for c in p["cells"])
+            if coords not in shells:
+                shells[coords] = Allocation(p)
+            a = shells[coords]
+            graph = plan_circulation.links(p) if apartment else None
+            key = a.key, graph
+            if key in seen or a.total <= 0 or not all(shape.is_valid for shape in a.views[0]):
+                continue
+            seen.add(key)
+            networks.append(graph)
+            options.append((p, a))
+        # Multiple doors in one footprint cannot replace a distinct distribution.
+        for trio in combinations(range(len(options)), 3):
+            if trio[-1] < start or len({options[i][1].key for i in trio}) != 3:
+                continue
+            graphs = [networks[i] for i in trio]
+            if best[0] == 3 and len(set(graphs)) < best[2]:
+                continue
+            gaps = [distance(i, j) for i, j in combinations(trio, 2)]
+            result = (*separation(gaps), *plan_circulation.contrast(graphs)) if apartment else (*separation(gaps), 1)
+            if apartment:
+                result += (min(map(bedroom_breadth, trio)),)
+            if result > best:
+                best = result
+                chosen = list(trio)
+                if best[0] == 3 and not apartment:
+                    break
+        if best[0] == 3 and best[2] == 3:
+            break
     for i in chosen:
         yield options[i][0]
     # Reserve the remaining full audit slots for independent fallbacks.
     # A candidate can still fail a hard constraint (e.g. chair access).
-    pool = [i for i in range(len(options)) if i not in chosen]
+    pool = []
+    used = {options[i][1].key for i in chosen}
+    for i, (_, allocation) in enumerate(options):
+        if allocation.key not in used:
+            pool.append(i)
+            used.add(allocation.key)
     while pool and len(chosen) < limit:
 
         def novelty(i):
@@ -158,7 +198,7 @@ def separation(gaps):
     return sum(d >= SEPARATION for d in gaps), min(SEPARATION, min(gaps))
 
 
-def select(plans, balanced):
+def select(plans, balanced, *, apartment=False):
     """Choose a set after audit, then preserve each mode's display order."""
 
     def quality(p):
@@ -177,11 +217,14 @@ def select(plans, balanced):
         (i, j): allocations[i].distance(allocations[j]) for i, j in combinations(range(len(ordered)), 2)
     }
 
+    networks = [plan_circulation.walkable(p) for p in ordered] if apartment else []
+
     def rank(trio):
         distances = [gaps[pair] for pair in combinations(trio, 2)]
         return (
             -sum(len(ordered[i]["issues"]) for i in trio),
             separation(distances),
+            plan_circulation.contrast([networks[i] for i in trio]) if networks else (),
             sum(quality(ordered[i]) for i in trio),
         )
 

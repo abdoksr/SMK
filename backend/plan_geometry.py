@@ -141,6 +141,34 @@ def apartment(rows, envelope, size, sol):
         dims.append((0, lo, hi, y-165, y))
         return right
 
+    def foyer_door(room, x, bottom, left=False):
+        """Cut a door from the entrance, swinging into the adjacent room.
+
+        Work in the unreflected north-entry frame. Leave clear returns at the
+        front door and at the corner. All jambs, leaf, threshold, partition
+        and dimensions are then reflected along with the rest of the plan.
+        """
+        from side_entry import wall_opening
+
+        hinge = N - plan["entrance"] - 100
+        if cells[room]["role"] == "bath" and N-bottom >= door+2650:
+            # Leave the entire shower approach beyond the arc even when
+            # the room is too narrow for a lateral approach to the tray.
+            hinge = N-1750
+        lo, hi = hinge-door-50, hinge+50
+        foyer_bottom = D+t if sol.get("axial") else N-sol["entry_depth"]
+        if lo < max(bottom, foyer_bottom)+100:
+            raise ValueError("Insufficient wall beside foyer")
+        _, swing, paths = wall_opening(t, hinge, door)
+
+        def place(path):
+            return [(x+t-u if left else x+u, v) for u, v in path]
+
+        ops.append(opening("door", room, entry, [x, lo, x+t, hi], door, place(swing)))
+        g["doors"].extend(place(path) for path in paths)
+        g["partitions"].extend([rect(x, bottom, x+t, lo), rect(x, hi, x+t, N)])
+        dims.append((1, hinge-door, hinge, x-165 if left else x+t+165, x))
+
     axial = sol.get("axial")
     hall_left = a+sol["ew"] if axial else R-sol["cw"]
     hall_right = hall_left+sol["cw"]
@@ -155,12 +183,19 @@ def apartment(rows, envelope, size, sol):
             base = U-t if north else D
             first = max(hall_left, lft+min(125, (width-door-100)//2))
             shallow_bath = cells[i]["role"] == "bath" and depth < door+1550
-            if (cells[i]["role"] == "wc" or shallow_bath) and x-first >= 2*door+150:
-                end = sliding_door(i, first, base)
+            from_entry = sol.get("foyer_room") == i
+            if from_entry:
+                if not north or i != sol["north"][-1][0] or cells[i]["role"] not in ("bath", "office"):
+                    raise ValueError("No shared wall with foyer")
+                foyer_door(i, lft-t, y)
+                g["partitions"].append(rect(lft-t, base, x, base+t))
             else:
-                end = hinged(i, corridor, first, base, 1 if north else -1, door)
-            g["partitions"].extend([rect(lft-t, y, lft, u), rect(lft-t, base, first, base+t),
-                                    rect(end, base, x, base+t)])
+                if (cells[i]["role"] == "wc" or shallow_bath) and x-first >= 2*door+150:
+                    end = sliding_door(i, first, base)
+                else:
+                    end = hinged(i, corridor, first, base, 1 if north else -1, door)
+                g["partitions"].extend([rect(lft-t, y, lft, u), rect(lft-t, base, first, base+t),
+                                        rect(end, base, x, base+t)])
             if not north and y > a:
                 g["partitions"].append(rect(lft-t, y-t, x, y))
                 if axial:
@@ -200,6 +235,9 @@ def apartment(rows, envelope, size, sol):
                     item(i, "toilet", lft+225, ty, lft+615, ty+PAN_DEPTH, True)
                     by = y+50 if north else u-600
                     item(i, "basin", x-430, by, x, by+550, True)
+                elif from_entry:
+                    # Keep the entire side threshold and its approach free.
+                    item(i, "basin", x-430, y+100, x, y+650, True)
                 elif u-y >= door+1550:
                     by = u-1550 if north else y+1000
                     item(i, "basin", lft, by, lft+430, by+550, True)
@@ -229,10 +267,19 @@ def apartment(rows, envelope, size, sol):
         # The two returns and the door threshold consume real floor area.
         # Both are included in the width solver before this drawing is made.
         start += t
-        first = K-door-225
-        last = hinged(kitchen, living, first, L-t, 1, door)
-        g["partitions"].extend([rect(K, L, start, N), rect(a, L-t, first, L),
-                                rect(last, L-t, start, L)])
+        if west > a:
+            g["partitions"].append(rect(west-t, L-t, west, N))
+        access = sol.get("kitchen_door", "living")
+        if access == "living":
+            g["partitions"].append(rect(K, L, start, N))
+        else:
+            foyer_door(kitchen, K, L, left=True)
+        if access == "entry":
+            g["partitions"].append(rect(west, L-t, start, L))
+        else:
+            first = K-door-225
+            last = hinged(kitchen, living, first, L-t, 1, door)
+            g["partitions"].extend([rect(west, L-t, first, L), rect(last, L-t, start, L)])
     if sol.get("lateral"):
         from side_entry import wall_opening
         if axial:
@@ -251,7 +298,10 @@ def apartment(rows, envelope, size, sol):
     window(kitchen, west+sol["kw"]//2, 1100, not axial)
     old_fixtures = len(g["fixtures"])
     item(kitchen, "counter", west, N-600, K, N)
-    item(kitchen, "counter", west, L+100, west+600, N-600)
+    # For a side entrance, leave the corner beside the worktop free so
+    # that an 800 mm turn into the kitchen fits after the furniture too.
+    setback = max(800, door) if axial and sol["ew"] < 600+door else 100
+    item(kitchen, "counter", west, L+setback, west+600, N-600)
     g["fixtures"].append(outline(west+sol["kw"]//2-325, N-480, west+sol["kw"]//2+325, N-110))
     for dx in (160, 410):
         for dy in (780, 1020):

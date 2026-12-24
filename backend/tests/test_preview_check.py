@@ -95,6 +95,26 @@ class Preview(unittest.TestCase):
         self.assertNotEqual(original, footprint(shifted))
         self.assertNotEqual(original, footprint([dict(cells[0], role="kitchen"), *cells[1:]]))
 
+    def test_network_counts_only_direct_passages_by_role(self):
+        cells = [{"number": i, "role": role} for i, role in enumerate(
+            ("entry", "corridor", "bedroom", "bedroom", "living"), start=1)]
+
+        def network(*openings):
+            return preview_check._circulation_network({"cells": cells, "openings": openings})
+
+        exterior = dict(kind="door", a=0, b=1, clear=900)
+        hall = dict(kind="open", a=1, b=2, clear=800)
+        bedroom = dict(kind="door", a=2, b=3, clear=800)
+        original = network(exterior, hall, bedroom)
+        self.assertEqual(original, {("door", "entry", "outside"), ("open", "corridor", "entry"),
+                                    ("door", "bedroom", "corridor")})
+        self.assertEqual(original, network(dict(bedroom, a=4, b=2), dict(exterior, a=1, b=0),
+                                           hall, dict(hall, a=2, b=1, clear=1600),
+                                           dict(kind="window", a=5, b=0, clear=1500),
+                                           dict(kind="open", a=5, b=1, clear=799)))
+        self.assertNotEqual(original, network(exterior, hall, bedroom, dict(hall, b=5)))
+        self.assertNotEqual(original, network(exterior, dict(hall, kind="door"), bedroom))
+
     @unittest.skipUnless(os.getenv("SMK_TEST_MONGO_URL"), "SMK_TEST_MONGO_URL required")
     def test_preview(self):
         client = MongoClient(os.environ["SMK_TEST_MONGO_URL"])
@@ -114,7 +134,8 @@ class Preview(unittest.TestCase):
                                 env=env, timeout=180, capture_output=True, text=True)
         logs = "\n".join(line for line in result.stderr.splitlines()
                          if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210", "SMK211",
-                                                               "SMK212", "SMK213", "SMK214", "SMK215", "SMK216")))
+                                                               "SMK212", "SMK213", "SMK214", "SMK215", "SMK216",
+                                                               "SMK217")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -131,6 +152,7 @@ class Preview(unittest.TestCase):
                 self.assertIn(f"SMK215 mode={mode} brief={brief} variants=3 zone=800x800 overlap=0 "
                               "route=direct dxf=mm write=none", logs)
                 self.assertIn(f"SMK216 mode={mode} brief={brief} variants=3 distinct=3 mirrors=0 write=none", logs)
+                self.assertIn(f"SMK217 mode={mode} brief={brief} variants=3 networks=3 write=none", logs)
             for seats in (4, 6):
                 self.assertIn(f"SMK213 mode={mode} seats={seats} variants=3 route=direct dxf=mm pdf=A3 write=none", logs)
         for marker in ("SMK212 furniture=verified", "SMK212 compact=verified",
