@@ -42,6 +42,34 @@ class Preview(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             preview_check._architecture_dxf(dxf, plan)
 
+    def test_measured_wc_zone_rejects_one_mm_intrusion_or_shortfall(self):
+        from shapely import box
+
+        def rectangle(x, y, r, t):
+            return list(box(x, y, r, t).exterior.coords)
+
+        door = {"kind": "door", "a": 1, "b": 2, "box": [50, 1800, 950, 1900], "clear": 800,
+                "sliding": False, "swing": rectangle(62, 1455, 938, 1800)}
+        plan = {
+            "cells": [{"number": 1, "role": "wc", "polygon": rectangle(0, 0, 1000, 1800)},
+                      {"number": 2, "role": "corridor"}],
+            "objects": [{"cell": 1, "kind": "toilet", "polygon": rectangle(305, 0, 695, 655)}],
+            "openings": [door],
+        }
+        preview_check._verify_wc_square(plan)  # tangent at 655 + 800 mm
+        for change in ({"swing": rectangle(62, 1454, 938, 1800)}, {"swing": []},
+                       {"box": [50, 1800, 949, 1900]}, {"clear": 799}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                preview_check._verify_wc_square(dict(plan, openings=[dict(door, **change)]))
+        folding = dict(door, folding=True, swing=rectangle(62, 1505, 938, 1800))
+        preview_check._verify_wc_square(dict(plan, openings=[folding]))
+        with self.assertRaises(RuntimeError):
+            folding["swing"] = rectangle(62, 1504, 938, 1800)
+            preview_check._verify_wc_square(dict(plan, openings=[folding]))
+        plan["objects"].append({"cell": 1, "kind": "basin", "polygon": rectangle(0, 800, 101, 1200)})
+        with self.assertRaises(RuntimeError):
+            preview_check._verify_wc_square(plan)
+
     @unittest.skipUnless(os.getenv("SMK_TEST_MONGO_URL"), "SMK_TEST_MONGO_URL required")
     def test_preview(self):
         client = MongoClient(os.environ["SMK_TEST_MONGO_URL"])
@@ -60,7 +88,7 @@ class Preview(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=180, capture_output=True, text=True)
         logs = "\n".join(line for line in result.stderr.splitlines()
-                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210", "SMK211", "SMK212", "SMK213", "SMK214")))
+                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29", "SMK210", "SMK211", "SMK212", "SMK213", "SMK214", "SMK215")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -73,6 +101,9 @@ class Preview(unittest.TestCase):
         self.assertIn("studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none", logs)
         for mode in ("standard", "balanced"):
             self.assertIn(f"SMK214 mode={mode} excess=verified trials=2 variants=3+3 route=direct write=none", logs)
+            for brief in ("T2", "T3"):
+                self.assertIn(f"SMK215 mode={mode} brief={brief} variants=3 zone=800x800 overlap=0 "
+                              "route=direct dxf=mm write=none", logs)
             for seats in (4, 6):
                 self.assertIn(f"SMK213 mode={mode} seats={seats} variants=3 route=direct dxf=mm pdf=A3 write=none", logs)
         for marker in ("SMK212 furniture=verified", "SMK212 compact=verified",

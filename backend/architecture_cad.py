@@ -188,7 +188,10 @@ def fitting_notes(plan, lang):
     if openings and any(c.get("role") == "wc" and c["number"] not in windows for c in plan["cells"]):
         yield ("WC sans fenêtre. Extraction mécanique à valider." if lang == "fr"
                else "Windowless WC. Confirm mechanical ventilation.")
-    if any(o.get("folding") for o in openings):
+    if any(o.get("compact_fold") for o in openings):
+        yield ("Porte pliante compacte. Rail et passage à valider." if lang == "fr"
+               else "Compact folding door. Check track and clearance.")
+    elif any(o.get("folding") for o in openings):
         yield ("Porte pliante. Vérifier la quincaillerie et le passage." if lang == "fr"
                else "Folding door. Check the hardware and clearance.")
 

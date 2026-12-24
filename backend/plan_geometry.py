@@ -2,11 +2,11 @@
 from itertools import combinations
 from math import cos, radians, sin
 
+from comfort import bed_offset, furnish_entrance
 from shapely import Polygon, box, get_parts, union_all
 from shapely.ops import polylabel
-
-from comfort import bed_offset, furnish_entrance
-from studio_plan import rect, outline, ellipse
+from studio_plan import ellipse, outline, rect
+from wc_clearance import PAN_DEPTH
 
 
 def opening(kind, a, b, bounds, clear=None, swing=None, sliding=False):
@@ -196,8 +196,8 @@ def apartment(rows, envelope, size, sol):
                 if cells[i].get("toilet"):
                     # Keep the basin on the door-side return and the WC on
                     # the façade, away from the shower and its 300 mm pier.
-                    ty = u-655 if north else y
-                    item(i, "toilet", lft+225, ty, lft+615, ty+655, True)
+                    ty = u-PAN_DEPTH if north else y
+                    item(i, "toilet", lft+225, ty, lft+615, ty+PAN_DEPTH, True)
                     by = y+50 if north else u-600
                     item(i, "basin", x-430, by, x, by+550, True)
                 elif u-y >= door+1550:
@@ -207,14 +207,14 @@ def apartment(rows, envelope, size, sol):
                     by = u-430 if north else y
                     item(i, "basin", lft+40, by, lft+590, by+430, True)
             else:
-                ty = u-655 if north else y
+                ty = u-PAN_DEPTH if north else y
                 if (north or y == a) and width >= 1030:
                     side = min(500, width-730)
                     window(i, x-80-side//2, side, north)
                     centre = lft+410
                 else:
                     centre = (x+lft)//2
-                item(i, "toilet", centre-195, ty, centre+195, ty+655, True)
+                item(i, "toilet", centre-195, ty, centre+195, ty+PAN_DEPTH, True)
             x = lft-t
 
     K = a+sol["kw"]

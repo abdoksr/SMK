@@ -5,20 +5,13 @@ assumptions. Never shorten a usable opening or erase a verified route to fit
 a furniture symbol. Existing archived drawings are not upgraded on read.
 """
 from copy import deepcopy
-from math import ceil, sqrt
 
-from shapely import LineString, Polygon, box, get_parts, union_all
-from shapely.ops import polylabel
-
-from comfort import _fronts
 from dining import GROUP, dining_valid, fit
 from plan_quality import PASSAGE
-from studio_plan import outline, rect
-
-# Each side stacks two 16 mm leaves against a 12 mm profile with 6 mm play.
-PROFILE, LEAF, PLAY = 12, 16, 6
-STACK = PROFILE + LEAF*2 + PLAY
-MARGIN = 50
+from shapely import LineString, Polygon, box, get_parts, union_all
+from shapely.ops import polylabel
+from studio_plan import outline
+from wc_clearance import COMPACT, MARGIN, STANDARD, USE, front_square
 
 
 def _fixture(plan, cell, kind, contour):
@@ -38,10 +31,10 @@ def _label(plan, cell):
 
 
 def _fold(plan, wc):
-    """Replace a conflicting inward swing by a supported double bifold.
+    """Replace a conflicting inward swing by a guided folding door.
 
     A single sliding panel cannot stack on the short WC returns. The two
-    pairs park in the opening itself. Test the *entire* deployment envelope,
+    stacks park in the opening itself. Test the *entire* deployment envelope,
     larger than the partially open chevrons shown in plan.
     """
     n = wc["number"]
@@ -50,27 +43,20 @@ def _fold(plan, wc):
     if not op or op["sliding"] or op.get("folding") or not wc_item or not op.get("swing"):
         return
     x, y, r, top = op["box"]
-    vertical = r-x < top-y
-    left, low, right, high = (y, x, top, r) if vertical else (x, y, r, top)
-
-    def world(points):
-        return [(b, a) for a, b in points] if vertical else points
-
-    net = right-left-2*STACK
-    if net < PASSAGE or net != op["clear"]:
-        return
     room = Polygon(wc["polygon"])
-    toilet = Polygon(wc_item["polygon"])
-    up = (room.centroid.x if vertical else room.centroid.y) > high
-    axis, side = (high, 1) if up else (low, -1)
-    leaf = (right-left-2*PROFILE)/4
-    depth = ceil(leaf+LEAF+10)
-    movement = world(rect(left+PROFILE, min(axis, axis+side*depth), right-PROFILE, max(axis, axis+side*depth)))
-    envelope = Polygon(movement)
+    front = front_square(room, Polygon(wc_item["polygon"]))
     old = Polygon(op["swing"])
-    fronts = [f for f in _fronts(wc_item, toilet, room) if room.covers(f)]
-    if (not room.covers(envelope) or any(old.distance(f) >= MARGIN for f in fronts)
-            or not any(envelope.distance(f) >= MARGIN for f in fronts)):
+    if front is None or not room.covers(front) or old.distance(front) >= MARGIN:
+        return
+    for assembly in (STANDARD, COMPACT):
+        net = max(r-x, top-y)-2*assembly.stack
+        if net < PASSAGE or net != op["clear"]:
+            continue
+        movement, symbol = assembly.layout(op["box"], room)
+        envelope = Polygon(movement)
+        if room.union(box(*op["box"])).covers(envelope) and envelope.distance(front) >= MARGIN:
+            break
+    else:
         return
     # Preserve the room geometry and existing net-width dimension. Retire
     # only this assembly's leaf, sector and jambs, including mirrored plans.
@@ -81,13 +67,10 @@ def _fold(plan, wc):
         return
     for i in reversed(found):
         del paths[i]
-    for pivot, sign in ((left, 1), (right, -1)):
-        x = pivot+sign*PROFILE
-        paths.append(world(outline(min(x, pivot), low, max(x, pivot), high)))
-        half = round(leaf/2)
-        paths.append(world([(x, axis), (x+sign*half, axis+side*round(sqrt(leaf**2-half**2))),
-                            (x+sign*2*half, axis)]))
+    paths.extend(symbol)
     op.update(swing=movement, folding=True)
+    if assembly == COMPACT:
+        op["compact_fold"] = True
     _label(plan, wc)
 
 
@@ -184,6 +167,7 @@ def improve(plan):
     """Called before the full geometric and programme audit, never on read."""
     rooms = {c["role"]: c for c in plan["cells"]}
     if "wc" in rooms:
+        plan["wc_clearance_mm"] = USE
         _fold(plan, rooms["wc"])
     if "kitchen" in rooms and "living" in rooms:
         plan["furnishing"] = True

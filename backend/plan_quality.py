@@ -10,6 +10,7 @@ from math import isfinite
 
 from shapely import LineString, Polygon, box, get_parts, union_all
 from shapely.errors import GEOSException
+from wc_clearance import COMPACT, MARGIN, STANDARD, USE, front_square
 
 EPS = 0.001  # mm. Permit an exact 800 mm throat to keep a nonempty centre path.
 PASSAGE = 800
@@ -59,12 +60,20 @@ def _channel(bounds, horizontal, clear, outside):
     return box(x, y, r, t)
 
 
-def _accessible(cells, throats, objects, outside):
+def _reachable_centres(cells, throats, objects, outside):
     # Erode the union once so a door can connect rooms on either side.
     # Eroding each room first would seal every opening.
     usable = union_all([*cells.values(), *throats]).difference(union_all(objects))
     centres = usable.buffer(-PASSAGE/2+EPS, quad_segs=64)
-    reached = union_all([part for part in get_parts(centres) if part.intersects(outside)])
+    return union_all([part for part in get_parts(centres) if part.intersects(outside)])
+
+
+def _accessible(cells, throats, objects, outside):
+    reached = _reachable_centres(cells, throats, objects, outside)
+    return _reached_rooms(cells, reached)
+
+
+def _reached_rooms(cells, reached):
     return {i for i, cell in cells.items() if reached.intersects(cell.buffer(-PASSAGE/2+EPS))}
 
 
@@ -245,6 +254,8 @@ def _check(plan, report, lang):
             report("COLLISION", f"{a} / {b}", "Équipements superposés.", "Overlapping fixtures.",
                    "Repositionner les équipements.", "Move the fixtures apart.")
 
+    # Stored pre-P5 plans remain readable with their original checks.
+    wc_rooms = {c["number"] for c in plan["cells"] if c["role"] == "wc" and "wc_clearance_mm" in plan}
     for index, op in enumerate(plan["openings"], 1):
         label = tr("Ouverture", "Opening") + f" {index}"
         kind, a, b = op["kind"], op["a"], op["b"]
@@ -299,7 +310,18 @@ def _check(plan, report, lang):
             swing = shape(op.get("swing", []), label)
             if swing is not None:
                 owners = [cells[i] for i in (a, b) if i]
-                if swing.distance(box(*bounds)) > EPS or not any(room.covers(swing) for room in owners):
+                contained = any(room.covers(swing) for room in owners)
+                if op.get("compact_fold") or (op.get("folding") and a in wc_rooms):
+                    # The compact track lies inside this opening. Reconstruct
+                    # the full sweep, including the reveal, and reject a tiny
+                    # or relocated polygon even when the recorded width fits.
+                    assembly = COMPACT if op.get("compact_fold") else STANDARD
+                    expected, _ = assembly.layout(bounds, first)
+                    contained = (a in wc_rooms and op.get("folding") and not op.get("sliding")
+                                 and length-2*assembly.stack == clear
+                                 and first.union(box(*bounds)).covers(swing)
+                                 and swing.equals(Polygon(expected)))
+                if swing.distance(box(*bounds)) > EPS or not contained:
                     report("DOOR_SWING", label, "Débattement hors de la pièce.", "Door swing outside the room.",
                            "Vérifier la paumelle et le sens d’ouverture.", "Check the hinge and swing direction.")
                 swings.append((label, swing))
@@ -354,7 +376,23 @@ def _check(plan, report, lang):
         report("NO_ENTRANCE", "Plan", "Aucune entrée extérieure.", "Missing entrance.",
                "Ajouter une porte d’entrée.", "Provide an entrance.")
     else:
-        reached = _accessible(cells, throats, [p for _, _, _, p in objects], union_all(entrances))
+        centres = _reachable_centres(cells, throats, [p for _, _, _, p in objects], union_all(entrances))
+        reached = _reached_rooms(cells, centres)
+        for i in wc_rooms:
+            pans = [p for n, kind, _, p in objects if n == i and kind == "toilet"]
+            doors = [o for o in plan["openings"] if o["kind"] == "door" and i in (o["a"], o["b"])]
+            zone = front_square(cells[i], pans[0]) if len(pans) == 1 else None
+            if (plan["wc_clearance_mm"] != USE or zone is None or not cells[i].covers(zone)
+                    or len(doors) != 1 or centres.is_empty or centres.distance(zone.centroid) > EPS
+                    or any(zone.intersection(p).area > EPS for _, _, _, p in objects)
+                    or any(zone.intersection(p).area > EPS for _, p in swings)
+                    or (doors[0].get("folding") and (not doors[0].get("swing") or
+                        zone.distance(Polygon(doors[0]["swing"])) < MARGIN))):
+                report("WC_CLEARANCE", names[i],
+                       "Zone de 80 × 80 cm devant la cuvette non dégagée ou inaccessible.",
+                       "The 800 × 800 mm square in front of the toilet is obstructed or unreachable.",
+                       "Revoir la profondeur du WC, la porte et le passage libre après huisserie.",
+                       "Review WC depth, door operation and clear width after framing.")
         for i in sorted(cells.keys()-reached):
             report("UNREACHABLE", names[i], "Aucun chemin libre de 800 mm depuis l’accès.",
                    "No continuous 800 mm route from the access point.", "Dégager un passage et vérifier les seuils.",

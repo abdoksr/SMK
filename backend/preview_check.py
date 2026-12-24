@@ -274,6 +274,89 @@ Contraintes :
         log.info("SMK214 mode=%s excess=verified trials=2 variants=3+3 route=direct write=none", mode)
 
 
+def _verify_wc_square(plan):
+    """Measure an 800 mm square directly in front of the bowl, independently of usage flags."""
+    from shapely import Polygon, box
+
+    wc, = [c for c in plan["cells"] if c["role"] == "wc"]
+    corridor, = [c for c in plan["cells"] if c["role"] == "corridor"]
+    fixture, = [o for o in plan["objects"] if o["cell"] == wc["number"] and o["kind"] == "toilet"]
+    room = Polygon(wc["polygon"])
+    bowl = Polygon(fixture["polygon"])
+    x, y, r, t = bowl.bounds
+    if not bowl.is_valid or not room.covers(bowl) or sorted((r - x, t - y)) != [390, 655]:
+        raise RuntimeError("WC fitting")
+    # The cistern backs onto the wall. Use the opposite short edge, even
+    # for reflected or rotated rooms. Never count space behind the bowl.
+    if r - x < t - y:
+        if y != room.bounds[1] and t != room.bounds[3]:
+            raise RuntimeError("WC back wall")
+        left = (x + r) / 2 - 400
+        bottom = t if y == room.bounds[1] else y - 800
+    else:
+        if x != room.bounds[0] and r != room.bounds[2]:
+            raise RuntimeError("WC back wall")
+        left = r if x == room.bounds[0] else x - 800
+        bottom = (y + t) / 2 - 400
+    zone = box(left, bottom, left + 800, bottom + 800)
+    if (not room.covers(zone) or any(zone.intersection(Polygon(o["polygon"])).area for o in plan["objects"])):
+        raise RuntimeError("WC use zone")
+    door, = [o for o in plan["openings"] if o["kind"] == "door"
+             and {o["a"], o["b"]} == {wc["number"], corridor["number"]}]
+    x, y, r, t = door["box"]
+    if not 800 <= door["clear"] <= max(r - x, t - y) - 2 * 50:
+        raise RuntimeError("WC clear passage")
+    if not door["sliding"] and not door["swing"]:
+        raise RuntimeError("WC door movement missing")
+    for opening in plan["openings"]:
+        if opening.get("swing"):
+            sweep = Polygon(opening["swing"])
+            if not sweep.is_valid or sweep.area <= 0 or zone.intersection(sweep).area:
+                raise RuntimeError("WC door sweep")
+            if opening is door and door.get("folding") and sweep.distance(zone) < 50:
+                raise RuntimeError("WC folding clearance")
+
+
+async def verify_wc(post):
+    """Probe the two canonical briefs and all variants without saving a drawing."""
+    from plan_quality import private_route
+
+    briefs = [
+        ("T2", 9, 7.2, [("Entrée", 4), ("Séjour", 22), ("Cuisine", 8), ("Chambre", 12),
+                        ("Salle de bain", 5), ("WC", 1.5), ("Dégagement", 3.5)]),
+        ("T3", 12, 7.8, [("Entrée", 5), ("Séjour", 26), ("Cuisine", 10), ("Chambre 1", 13),
+                         ("Chambre 2", 12), ("Salle de bain", 6), ("WC", 2), ("Dégagement", 7)]),
+    ]
+    for name, width, depth, rooms in briefs:
+        text = (f"Enveloppe extérieure : {width} m x {depth} m.\n"
+                "Murs extérieurs : 25 cm. Cloisons : 10 cm.\nProgramme (surfaces utiles) :\n"
+                + "".join(f"- {room} : {area} m²\n" for room, area in rooms)
+                + "Contraintes :\n- Entrée au nord.\n- Séjour au sud.\n")
+        parsed = (await post("/analyse", {"text": text, "lang": "fr"})).json()
+        if [(r["name"], float(r["area"])) for r in parsed["rooms"]] != rooms:
+            raise RuntimeError("WC brief")
+        for mode in ("standard", "balanced"):
+            request = dict(parsed["envelope"], text=text, lang="fr", rooms=parsed["rooms"],
+                           engine="2.8", balanced=mode == "balanced")
+            report = (await post("/feasibility", request)).json()
+            ids = [v["id"] for v in report["variants"]]
+            if (not report["feasible"] or not report["token"] or report.get("via_living")
+                    or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
+                raise RuntimeError("WC alternatives")
+            for variant in ids:
+                choice = dict(request, variant=variant, token=report["token"], confirmed=True)
+                plan = (await post("/preview", choice)).json()
+                if (plan["id"] != variant or plan.get("via_living")
+                        or (plan["width"], plan["depth"]) != (width, depth)
+                        or not await asyncio.to_thread(private_route, plan)):
+                    raise RuntimeError("WC preview")
+                await asyncio.to_thread(_verify_wc_square, plan)
+                if variant == ids[0]:
+                    await asyncio.to_thread(_architecture_dxf, (await post("/export/dxf", choice)).content, plan)
+            log.info("SMK215 mode=%s brief=%s variants=3 zone=800x800 overlap=0 route=direct dxf=mm write=none",
+                     mode, name)
+
+
 async def verify_revisions(plan, text):
     """Use the revision service in memory. Run after authentication without saving a drawing."""
     from architecture_engine import digest
@@ -618,6 +701,7 @@ async def design(api, auth, other, get, project):
         await verify_v210(post)
         await verify_dining(post)
         await verify_partition_excess(post)
+        await verify_wc(post)
         import plan_trials
         results = await asyncio.to_thread(plan_trials.run)
         totals = [sum(row["ok"] for key, row in results.items() if key.startswith(tag)) for tag in "ABP"]

@@ -129,7 +129,15 @@ def _check(plan, lang, add):
     swings = [(name(o["a"]) + " / " + name(o["b"]), Polygon(o["swing"]))
               for o in plan["openings"] if o.get("swing")]
     for door in plan["openings"]:
-        if door.get("folding"):
+        if door.get("compact_fold"):
+            add("FOLDING_DETAIL", name(door["a"]),
+                tr(f"Porte pliante compacte proposée. Passage net étudié de {door['clear']} mm.",
+                   f"Proposed compact folding door. Assumed clear opening of {door['clear']} mm."),
+                tr("Par côté, profil de 12 mm, quatre panneaux de 8 mm et jeux de 6 mm. "
+                   "Confirmer le rail dans le tableau et la quincaillerie.",
+                   "Each stack allows a 12 mm frame, four 8 mm panels and 6 mm play. "
+                   "Verify the recessed track and hardware."))
+        elif door.get("folding"):
             add("FOLDING_DETAIL", name(door["a"]),
                 tr(f"Porte pliante proposée. Passage net étudié de {door['clear']} mm.",
                    f"Proposed bifold door. Assumed clear opening of {door['clear']} mm."),

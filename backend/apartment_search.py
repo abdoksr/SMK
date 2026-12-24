@@ -6,6 +6,8 @@ Doorways use the common hall even when the façade bay projects beyond it.
 """
 from itertools import product
 
+from wc_clearance import minimum_depth as wc_depth
+
 _ORDER = ("bedroom", "office", "bath", "wc")
 
 
@@ -55,6 +57,9 @@ def _span(band, limits, depth, north, scale, door, t):
         if role == "wc" and not north:
             # A short south WC leaves a usable recess open towards the day
             # room. A short north WC would leave an inaccessible pocket.
+            # Keep the partition budget and ±5% area limits. Re-solve
+            # the span after reserving the front square and folded leaves.
+            minimum_depth = max(minimum_depth, wc_depth(door, t))
             d = min(depth, max(minimum_depth, min(2100, round(area*scale/max(1100, door+200)))))
             if 0 < depth-d <= t:
                 d = depth
