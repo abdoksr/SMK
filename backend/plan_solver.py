@@ -193,6 +193,12 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False, lateral=False):
     model.minimize(sum(costs)+cw*2)
     solver = cp_model.CpSolver()
     solver.parameters.num_search_workers = 1
+    # At the upper area clamp, CP-SAT presolve can spend most of its time
+    # reducing almost saturated integer equalities before the first branch.
+    # Solve this small width model directly. Keep every constraint, objective,
+    # deterministic search budget and post-solve geometry check unchanged.
+    if adaptive and scale >= 1.045:
+        solver.parameters.cp_model_presolve = False
     solver.parameters.max_deterministic_time = .016
     if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None

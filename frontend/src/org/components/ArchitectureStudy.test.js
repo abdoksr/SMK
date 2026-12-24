@@ -131,6 +131,57 @@ const offer = {
   issues:[{severity:"critical",message:"No verified direct access."}],
 };
 
+const partitionExcess = trials => ({...offer, issues:[{id:"PARTITION_EXCESS",severity:"critical",
+  message:"4,50 m²",suggestion:"Deux bandes",trials}]});
+
+test.each([["fr","partition",.16],["en","depth",7.8]])(
+  "partition trials change only the selected %s field and require a new check (%s)", async (lang,key,value) => {
+    await analyse(lang);
+    await setField("design-width","13");
+    await setField("design-depth","8");
+    const initial = {...form,lang,width:13,depth:8};
+    await check(partitionExcess([{partition:.16},{depth:7.8}]));
+    expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",initial);
+    expect(find("design-issues").textContent).toContain("4,50 m²");
+    expect(find("design-issues").textContent).toContain("Deux bandes");
+    expect(find("design-partition-trials").textContent).toContain(lang==="fr"?"Relancez":"Check feasibility");
+    expect(find("design-try-partition").textContent).toContain("16 cm");
+    expect(find("design-try-depth").textContent).toContain(lang==="fr"?"7,8 m":"7.8 m");
+    expect(find("design-allow-living")).toBeNull();
+    expect(find("design-confirm")).toBeNull();
+    expect(find("design-partition").value).toBe("0.1");
+    expect(find("design-depth").value).toBe("8");
+    await click("design-try-"+key);
+    const changed = {...initial,[key]:value};
+    expect(find("design-depth").value).toBe(String(changed.depth));
+    expect(find("design-partition").value).toBe(String(changed.partition));
+    expect(find("design-text").value).toBe(text);
+    expect(find("design-partition-trials")).toBeNull();
+    expect(find("design-draw").disabled).toBe(true);
+    expect(api.post).toHaveBeenCalledTimes(2);
+    await check();
+    expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",changed);
+    expect(find("design-confirm").checked).toBe(false);
+    expect(find("design-draw").disabled).toBe(true);
+  }
+);
+
+test("partition offers ignore malformed, unchanged, out-of-range and compound trials", async () => {
+  await analyse();
+  for (const trials of [undefined,[],{partition:.16}, [null, {width:4},{partition:.1},{depth:5},
+    {partition:"0.16"},{partition:.059},{partition:.251},{depth:2.999},{depth:30.001},
+    {partition:.1601},{depth:7.8999},{depth:6,partition:.16},{depth:4,living_consent:offer.living_consent}]]) {
+    await check(partitionExcess(trials));
+    expect(find("design-partition-trials")).toBeNull();
+    expect(find("design-allow-living")).toBeNull();
+  }
+  await check(partitionExcess([{partition:.165}]));
+  expect(find("design-try-depth")).toBeNull();
+  expect(find("design-try-partition").textContent).toContain("16,5 cm");
+  await setField("design-width","9");
+  expect(find("design-try-partition")).toBeNull();
+});
+
 test.each(["fr","en"])("living room access requires a separate choice before review and approval (%s)",async lang=>{
   await analyse(lang);
   const direct = {...form,lang};

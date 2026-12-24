@@ -40,6 +40,7 @@ export function validVariant(report, index) {
 
 // An invitation to explore an exception is never an approval to draw.
 export function livingOffer(report) {
+  if (report?.issues?.some(i => i.id === "PARTITION_EXCESS")) return null;
   const code = report?.living_consent;
   return report?.feasible === false && !report.token && !report.variants?.length &&
     report.issues?.length && typeof code === "string" && /^[0-9a-f]{64}$/i.test(code) ? code : null;
@@ -78,6 +79,31 @@ export function Issues({ items, fr }) {
       {item.suggestion && <div style={muted}>{fr ? "Ajustement proposé" : "Suggested change"} · {item.suggestion}</div>}
     </li>)}
   </ul>;
+}
+
+function PartitionTrials({ trials, fr, dims, update, disabled }) {
+  if (!Array.isArray(trials)) return null;
+  // Match the engine's limits and whole-millimetre precision. Never apply
+  // arbitrary response keys or combine two unverified changes.
+  const choices = [
+    ["partition", .06, .25, fr ? "Cloisons" : "Partitions"],
+    ["depth", 3, 30, fr ? "Profondeur extérieure" : "Outer depth"],
+  ].map(([key, min, max, label]) => {
+    const value = trials.find(t => t && Object.keys(t).length === 1 && Number.isFinite(t[key]) &&
+      t[key] >= min && t[key] <= max && metres(t[key]) === t[key] && t[key] !== dims[key])?.[key];
+    if (value == null) return null;
+    const size = key === "partition" ? value*100 : value;
+    return <GhostBtn key={key} testId={"design-try-"+key} disabled={disabled} onClick={() => update({[key]:value})}>
+      {label} · {size.toLocaleString(fr ? "fr-FR" : "en-GB")} {key === "partition" ? "cm" : "m"}
+    </GhostBtn>;
+  }).filter(Boolean);
+  if (!choices.length) return null;
+  return <div className="space-y-2" data-testid="design-partition-trials">
+    <p className="text-xs" style={muted}>{fr
+      ? "Chaque choix modifie une seule valeur du formulaire. Relancez ensuite la vérification de faisabilité."
+      : "Each choice changes one value in the form. Check feasibility again after making a change."}</p>
+    <div className="flex flex-wrap gap-2">{choices}</div>
+  </div>;
 }
 
 function Requirements({ items, fr }) {
@@ -192,6 +218,7 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
   const { report, index, confirmed } = assessment || {};
   const variant = report?.variants?.[index];
   const ready = validVariant(report,index);
+  const issue = report?.issues?.[0];
   const dims = dimensions(draft);
   const invalid = inputs.filter(([key]) => !dims[key]).map(row => row[fr ? 1 : 2]);
   const reason = needsAnalysis ? tr("Consigne modifiée. Relancez l’analyse.", "Brief changed. Analyse it again.") :
@@ -231,8 +258,10 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
         </GhostBtn>
       </div>}
       {ready && report.via_living && <LivingException fr={fr}/>}
-      {!ready && report.issues?.[0]?.adjustment && <GhostBtn testId="design-try-size" disabled={busy}
-        onClick={()=>{const {width,depth}=report.issues[0].adjustment;update({width,depth});}}>
+      {report.feasible === false && issue?.id === "PARTITION_EXCESS" && !report.token && !report.variants?.length &&
+        <PartitionTrials trials={issue.trials} {...{fr,dims,update}} disabled={busy || !!reason}/>}
+      {!ready && issue?.id !== "PARTITION_EXCESS" && issue?.adjustment && <GhostBtn testId="design-try-size" disabled={busy}
+        onClick={()=>{const {width,depth}=issue.adjustment;update({width,depth});}}>
         {tr("Reporter ces dimensions dans le formulaire","Use these dimensions in the form")}
       </GhostBtn>}
       <Requirements items={variant?.requirements || report.requirements} fr={fr}/>

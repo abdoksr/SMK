@@ -19,6 +19,7 @@ from threading import BoundedSemaphore
 import architecture_brief
 import side_entry
 from furnishing import dining_valid, improve
+from partition_bounds import trial_changes, two_band_excess
 from plan_geometry import apartment, reflect
 from plan_quality import audit, private_route
 from plan_solver import expand, layouts, living_possible, rejection
@@ -344,6 +345,26 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
     if lateral and any(r["kind"] == "open_to" and {r["subject"], r["target"]} == {"kitchen", "living"}
                        for r in rules):
         kitchen["open_kitchen"] = True
+    # Only the rectangular apartment solver uses this accounting identity.
+    # A route through the living room cannot repair a proven area surplus.
+    proof = two_band_excess(rows, size, lateral=bool(lateral)) if supported else None
+    if proof:
+        enclosed = None
+        if not kitchen.get("closed") and not kitchen.get("open_kitchen") and not (
+                re.search(r"\b(?:ouverte|open)\b", studio_plan.folded(kitchen["name"]))
+                or any(r["kind"] == "open_to" and "kitchen" in (r["subject"], r["target"]) for r in rules)):
+            enclosed = two_band_excess(
+                [dict(r, closed=True) if r is kitchen else r for r in rows], size, lateral=bool(lateral))
+        reason, advice = proof.explain(lang, closed_bound=enclosed)
+        error = issue("PARTITION_EXCESS", reason, advice)
+        error["balance_mm2"] = dict(
+            inside=proof.inside, requested=proof.requested, usable_max=proof.usable_max,
+            required=proof.required, partition_max=proof.partition_max,
+            closed_max=enclosed.partition_max if enclosed else None,
+            unassigned_min=min(proof.excess, enclosed.excess) if enclosed else proof.excess)
+        if _suggest:
+            error["trials"] = list(trial_changes(rows, size, proof, lateral=bool(lateral)))
+        return reject([error])
     capacity = next((r["seats"] for r in rules if r["kind"] == "dining"), None)
     failed, seen = [], set()
     default = issue("LAYOUT", tr("Aucune distribution vérifiée dans les familles explorées.",

@@ -215,6 +215,65 @@ Contraintes :
             log.info("SMK213 mode=%s seats=%d variants=3 route=direct dxf=mm pdf=A3 write=none", mode, seats)
 
 
+async def verify_partition_excess(post):
+    """Check the two-band bound and two independent edits without approving a drawing."""
+    from decimal import Decimal
+
+    text = """Enveloppe extérieure : 13 m x 8 m.
+Murs extérieurs : 25 cm. Cloisons : 10 cm.
+Programme (surfaces utiles) :
+- Entrée : 5 m²
+- Séjour : 26 m²
+- Cuisine : 10 m²
+- Chambre 1 : 13 m²
+- Chambre 2 : 12 m²
+- Salle de bain : 6 m²
+- WC : 2 m²
+- Dégagement : 7 m²
+- Salle d'eau : 4 m²
+Contraintes :
+- Entrée au nord.
+- Séjour au sud.
+"""
+    expected = dict(inside=93_750_000, required=4_500_000, partition_max=3_034_600, closed_max=3_913_700)
+    trials = [{"partition": 0.16}, {"depth": 7.8}]
+    for mode in ("standard", "balanced"):
+        parsed = (await post("/analyse", {"text": text, "lang": "fr"})).json()
+        request = dict(parsed["envelope"], text=text, lang="fr", rooms=parsed["rooms"],
+                       engine="2.8", balanced=mode == "balanced")
+        targets = {r["name"]: Decimal(str(r["area"])) for r in parsed["rooms"]}
+        if (len(targets) != 9 or sum(targets.values()) != 85 or
+                (request["width"], request["depth"], request["wall"], request["partition"]) != (13, 8, .25, .1)):
+            raise RuntimeError("Two-bathroom brief")
+        blocked = (await post("/feasibility", request)).json()
+        if (blocked["feasible"] or blocked["variants"] or blocked.get("token") or blocked.get("via_living")
+                or blocked.get("requires_living_consent") or blocked.get("living_consent")
+                or any(k in blocked for k in ("plan", "geometry", "drawings"))):
+            raise RuntimeError("Unverified floor area")
+        issue = blocked["issues"][0]
+        if (issue["id"] != "PARTITION_EXCESS" or any(issue["balance_mm2"].get(k) != v for k, v in expected.items())
+                or len(issue["trials"]) != 2 or not all(t in issue["trials"] for t in trials)):
+            raise RuntimeError("Partition bound or alternatives")
+        for change in trials:
+            report = (await post("/feasibility", dict(request, **change))).json()
+            ids = [v["id"] for v in report["variants"]]
+            if (not report["feasible"] or not report["token"] or report["via_living"] or report.get("living_consent")
+                    or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
+                raise RuntimeError("Adjusted footprint")
+            for option in report["variants"]:
+                if (len(option["cells"]) != 9 or {c["name"] for c in option["cells"]} != set(targets)
+                        or any(i["id"] in ("NIGHT_ROUTE", "COMFORT_UNAVAILABLE", "DINING_MISSING")
+                               for i in option["usage"]) or any(i["severity"] == "critical" for i in option["issues"])):
+                    raise RuntimeError("Adjusted floor access")
+                for cell in option["cells"]:
+                    target = targets[cell["name"]]
+                    # Only the public schedule is available, rounded to the nearest 0.01 m².
+                    if (Decimal(str(cell["requested"])) != target or
+                            abs(Decimal(str(cell["area"])) - target) > target * Decimal(".05") + Decimal(".005")):
+                        raise RuntimeError("Adjusted room area")
+        log.info("SMK214 mode=%s excess=verified trials=2 variants=3+3 route=direct write=none", mode)
+
+
 async def verify_revisions(plan, text):
     """Use the revision service in memory. Run after authentication without saving a drawing."""
     from architecture_engine import digest
@@ -558,6 +617,7 @@ async def design(api, auth, other, get, project):
         await verify_v29(post)
         await verify_v210(post)
         await verify_dining(post)
+        await verify_partition_excess(post)
         import plan_trials
         results = await asyncio.to_thread(plan_trials.run)
         totals = [sum(row["ok"] for key, row in results.items() if key.startswith(tag)) for tag in "ABP"]
