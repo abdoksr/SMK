@@ -70,7 +70,7 @@ def _hundredths(area):
     return (area+5000)//10000
 
 
-def _fit(iw, ih, t, door, main, wants, detailed=False):
+def _fit(iw, ih, t, door, main, wants, detailed=False, alternative=False):
     """Bounded search over compact bathroom shapes and open-zone splits.
 
     Prefer a nearly square bathroom and equal kitchen / bath depths. Fit the
@@ -102,12 +102,15 @@ def _fit(iw, ih, t, door, main, wants, detailed=False):
             if any(abs(a-wants[k]) > 5000 for a, k in zip(areas, ("bath", "kitchen", "entry"))):
                 continue
             score = (2*abs(bw-bh)+abs(kh-bh), abs(eh-1500), abs(remaining-wants["living"]))
+            if alternative:
+                # Explore a deeper kitchen and a different entrance distribution.
+                score = (-kh, abs(eh-1500), abs(bw-bh), abs(remaining-wants["living"]))
             if best is None or score < best[0]:
                 best = (score, (bw, bh, kw, kh, eh))
     return best[1] if best else None
 
 
-def generate(rooms, envelope, lang="fr", *, detailed=False):
+def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
     """Single source of geometry for the SVG, PDF, measured areas and DXF."""
     def bad(fr, en):
         raise ValueError(fr if lang == "fr" else en)
@@ -129,7 +132,7 @@ def generate(rooms, envelope, lang="fr", *, detailed=False):
         bad("Ces cotes dépassent les possibilités de cette disposition de studio.",
             "These dimensions are outside the range of this studio layout.")
     wants = {k: int(Decimal(str(v["area"]))*1000000) for k, v in rows.items()}
-    fit = _fit(iw, ih, t, door, main, wants, detailed)
+    fit = _fit(iw, ih, t, door, main, wants, detailed, alternative)
     if not fit:
         bad("Impossible de loger les pièces et les passages dans cette disposition. Vérifiez les cotes.",
             "The spaces and door clearances do not fit this layout. Check the dimensions.")

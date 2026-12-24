@@ -1,7 +1,8 @@
-"""Versioned local edits for SMK 2.8. No API calls and no browser geometry."""
+"""Versioned, atomic local edits for SMK 2.9. No API calls and no browser geometry."""
 from copy import deepcopy
 from decimal import Decimal
-from itertools import islice
+from itertools import islice, zip_longest
+from math import isfinite
 import re
 
 from shapely.errors import GEOSException
@@ -9,6 +10,7 @@ from shapely.errors import GEOSException
 from architecture_brief import interpret, parse_edit
 from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
+from revision_geometry import partitions, storage_access, wardrobes
 from studio_plan import folded
 
 
@@ -17,11 +19,22 @@ def clean(value):
 
 
 def command(instruction):
-    """Only complete matches. Unrecognised or multiple changes require clarification."""
+    """Parse one complete edit, never a valid prefix of an unrelated command."""
     s = clean(instruction)
     if re.fullmatch(r"(?:garde|conserve|verrouille|fige|keep|lock) (?:les |l'|the )?"
                     r"(?:murs exterieurs|facades?|enveloppe|external walls|envelope)", s):
         return dict(action="shell")
+    if match := re.fullmatch(r"(?:ajoute|ajouter|installe|place|cree|add|install) (?:une? |a )?"
+                             r"(?:dressing(?: integre)?|placard|rangement|armoire|wardrobe|closet)"
+                             r"(?: (?:de )?(\d{1,4}(?:[.,]\d{1,3})?)\s*(mm|cm|m))?"
+                             r"(?: (?:dans |a |au |in |to )(?:(?:le |la |the |l'))?(.{1,64}))?", s):
+        width = None
+        if match[1]:
+            mm = Decimal(match[1].replace(",", "."))*{"mm": 1, "cm": 10, "m": 1000}[match[2]]
+            if not 600 <= mm <= 3000 or mm % 1:
+                return None
+            width = int(mm)
+        return dict(action="wardrobe", name=match[3], width=width)
     value = parse_edit(s)
     if value:
         return value
@@ -29,6 +42,8 @@ def command(instruction):
                     r"(?: et |, | and )(?:modifie|change|revise|redistribue) (?:uniquement |only )?"
                     r"(?:la |l'|the )?(?:distribution interieure|interieur|interior(?: layout)?)", s):
         return dict(action="interior")
+    if match := re.fullmatch(r"(?:conserve|garde|fige|preserve|keep) (?:le |la |les |the |l')?(.{1,64})", s):
+        return dict(action="lock", name=match[1])
     if re.fullmatch(r"(?:optimise|optimiser|optimize|improve|ameliore) (?:les |la |the )?circulations?"
                     r"(?: sans supprimer de piece| without removing (?:any )?rooms?)?", s):
         return dict(action="routes")
@@ -72,7 +87,13 @@ def _find(cells, phrase):
     name = clean(phrase)
     matches = [i for i, c in cells.items() if clean(c["name"]) == name]
     if not matches:
-        matches = [i for i, c in cells.items() if _ALIASES.get(name) == c["role"]]
+        if name in ("chambre parentale", "suite parentale", "master bedroom"):
+            matches = [i for i, c in cells.items() if c.get("master")]
+        elif match := re.fullmatch(r"(?:chambre|bedroom) (?:n°\s*)?(\d{1,2})", name):
+            matches = [i for i, c in cells.items() if c["role"] == "bedroom"
+                       and re.fullmatch(r"(?:chambre|bedroom) "+match[1], clean(c["name"]))]
+        elif name in _ALIASES:
+            matches = [i for i, c in cells.items() if _ALIASES[name] == c["role"]]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -99,8 +120,8 @@ def _alternative(plan, locks, routes_only):
         return
     # Explore distinct allocations of the open zone. Respect the original
     # target areas, including previous revisions, without moving a façade.
-    lounge = next(c for c in plan["cells"] if c["role"] == "living")
-    if lounge["number"] in locks:
+    lounge = next((c for c in plan["cells"] if c["role"] == "living"), None)
+    if not lounge or lounge["number"] in locks:
         return
     for amount in (160000, -160000, 90000, -90000):
         options = resize(plan, lounge["number"], amount, locks, update_targets=False)
@@ -120,40 +141,149 @@ def _describe(source, plan, event, tr):
     if event[0] == "routes":
         lines.append(tr(f"Portes rapprochées de l’entrée de {event[1]} mm cumulés le long du dégagement.",
                         f"Doors moved a combined {event[1]} mm towards the entrance along the corridor."))
+    if event[0] == "wardrobe":
+        _, n, width, depth = event
+        name = next(c["name"] for c in plan["cells"] if c["number"] == n)
+        lines.append(tr(f"{name} · placard coulissant de {width} × {depth} mm, passage frontal de 800 mm.",
+                        f"{name} · sliding wardrobe {width} × {depth} mm, 800 mm front clearance."))
+    if event[0] == "partition":
+        _, n, j, delta, openings = event
+        rooms = {c["number"]: c["name"] for c in plan["cells"]}
+        lines.append(tr(f"Cloison entre {rooms[n]} et {rooms[j]} déplacée de {delta} mm. Mobilier recalé.",
+                        f"Partition between {rooms[n]} and {rooms[j]} shifted by {delta} mm. Furniture realigned."))
+        for kind, step in openings:
+            element = "Porte" if kind == "door" else "Fenêtre"
+            lines.append(tr(f"{element} déplacée de {step} mm.", f"{kind.title()} moved by {step} mm."))
+    if event[0] == "kitchen":
+        lines.append(tr("Cuisine et entrée déjà contiguës, position conservée.",
+                        "Kitchen and entrance are already adjacent. Location retained."))
     old = _areas(source)
     for c in plan["cells"]:
         before = old[c["number"]]
         if before != c["area_mm2"]:
             lines.append(f"{c['name']} · {before/1e6:.2f} → {c['area_mm2']/1e6:.2f} m²")
     if any(old[k] != v for k, v in _areas(plan).items()):
-        lines.append(tr("Surface utile totale conservée. Les zones ouvertes adjacentes compensent l’écart.",
-                        "Total net area preserved. Adjacent open zones compensate for the difference."))
+        lines.append(tr("Surface utile totale conservée. Les pièces adjacentes compensent l’écart.",
+                        "Total net area preserved. Adjacent rooms compensate for the difference."))
     return lines
 
 
 def validated(plan, text, lang, *, refresh=False):
     """Audit a stored or regenerated version, including all mandatory constraints."""
-    if plan.get("kind") != "architecture" or plan.get("version") != "2.8":
+    if plan.get("kind") != "architecture" or plan.get("version") not in ("2.8", "2.9"):
         raise ValueError("Version")
     rules = interpret(text, lang)["program"]["requirements"]
     issues, checks = checked_requirements(plan, rules, lang)
-    if any(i["severity"] == "critical" for i in issues):
+    if any(i["severity"] == "critical" for i in issues) or not storage_access(plan):
         raise ValueError("Geometry or requirements")
     if refresh:
         plan["requirements"] = checks
     return issues
 
 
+_OPERATIONS = (
+    r"agrandis|agrandir|augmente|reduis|reduire|diminue|enlarge|increase|reduce|shrink|"
+    r"ajoute|ajouter|cree|installe|place|add|install|create|passe[r]?|modifie[r]?|fixe[r]?|set|change|"
+    r"verrouille[r]?|deverrouille[r]?|unlock|lock|keep|preserve|conserve|garde|fige|"
+    r"optimise[r]?|optimize|improve|ameliore|propose|genere|generate|show|suggest|"
+    r"deplace|rapproche|move"
+)
+_SEPARATOR = re.compile(r"(?:\s*[,.;]\s*(?:(?:puis|et|and|then) )?| (?:et|puis|and|then|and then) )"
+                        r"(?=(?:" + _OPERATIONS + r")\b)")
+_LOCKS = ("lock", "unlock", "shell")
+
+
+def instructions(value):
+    """Split before a known operation, never on decimal commas or within a room name."""
+    sentence = clean(value.replace("\n", "; "))
+    single = command(sentence)
+    if single and single["action"] == "interior":
+        return [single]
+    edits = []
+    for clause in _SEPARATOR.split(sentence):
+        edit = command(clause)
+        if not edit:
+            return []
+        # A single locking clause may also lock the façade. No implicit
+        # unlocking of rooms or façade is accepted through these suffixes.
+        if edit["action"] == "lock":
+            name = re.sub(r" (?:et|ainsi que|and|as well as) (?:les |l'|the )?"
+                          r"(?:murs exterieurs|enveloppe|external walls|envelope)$", "", edit["name"])
+            if name != edit["name"]:
+                edits.append(dict(action="shell"))
+                edit["name"] = name
+        edits.append(edit)
+    return edits
+
+
+def _next_plan(source, edit, locks, shell):
+    """Propose actual geometry or fail the entire request."""
+    action = edit["action"]
+    target = edit.get("target")
+    if action == "window":
+        yield from windows(source, target, edit["width"], edit["direction"])
+    elif action == "wardrobe":
+        yield from wardrobes(source, target, edit["width"])
+    elif action in ("set_area", "delta"):
+        cell = next(c for c in source["cells"] if c["number"] == target)
+        delta = edit["delta"] if action == "delta" else round(edit["area"]*1e6)-cell["area_mm2"]
+        if abs(delta) < 5000:
+            return
+        absolute = action == "set_area"
+        if cell["role"] in ("entry", "living", "kitchen", "corridor"):
+            yield from resize(source, target, delta, locks, absolute=absolute)
+        else:
+            yield from partitions(source, target, delta, locks, absolute=absolute, shell=shell)
+    elif action == "kitchen":
+        if _adjacent(source):
+            yield deepcopy(source), ("kitchen",)
+    elif action in _LOCKS:
+        yield deepcopy(source), ("lock",)
+    elif action in ("interior", "variants", "routes"):
+        yield from _alternative(source, locks, action == "routes")
+
+
+def _adjacent(plan):
+    ids = {c["number"] for c in plan["cells"] if c["role"] in ("kitchen", "entry")}
+    return len(ids) == 2 and any(o["kind"] == "open" and {o["a"], o["b"]} == ids and o["clear"] >= 800
+                                 for o in plan["openings"])
+
+
+def _round_robin(paths, edit, locks, shell):
+    # Each saved intermediate gets a chance even when the first produces
+    # many options. Never expose an intermediate or keep a partial result.
+    streams = [_next_plan(p, edit, locks, shell) for p, _ in paths]
+    for options in zip_longest(*streams):
+        for (parent, changes), proposal in zip(paths, options):
+            if proposal is not None:
+                q, event = proposal
+                yield parent, changes, q, event
+
+
+def _area_limits(candidate, initial, minima, tr):
+    below, tradeoffs = [], []
+    for row in candidate["cells"]:
+        n, measured = row["number"], row["area_mm2"]
+        original = initial[n]
+        if measured + .001 < minima.get(n, 0)*1e6:
+            below.append(f"{row['name']} · {measured/1e6:.4f} m² < {minima[n]:g} m²")
+        if abs(measured-original*1e6) > original*50000 + .001:
+            difference = 100*(measured/(original*1e6)-1)
+            tradeoffs.append(f"{row['name']} · " + tr("cible initiale ", "initial target ") +
+                             f"{original:.2f} m² → {measured/1e6:.2f} m² ({difference:+.2f} %)")
+    return below, tradeoffs
+
+
 def revise(source, source_id, text, request):
-    """Return drawing-free summaries and independently checked, immutable children."""
+    """Process one atomic request. Locks apply to every step, irrespective of word order."""
     lang = request["lang"]
 
     def tr(fr, en):
         return fr if lang == "fr" else en
 
     instruction = request["instruction"]
-    edit = command(instruction)
-    action = edit["action"] if edit else "unknown"
+    edits = instructions(instruction)
+    action = edits[0]["action"] if len(edits) == 1 else "sequence" if edits else "unknown"
     report = dict(feasible=False, action=action, issues=[], variants=[], token=None, attempts=0)
 
     def reject(code, fr, en, suggestion=None):
@@ -163,104 +293,173 @@ def revise(source, source_id, text, request):
                                    "Review constraints or try a different instruction."))]
         return report, []
 
-    if not edit:
-        return reject("INSTRUCTION", "Modification non reconnue. Utiliser une seule consigne.",
-                      "Unknown change. Use a single instruction.",
+    if not edits:
+        return reject("INSTRUCTION", "Une des consignes est inconnue. Aucune modification appliquée.",
+                      "An instruction was not recognised. No changes applied.",
                       tr("Exemple · Agrandis le séjour de 1 m².", "Example · Increase the living room by 1 m²."))
+    if len(edits) > 8 or sum(e["action"] not in _LOCKS for e in edits) > 4:
+        return reject("LIMIT", "Quatre opérations au maximum par révision, hors verrous.",
+                      "Up to four edits per revision, excluding locks.")
     try:
         validated(source, text, lang)
-    except ValueError:
+    except (ValueError, GEOSException):
         return reject("SOURCE", "Étude d’origine non vérifiable.", "Cannot verify the original study.")
+
     cells = {c["number"]: c for c in source["cells"]}
+    previous = source.get("revision", {})
+    original = previous.get("original_targets") or [
+        dict(number=n, requested=c["requested"]) for n, c in cells.items()]
+    initial = {c["number"]: c["requested"] for c in original}
+    minima = {int(n): value for n, value in request.get("protected_minima", {}).items()}
+    protect = request.get("protect_initial", False)
+    if set(initial) != set(cells) or not all(isfinite(v) and v > 0 for v in initial.values()):
+        return reject("SOURCE", "Cibles initiales incohérentes.", "Invalid original targets.")
+    if not minima.keys() <= cells.keys() or not all(isfinite(v) and v > 0 for v in minima.values()):
+        return reject("MINIMUM", "Vérifier les pièces et les surfaces minimales.", "Check rooms and minimum areas.")
+
     locks = set(request["locked_rooms"])
-    shell = request["lock_envelope"] or action in ("shell", "interior")
-    target = _find(cells, edit["name"]) if "name" in edit else None
-    if not locks.issubset(cells) or ("name" in edit and target is None):
-        return reject("AMBIGUOUS", "Pièce inconnue ou ambiguë. Indiquer son nom exact avec son numéro.",
-                      "Unknown or ambiguous room. Use its exact name including its number.")
-    if action in ("lock", "unlock", "shell"):
-        if action == "lock":
-            locks.add(target)
-        if action == "unlock":
-            locks.discard(target)
-        options = [(deepcopy(source), ("lock",))]
-    elif target in locks:
+    shell = request["lock_envelope"] or any(e["action"] in ("shell", "interior") for e in edits)
+    last_target = None
+    locked, unlocked, changes = set(), set(), []
+    for edit in edits:
+        if "name" in edit:
+            target = _find(cells, edit["name"]) if edit["name"] else last_target
+            if target is None:
+                return reject("AMBIGUOUS", "Pièce inconnue ou ambiguë. Indiquer son nom exact avec son numéro.",
+                              "Unknown or ambiguous room. Use its exact name including its number.")
+            edit["target"] = target
+            if edit["action"] == "lock":
+                locked.add(target)
+            elif edit["action"] == "unlock":
+                unlocked.add(target)
+            else:
+                last_target = target
+        if edit["action"] not in _LOCKS:
+            changes.append(edit)
+    if not locks.issubset(cells):
+        return reject("AMBIGUOUS", "Verrou sur une pièce inconnue.", "Lock on an unknown room.")
+    if locked & unlocked or (changes and locks & unlocked):
+        return reject("CONFLICT", "Verrous contradictoires. Décocher d’abord la pièce à modifier.",
+                      "Conflicting locks. Uncheck the room you want to change first.")
+    locks = (locks | locked) - unlocked
+    if any(e.get("target") in locks for e in changes):
         return reject("LOCKED", "La pièce demandée est verrouillée.", "The requested room is locked.",
                       tr("Décocher cette pièce pour autoriser la modification.", "Uncheck this room to allow the change."))
-    elif action == "window":
-        if shell:
-            return reject("SHELL", "Les ouvertures de façade sont verrouillées.", "Façade openings are locked.",
-                          tr("Déverrouiller l’enveloppe avant d’ajouter une fenêtre.",
-                             "Unlock the envelope before adding a window."))
-        options = windows(source, target, edit["width"], edit["direction"])
-    elif action in ("set_area", "delta"):
-        if cells[target]["role"] not in ("entry", "living", "kitchen", "corridor"):
-            return reject("ENCLOSED", "Ce déplacement nécessite de reprendre des cloisons.",
-                          "This change requires a partition redesign.",
-                          tr("Modifier le programme puis recalculer une nouvelle distribution.",
-                             "Edit the brief and generate a new layout."))
-        delta = edit["delta"] if action == "delta" else round(edit["area"]*1e6)-cells[target]["area_mm2"]
-        if abs(delta) < 5000:
-            return reject("NO_CHANGE", "Cette surface est déjà atteinte.", "This area is already achieved.")
-        options = resize(source, target, delta, locks, absolute=action == "set_area")
-    elif action == "kitchen":
-        ids = {c["number"] for c in cells.values() if c["role"] in ("kitchen", "entry")}
-        if any(o["kind"] == "open" and {o["a"], o["b"]} == ids for o in source["openings"]):
-            return reject("ALREADY_ADJACENT", "La cuisine et l’entrée ont déjà un côté commun.",
-                          "The kitchen and entrance already share a side.")
-        return reject("ADJACENCY", "Aucun déplacement local sûr pour ces pièces.", "No safe local move for these rooms.")
-    else:
-        options = _alternative(source, locks, action == "routes")
+    if any(e["action"] == "window" for e in changes) and shell:
+        return reject("SHELL", "Les ouvertures de façade sont verrouillées.", "Façade openings are locked.",
+                      tr("Déverrouiller l’enveloppe avant d’ajouter une fenêtre.",
+                         "Unlock the envelope before adding a window."))
+    if source.get("extended") and any(e["action"] != "wardrobe" for e in changes):
+        return reject("TYPOLOGY", "La retouche locale de cette typologie nécessite une nouvelle distribution.",
+                      "This building type requires a new layout for a local change.",
+                      tr("Modifier le programme et relancer le calcul.", "Edit the brief and generate a new layout."))
+    if action == "kitchen" and _adjacent(source):
+        return reject("ALREADY_ADJACENT", "La cuisine et l’entrée ont déjà un côté commun.",
+                      "The kitchen and entrance already share a side.")
 
-    approved = []
-    locked = _locked(source, locks, shell)
-    seen = set()
-    old_area = sum(_areas(source).values())
-    number = source.get("revision", {}).get("number", 0)+1
-    for candidate, event in islice(options, MAX_TRIALS):
-        report["attempts"] += 1
-        shape_id = digest([candidate["cells"], candidate["openings"], candidate["objects"]])
-        if shape_id in seen:
-            break
-        seen.add(shape_id)
-        if (sum(_areas(candidate).values()) != old_area or locked != _locked(candidate, locks, shell)
-                or abs(sum(c["requested"] for c in candidate["cells"])-candidate["requested_area"]) > .001):
-            continue
-        try:
-            notices = validated(candidate, text, lang, refresh=True)
-        except (ValueError, GEOSException):
-            continue
-        score, reasons = _rank(candidate, tr)
-        changes = _describe(source, candidate, event, tr)
+    fingerprint = _locked(source, locks, shell)
+    fixed_mm2 = sum(_areas(source).values())
+    approved = [(source, [])]
+    targets = [edit["target"] for edit in changes if edit["action"] in ("delta", "set_area")]
+    if len(targets) != len(set(targets)):
+        return reject("CONFLICT", "Deux consignes de surface visent la même pièce.",
+                      "Two area instructions affect the same room.")
+    kitchen = False
+    for step in changes or [dict(action="lock")]:
+        choice = step["action"]
+        active_locks = locks.copy()
+        if choice in ("delta", "set_area", "variants", "interior"):
+            # Deltas refer to the verified source. An earlier resize must never
+            # borrow from a later target before its own delta is evaluated.
+            active_locks.update(n for n in targets if n != step.get("target"))
+        kitchen = kitchen or choice == "kitchen"
+        seen, valid = set(), []
+        violations, warnings = [], []
+        options = _round_robin(approved, step, active_locks, shell)
+        for before, notes, candidate, event in islice(options, MAX_TRIALS):
+            report["attempts"] += 1
+            shape_id = digest([candidate["cells"], candidate["openings"], candidate["objects"]])
+            if shape_id in seen:
+                continue
+            seen.add(shape_id)
+            if (sum(_areas(candidate).values()) != fixed_mm2 or fingerprint != _locked(candidate, locks, shell)
+                    or abs(sum(c["requested"] for c in candidate["cells"])-candidate["requested_area"]) > .001
+                    or kitchen and not _adjacent(candidate)):
+                continue
+            try:
+                candidate["issues"] = validated(candidate, text, lang, refresh=True)
+            except (ValueError, GEOSException):
+                continue
+            below, outside = _area_limits(candidate, initial, minima, tr)
+            if below:
+                violations.extend(below)
+                continue
+            if outside and protect:
+                warnings.extend(outside)
+                continue
+            valid.append((candidate, notes + _describe(before, candidate, event, tr)))
+            if len(valid) == 3:
+                break
+        if not valid:
+            if violations:
+                return reject("MINIMUM", "Minimum non respecté. "+violations[0],
+                              "Minimum not met. "+violations[0], tr("Réduire le transfert demandé.",
+                                                                     "Request a smaller transfer."))
+            if warnings:
+                return reject("PROTECTED", "Écart supérieur à 5 % du programme initial. "+warnings[0],
+                              "More than 5% away from the original programme. "+warnings[0],
+                              tr("Réduire la demande ou désactiver la protection pour examiner les écarts.",
+                                 "Reduce the change or turn off protection to review the differences."))
+            if choice == "window":
+                return reject("NO_BAY", "Aucun pan de façade libre compatible avec cette fenêtre.",
+                              "No free façade segment fits this window.")
+            if choice == "wardrobe":
+                return reject("NO_STORAGE", "Aucun mur libre avec 800 mm de recul pour le placard.",
+                              "No free wall with 800 mm front clearance for this wardrobe.")
+            if choice == "routes":
+                return reject("NO_ROUTE", "Aucun rapprochement de porte possible avec ces verrous et passages.",
+                              "No door can be moved closer with the current locks and clearances.")
+            if choice == "kitchen":
+                return reject("ADJACENCY", "Aucun déplacement local sûr pour ces pièces.",
+                              "No safe local move for these rooms.")
+            if choice in ("set_area", "delta"):
+                target = step["target"]
+                if cells[target]["role"] not in ("entry", "living", "kitchen", "corridor"):
+                    return reject("ENCLOSED", "Aucun déplacement sûr d’une cloison commune avec ces verrous et baies.",
+                                  "No safe shared partition move with these locks and openings.",
+                                  tr("Essayer une surface plus proche ou reprendre le programme.",
+                                     "Try a closer area or edit the brief."))
+            return reject("NO_FIT", "Aucune modification vérifiée sans compromettre une pièce ou un passage.",
+                          "No verified change keeps every room and passage usable.",
+                          tr("Essayer un écart plus petit ou libérer une pièce voisine.",
+                             "Try a smaller change or unlock an adjacent room."))
+        approved = valid
+
+    plans = []
+    for p, lines in approved:
+        score, reasons = _rank(p, tr)
         if locks:
             names = ", ".join(cells[i]["name"] for i in sorted(locks))
-            changes.append(tr("Pièces verrouillées · ", "Locked rooms · ")+names)
-        if action == "unlock":
-            changes.append(tr("Déverrouillage · ", "Unlocked · ")+cells[target]["name"])
-        changes.append(tr("Façade et baies verrouillées.", "Façade and openings locked.") if shell else
-                       tr("Façade modifiable. Emprise conservée.", "Façade unlocked. Footprint preserved."))
-        revision = dict(number=number, parent_id=source_id, instruction=instruction, locked_rooms=sorted(locks),
-                        lock_envelope=shell, action=action, changes=changes)
-        candidate.update(revision=revision, id=digest([shape_id, revision])[:16], score=score,
-                         reasons=reasons, issues=notices)
-        approved.append(candidate)
-        if len(approved) == 3:
-            break
-    if not approved:
-        if action == "window":
-            return reject("NO_BAY", "Aucun pan de façade libre compatible avec cette fenêtre.",
-                          "No free façade segment fits this window.")
-        if action == "routes":
-            return reject("NO_ROUTE", "Aucun rapprochement de porte possible avec ces verrous et passages.",
-                          "No door can be moved closer with the current locks and clearances.")
-        return reject("NO_FIT", "Aucune modification vérifiée sans compromettre une pièce ou un passage.",
-                      "No verified change keeps every room and passage usable.",
-                      tr("Essayer un écart plus petit ou libérer une pièce voisine.",
-                         "Try a smaller change or unlock an adjacent room."))
-    report.update(feasible=True, token=digest([source_id, request, approved]))
-    for p in approved:
-        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons")}
-        summary["changes"] = p["revision"]["changes"]
+            lines.append(tr("Pièces verrouillées · ", "Locked rooms · ")+names)
+        if unlocked:
+            names = ", ".join(cells[i]["name"] for i in sorted(unlocked))
+            lines.append(tr("Déverrouillage · ", "Unlocked · ")+names)
+        lines.append(tr("Façade et baies verrouillées.", "Façade and openings locked.") if shell else
+                     tr("Façade modifiable. Emprise conservée.", "Façade unlocked. Footprint preserved."))
+        _, tradeoffs = _area_limits(p, initial, minima, tr)
+        revision = dict(number=previous.get("number", 0)+1, parent_id=source_id,
+                        instruction=instruction, locked_rooms=sorted(locks), lock_envelope=shell,
+                        action=action, changes=lines, original_targets=original, tradeoffs=tradeoffs,
+                        protected_minima={str(n): v for n, v in minima.items()}, protect_initial=protect)
+        shape_id = digest([p["cells"], p["openings"], p["objects"]])
+        p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score, engine_version="2.9",
+                 reasons=reasons)
+        plans.append(p)
+    report.update(feasible=True, token=digest([source_id, request, plans]))
+    for p in plans:
+        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "metrics",
+                                        "courtyard", "indoor_area") if k in p}
+        summary.update({k: p["revision"][k] for k in ("changes", "tradeoffs", "original_targets")})
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
-    return report, approved
+    return report, plans

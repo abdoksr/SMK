@@ -1,8 +1,8 @@
 """Compare two local engines against §5 on the same synthetic inputs.
 
-python scripts/architecture_benchmark.py --baseline /path/to/v27/backend > results.json
+python scripts/architecture_benchmark.py --baseline /path/to/v28/backend > results.json
 
-Run in the V2.8 virtualenv. No server, DB, client record, external model, or
+Run in the V2.9 virtualenv. No server, DB, client record, external model, or
 network. Each version runs in its own interpreter to prevent module reuse.
 Durations are single-run wall-clock measurements, not stable performance claims.
 A zoning diagram does not count as an architectural plan. Unknowns stay null.
@@ -184,7 +184,12 @@ def check_rules(plan, required, height):
         checks["no_access:wc:"+target] = every("wc", lambda n: not any(
             p["kind"] in ("door", "open") and {p["a"], p["b"]} == {n, other}
             for other in by_role.get(target, ()) for p in openings))
-    return [key for key in required if not checks.get(key)]
+    from shapely import Point, Polygon
+    checks["orientation:reception:north"] = exterior("reception", height, "door")
+    checks["site:300"] = plan["width"]*plan["depth"] <= 300
+    checks["patio:central"] = any(c["role"] == "patio" and Polygon(c["polygon"]).contains(
+        Point(plan["width"]*500, height/2)) for c in plan["cells"])
+    return [key for key in required if not key.startswith("style:") and not checks.get(key)]
 
 
 def measure(plan, case, current, inject):
@@ -222,10 +227,12 @@ def measure(plan, case, current, inject):
             unmet.append("requested_areas")
         if any(plan["envelope"].get(k) != v for k, v in envelope.items()):
             unmet.append("envelope")
-        if not {"bed", "wardrobe", "shower", "toilet", "basin", "counter"}.issubset(
-                {obj["kind"] for obj in plan["objects"]}):
+        equipment = ({"desk", "meeting_table", "toilet", "basin"} if case["building"] == "office"
+                     else {"bed", "wardrobe", "shower", "toilet", "basin", "counter"})
+        if not equipment.issubset({obj["kind"] for obj in plan["objects"]}):
             unmet.append("equipment")
-        if not all(c.get("status") == "applied" for c in plan["requirements"]):
+        out["manual_review"] = [k for k in case["rules"] if k.startswith("style:")]
+        if not all(c.get("status") == "applied" or not c["mandatory"] for c in plan["requirements"]):
             unmet.append("unapplied")
         out.update(critical=dict(fatal), warnings=[i["id"] for i in issues if i["severity"] == "warning"],
                    collisions=sum(fatal[k] for k in ("OVERLAP", "DUPLICATE_WALL", "SWING_COLLISION", "COLLISION")),
@@ -258,7 +265,9 @@ def generate(case, parsed, current):
     text, rooms, env = case["text"], parsed["rooms"], parsed.get("envelope", {})
     if current:
         from architecture_engine import evaluate
-        return evaluate(text, rooms, env, lang="fr")
+        from inspect import signature
+        kwargs = {"balanced": True} if "balanced" in signature(evaluate).parameters else {}
+        return evaluate(text, rooms, env, lang="fr", **kwargs)
     # The original router otherwise returns a zoning diagram. That path does
     # not have architectural walls or doors and is outside the benchmark.
     if not studio_plan.eligible(rooms, env):
@@ -423,19 +432,20 @@ def summary(run):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--baseline", type=Path, required=True, help="Backend directory of version 2.7")
+    cli.add_argument("--baseline", type=Path, required=True, help="Backend directory of version 2.7 or 2.8")
     cli.add_argument("--candidate", type=Path, default=CURRENT)
     cli.add_argument("--worker", choices=("before", "after"), help=argparse.SUPPRESS)
     args = cli.parse_args()
     before, after = args.baseline.resolve(), args.candidate.resolve()
     if before == after or not (before/"studio_plan.py").is_file() or not (after/"architecture_engine.py").is_file():
-        cli.error("Supply separate backend directories for V2.7 and V2.8")
+        cli.error("Supply separate backend directories for baseline and candidate")
     if args.worker:
-        print(json.dumps(worker(before if args.worker == "before" else after, args.worker == "after"),
+        print(json.dumps(worker(before if args.worker == "before" else after, args.worker == "after" or (before/"architecture_engine.py").exists()),
                          allow_nan=False))
         return
     output = dict(python=sys.version.split()[0], packages={p: version(p) for p in ("shapely", "ezdxf", "ortools")},
                   script_sha256=sha256(HERE.read_bytes()).hexdigest(), inputs=cases(), methodology=[
+                      "Style needs manual review. Site area only, no boundary or setback check.",
                       "Offline. Original versions run as isolated processes. No API costs.",
                       "Cases 01–10: complete = exact names, areas, dimensions, type, levels and structured rules.",
                       "A simple zoning diagram is out of scope. Missing measurements are null, never a pass.",

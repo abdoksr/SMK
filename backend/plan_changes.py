@@ -178,14 +178,19 @@ def _strip(adjacent, bounds, amount):
     raise ValueError("Not enough free depth")
 
 
-def _move(source, target, neighbours, delta, update_targets, absolute):
+def _move(source, target, neighbours, delta, update_targets, absolute, first_share=None):
     q = deepcopy(source)
     cells = {c["number"]: c for c in q["cells"]}
     dest = cells[target]
     total = sum(cells[j]["area_mm2"] for j, _ in neighbours)
     left = delta
     for index, (j, bounds) in enumerate(neighbours):
-        amount = left if index == len(neighbours)-1 else round(delta*cells[j]["area_mm2"]/total)
+        if index == len(neighbours)-1:
+            amount = left
+        elif first_share is not None:
+            amount = round(delta*first_share)
+        else:
+            amount = round(delta*cells[j]["area_mm2"]/total)
         donor, receiver = (cells[j], dest) if amount > 0 else (dest, cells[j])
         first, second = Polygon(donor["polygon"]), Polygon(receiver["polygon"])
         stripe = _strip(first, bounds, abs(amount))
@@ -226,13 +231,21 @@ def resize(source, target, delta, locks, *, update_targets=True, absolute=False)
         if j not in locks and op["clear"] >= 800 and cells[j]["role"] in ("living", "kitchen", "entry", "corridor"):
             neighbours.append((j, op["box"]))
     neighbours.sort(key=lambda n: (cells[n[0]]["role"] == "corridor", -cells[n[0]]["area_mm2"]))
-    day = [n for n in neighbours if cells[n[0]]["role"] in ("kitchen", "entry") and n[1][1] == n[1][3]]
-    options = [[n] for n in neighbours]
-    if len(day) == 2 and day[0][0] != day[1][0]:
-        options.insert(0, day)
-    for selected in options:
+    options = [([n], None) for n in neighbours]
+    # Prefer a proportional transfer on parallel edges. A nearby threshold
+    # can rule it out even when the neighbours together have enough space.
+    # Sample both intermediate splits between equal and single-room funding.
+    # Each resulting footprint still has to pass the full access audit.
+    for axis in (1, 0):
+        pair = [(n, edge) for n, edge in neighbours if edge[axis] == edge[axis+2]
+                and cells[n]["role"] in ("kitchen", "entry")]
+        if len(pair) == 2 and pair[0][0] != pair[1][0]:
+            options.insert(0, (pair, None))
+            options.extend((pair, share) for share in (.75, .25))
+            break
+    for selected, share in options:
         try:
-            q = _move(source, target, selected, delta, update_targets, absolute)
+            q = _move(source, target, selected, delta, update_targets, absolute, share)
         except ValueError:
             continue
         yield q, ("resize", target)

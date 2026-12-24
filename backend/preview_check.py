@@ -181,12 +181,12 @@ async def verify_revisions(plan, text):
     if options or rejected["issues"][0]["id"] != "SHELL":
         raise RuntimeError("Architecture revision lock")
 
-    async def first(parent, request):
+    async def first(parent, request, *, accept=False):
         report, _ = await asyncio.to_thread(revision_candidates, study, parent, request)
         if not report["feasible"]:
             raise RuntimeError("Architecture revision unavailable")
         choice = RevisionChoice(**request.model_dump(), variant=report["variants"][0]["id"],
-                                token=report["token"], confirmed=True)
+                                token=report["token"], confirmed=True, accept_tradeoffs=accept)
         return await asyncio.to_thread(chosen_revision, study, parent, choice)
 
     window = await first(plan, blocked.model_copy(update={"lock_envelope": False}))
@@ -194,7 +194,7 @@ async def verify_revisions(plan, text):
     if count(window) != count(plan)+1:
         raise RuntimeError("Architecture window")
     child = await first(window, Revision(source_id=digest(window), locked_rooms=others+[bedroom["number"]],
-                        lock_envelope=True, instruction="Agrandis le salon de 2 m² sans modifier la surface totale."))
+                        lock_envelope=True, instruction="Agrandis le salon de 2 m² sans modifier la surface totale."), accept=True)
     living = lambda p: next(c["area_mm2"] for c in p["cells"] if c["role"] == "living")
     if (digest(plan) != original or child["revision"]["number"] != 2 or child["area"] != plan["area"]
             or abs(living(child)-living(plan)-2000000) > 5000 or count(child) != count(window)
@@ -262,6 +262,65 @@ async def verify_architecture(post, get, path, history):
     log.info("SMK28 impossible=blocked missing=blocked write=none")
 
 
+async def verify_v29(post):
+    """Fictional UI examples only. Read-only checks on the actual ASGI routes."""
+    import json
+    from fastapi import HTTPException
+    from architecture_engine import digest
+    from plan_quality import audit
+    from space_program import Revision, RevisionChoice, revision_candidates, chosen_revision, render_plan
+
+    files = Path(__file__).with_name("tests")
+    examples = json.loads((files/"design29.json").read_text(encoding="utf-8"))
+    missing = examples.pop("dialogue")
+    initial = (await post("/analyse", dict(text=missing))).json()
+    reply = (await post("/dialogue", dict(text=missing, reply="Cloisons 10 cm", lang="fr"))).json()
+    levels = (await post("/analyse", dict(text=examples.pop("levels")))).json()
+    if (not initial["dialogue"]["questions"] or reply["envelope"]["partition"] != .1
+            or len(reply["rooms"]) != 4 or len(levels["dialogue"]["levels"]) != 2):
+        raise RuntimeError("Incomplete dialogue")
+    for name, text in [*examples.items(), ("flat", (files/"appartement_b.txt").read_text(encoding="utf-8"))]:
+        parsed = (await post("/analyse", dict(text=text, lang="fr"))).json()
+        request = dict(parsed["envelope"], rooms=parsed["rooms"], engine="2.8", lang="fr", text=text, balanced=True)
+        report = (await post("/feasibility", request)).json()
+        variants = report["variants"]
+        if (not report["feasible"] or len({p["id"] for p in variants}) < (3 if name == "flat" else 2)
+                or not all(len(p["metrics"]) == 5 for p in variants)):
+            raise RuntimeError("V2.9 alternatives "+name)
+        selected_id = variants[2 if name == "flat" else 0]["id"]
+        plan = (await post("/preview", dict(request, variant=selected_id, token=report["token"], confirmed=True))).json()
+        if (plan["id"] != selected_id or any(i["severity"] == "critical" for i in audit(plan))
+                or (name != "flat" and not plan.get("extended"))):
+            raise RuntimeError("V2.9 geometry "+name)
+        await asyncio.to_thread(_architecture_dxf, (await render_plan(plan, {}, "dxf", "fr")).body, plan)
+        _architecture_pdf((await render_plan(plan, {}, "pdf", "fr")).body)
+        log.info("SMK29 example=%s variants=%d geometry=ok dxf=mm pdf=A3", name, len(variants))
+        if name != "flat":
+            continue
+        study = {"text": text}
+        change = Revision(source_id=digest(plan), locked_rooms=[], lock_envelope=True, protect_initial=True,
+                          instruction="Déplace la cuisine près de l’entrée, agrandis la chambre parentale de 3 m², "
+                                      "ajoute un dressing et conserve le salon ainsi que les murs extérieurs.")
+        if (await asyncio.to_thread(revision_candidates, study, plan, change))[1]:
+            raise RuntimeError("V2.9 initial limits")
+        change = change.model_copy(update={"protect_initial": False})
+        report, options = await asyncio.to_thread(revision_candidates, study, plan, change)
+        choice = RevisionChoice(**change.model_dump(), variant=options[0]["id"], token=report["token"], confirmed=True)
+        try:
+            await asyncio.to_thread(chosen_revision, study, plan, choice)
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+        else:
+            raise RuntimeError("V2.9 consent")
+        child = await asyncio.to_thread(chosen_revision, study, plan, choice.model_copy(update={"accept_tradeoffs": True}))
+        if (digest(plan) != change.source_id or not child["revision"]["tradeoffs"]
+                or child["geometry"]["walls"] != plan["geometry"]["walls"]):
+            raise RuntimeError("V2.9 invalid changes")
+        await asyncio.to_thread(_architecture_dxf, (await render_plan(child, {}, "dxf", "fr")).body, child)
+    log.info("SMK29 dialogue=ok variants=3 revisions=ok consent=ok extended=6 levels=program write=none")
+
+
 async def design(api, auth, other, get, project):
     """Staging data is read only. Editing variants is exercised on the isolated server."""
     root = "org/projects/" + project["id"]
@@ -299,6 +358,7 @@ async def design(api, auth, other, get, project):
     await verify_studio(post, get, path, history)
     try:
         await verify_architecture(post, get, path, history)
+        await verify_v29(post)
     except Exception as error:
         log.error("SMK28 architecture=failed kind=%s", type(error).__name__)
         raise

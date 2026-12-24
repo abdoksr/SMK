@@ -162,7 +162,7 @@ def _cartouche(doc, sheet, plan, fr, scale):
 
 def _schedule(sheet, plan, lang, area):
     fr = lang == "fr"
-    _note(sheet, TABLE, 310, 248, "Surfaces utiles" if fr else "Net areas", 3.6, color=14)
+    _note(sheet, TABLE, 310, 248, ("Programme" if fr else "Schedule") if plan.get("courtyard") else ("Surfaces utiles" if fr else "Net areas"), 3.6, color=14)
     _note(sheet, TABLE, 406, 248, "m²", 2.6, RIGHT)
     _note(sheet, TABLE, 310, 238, "Espace" if fr else "Room", color=32)
     _note(sheet, TABLE, 386, 238, "Demandé" if fr else "Target", 2.1, RIGHT, 18, 32)
@@ -178,9 +178,12 @@ def _schedule(sheet, plan, lang, area):
         _note(sheet, TABLE, 406, y, area(cell["area"], lang), 2.1, RIGHT, 18, 14)
     line = 233-row*len(plan["cells"])
     sheet.add_line((310, line), (406, line), dxfattribs={"layer": TABLE, "color": 14})
-    _note(sheet, TABLE, 310, line-6, "Total utile" if fr else "Net total", 2.4)
+    _note(sheet, TABLE, 310, line-6, ("Total avec patio" if fr else "With patio") if plan.get("courtyard") else ("Total utile" if fr else "Net total"), 2.4)
     _note(sheet, TABLE, 386, line-6, area(plan["requested_area"], lang), 2.4, RIGHT, 18)
     _note(sheet, TABLE, 406, line-6, area(plan["area"], lang), 2.4, RIGHT, 18, 14)
+    if plan.get("courtyard"):
+        _note(sheet, TABLE, 310, line-12, "Intérieur hors patio" if fr else "Indoor area", 2.2)
+        _note(sheet, TABLE, 406, line-12, area(plan["indoor_area"], lang), 2.2, RIGHT, 18, 14)
 
 
 def _markers(sheet, xs, ys, width, depth, scale):
@@ -224,7 +227,7 @@ def layout(doc, plan, lang, area):
     fr = lang == "fr"
     _note(sheet, FRAME, 16, 277, "SMK   /   STUDIO MADAJI KHAOULA", 2.3, color=32)
     _note(sheet, FRAME, 16, 268, "Esquisse de plain-pied" if fr else "Single-storey sketch", 4.9, color=14)
-    _note(sheet, FRAME, 310, 277, "SURFACE UTILE" if fr else "NET AREA", 2.3, color=32)
+    _note(sheet, FRAME, 310, 277, ("AVEC PATIO" if fr else "WITH PATIO") if plan.get("courtyard") else ("SURFACE UTILE" if fr else "NET AREA"), 2.3, color=32)
     _note(sheet, FRAME, 310, 268, area(plan["area"], lang)+" m²", 4.9, color=14)
     _note(sheet, FRAME, 16, 28, "Esquisse préliminaire • Hors exécution" if fr
           else "Preliminary sketch • Not for construction", 3.1, color=14)

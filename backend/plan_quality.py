@@ -100,6 +100,12 @@ def _check(plan, report, lang):
         raise ValueError("Envelope mismatch")
     outer = box(0, 0, width, height)
     inside = box(wall, wall, width-wall, height-wall)
+    if plan.get("footprint") or plan.get("courtyard"):
+        from extended_geometry import envelope_shapes
+        outer, inside = envelope_shapes(plan)
+        if (not outer.is_valid or not inside.is_valid or not outer.covers(inside)
+                or outer.bounds != (0, 0, width, height)):
+            raise ValueError("Invalid footprint")
     ring = outer.difference(inside)
     cells, names, bedrooms = {}, {}, set()
     fabric, objects, swings, throats = [], [], [], []
@@ -207,10 +213,10 @@ def _check(plan, report, lang):
                        "Remove the duplicate segment.")
             fragments.append(edge)
         else:
-            valid = valid and abs(depth-(wall if outside else partition)) <= EPS
+            valid = valid and abs(depth-(wall if outside or plan.get("courtyard") in (a, b) else partition)) <= EPS
             if depth:
                 fabric.append(("opening", label, box(*bounds)))
-        if not valid or (kind == "window" and not outside):
+        if not valid or (kind == "window" and not outside and plan.get("courtyard") not in (a, b)):
             report("OPENING_POSITION", label, "Ouverture sans appui correct sur les deux faces.",
                    "Opening does not meet its two faces.", "Recaler la baie dans la bonne paroi.",
                    "Align the opening with its wall and adjacent rooms.")

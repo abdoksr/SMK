@@ -72,6 +72,7 @@ class Edit(Brief):
 
 class Study(Input):
     engine: Literal["2.8"] | None = None
+    balanced: bool = Field(False, strict=True)
     depth: Decimal | None = Field(None, gt=0, le=1000, decimal_places=3)
     wall: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
     partition: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
@@ -90,7 +91,7 @@ class Study(Input):
 
     @model_validator(mode="after")
     def check_count(self):
-        if not self.engine and (any(getattr(self, field) is not None for field in
+        if not self.engine and (self.balanced or any(getattr(self, field) is not None for field in
                                     ("depth", "wall", "partition", "min_door", "token", "variant", "confirmed"))
                                 or self.width*100 % 1):
             raise ValueError("Choose the architecture engine for this study.")
@@ -126,7 +127,7 @@ def evaluate(study):
     env = {k: getattr(study, k) for k in ("width", "depth", "wall", "partition")}
     env["min_door"] = study.min_door or Decimal("0.8")
     try:
-        return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang)
+        return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang, balanced=study.balanced)
     except brief_dialogue.Unclear as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -334,6 +335,9 @@ async def render_plan(plan, project, fmt, lang):
 
 
 class Revision(Input):
+    protected_minima: dict[Annotated[int, Field(ge=1, le=30)],
+                           Annotated[float, Field(strict=True, gt=0, le=10000)]] = Field(default_factory=dict, max_length=30)
+    protect_initial: bool = Field(default=False, strict=True)
     source_id: str = Field(pattern="^[a-f0-9]{64}$")
     instruction: str = Field(min_length=1, max_length=240)
     locked_rooms: list[Annotated[int, Field(strict=True, gt=0, le=30)]] = Field(max_length=30)
@@ -347,6 +351,7 @@ class Revision(Input):
 
 
 class RevisionChoice(Revision):
+    accept_tradeoffs: bool = Field(default=False, strict=True)
     variant: str = Field(pattern="^[a-f0-9]{16}$")
     token: str = Field(pattern="^[a-f0-9]{64}$")
     confirmed: bool = Field(strict=True)
@@ -366,11 +371,27 @@ async def original(pid, key, user, lang):
     study, plan = item["study"], item["plan"]
     if plan.get("kind") != "architecture" or key != study_id(scope, study, plan):
         raise HTTPException(409, "Étude incompatible ou modifiée." if lang == "fr" else "Incompatible or changed study.")
+    # Recover the verified root of legacy 2.8 revisions in memory. Never
+    # accept progressively changed intermediate targets as the original brief.
+    if plan.get("revision") and not plan["revision"].get("original_targets"):
+        node = plan
+        visited = {key}
+        while node.get("revision") and not node["revision"].get("original_targets"):
+            parent = node["revision"].get("parent_id")
+            if not isinstance(parent, str) or parent in visited or len(visited) > 100:
+                raise HTTPException(409, "Historique incomplet." if lang == "fr" else "Incomplete history.")
+            visited.add(parent)
+            doc = await org.db.design_studies.find_one({**scope, "id": parent}, {"_id": 0, "study": 1, "plan": 1})
+            if not doc or study_id(scope, doc["study"], doc["plan"]) != parent:
+                raise HTTPException(409, "Version d’origine indisponible." if lang == "fr" else "Source unavailable.")
+            node = doc["plan"]
+        plan["revision"]["original_targets"] = (node.get("revision", {}).get("original_targets")
+                or [dict(number=c["number"], requested=c["requested"]) for c in node["cells"]])
     return project, scope, study, plan
 
 
 def revision_candidates(study, source, body):
-    options = body.model_dump(exclude={"variant", "token", "confirmed"})
+    options = body.model_dump(exclude={"variant", "token", "confirmed", "accept_tradeoffs"})
     return plan_revision.revise(source, body.source_id, study["text"], options)
 
 
@@ -381,6 +402,9 @@ def chosen_revision(study, source, body):
     if report["feasible"] and report["token"] == body.token:
         for plan in choices:
             if plan["id"] == body.variant:
+                if plan["revision"]["tradeoffs"] and not body.accept_tradeoffs:
+                    raise HTTPException(422, "Confirmez les écarts au programme initial." if body.lang == "fr" else
+                                        "Confirm deviations from the original brief.")
                 return plan
     raise HTTPException(409, "Choix périmé ou incompatible. Relancez la vérification." if body.lang == "fr" else
                         "Outdated or invalid choice. Check the change again.")

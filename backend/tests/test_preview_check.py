@@ -60,11 +60,12 @@ class Preview(unittest.TestCase):
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=180, capture_output=True, text=True)
         logs = "\n".join(line for line in result.stderr.splitlines()
-                         if any(version in line for version in ("SMK26", "SMK27", "SMK28")))
+                         if any(version in line for version in ("SMK26", "SMK27", "SMK28", "SMK29")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
         self.assertEqual(result.returncode, 0, logs)
+        self.assertIn("SMK29 dialogue=ok variants=3 revisions=ok consent=ok extended=6 levels=program write=none", logs)
         self.assertIn("security=both-portals isolation=ok studio=ok mail=preview", logs)
         self.assertIn("layout=sample-only contract-write=none archive=verified drive=disabled folders=ok", logs)
         self.assertIn("portals=ok roles=ok", logs)

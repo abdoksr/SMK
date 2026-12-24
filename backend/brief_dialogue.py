@@ -84,6 +84,10 @@ def clean_source(text):
         fixed = re.sub(r"\b(?:un )?coin nuit s[ée]par[ée]\b", "Espace nuit séparé", fixed, flags=re.I)
         fixed = re.sub(r"\b(?:un )?espace de rangement\b", "Rangement", fixed, flags=re.I)
         fixed = re.sub(r"\s+et (?=une grande fen[êe]tre\b)", ", ", fixed, flags=re.I)
+    # A number attached to a room label is an index only when it precedes
+    # another, independently measured quantity, never a range such as 10 à 12.
+    fixed = re.sub(r"\b((?:chambre|bureau|bedroom|office) \d{1,2})\s+(?:(?:de|of) )?"
+                   r"(?=\d{1,4}(?:[.,]\d{1,2})?\s*(?:m²|m2|sqm)\b)", r"\1 : ", fixed, flags=re.I)
     return _FLOOR.sub("", fixed)
 
 

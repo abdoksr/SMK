@@ -254,7 +254,7 @@ def _sheet(sheet, plan, lang):
     label(294, 282, "N", 10, BOLD, WINE, "center")
     sheet.path([(294, 278), (291, 267), (294, 270), (297, 267)], WINE, .28, WHITE)
     sheet.path([(294, 278), (291, 267), (294, 270)], WINE, .28, WINE)
-    label(317, 281, tr("SURFACE UTILE", "NET AREA"), 9.5, BOLD, GOLD)
+    label(317, 281, tr("AVEC PATIO", "WITH PATIO") if plan.get("courtyard") else tr("SURFACE UTILE", "NET AREA"), 9.5, BOLD, GOLD)
     label(405, 271, _area(plan["area"], lang)+" m²", 25, TITLE, WINE, "right")
     rule(15, 405, 260, WINE, .4)
 
@@ -332,9 +332,13 @@ def _sheet(sheet, plan, lang):
             label(right, y, _area(cell["area"], lang), size, BOLD, WINE, "right")
     y = 227-row*per_column
     rule(311, 405, y+4, WINE)
-    label(311, y-2, tr("Total utile", "Net total"), 10, BOLD)
+    label(311, y-2, tr("Total avec patio", "With patio") if plan.get("courtyard") else tr("Total utile", "Net total"), 10, BOLD)
     label(386, y-2, _area(plan["requested_area"], lang), 10, BOLD, INK, "right")
     label(405, y-2, _area(plan["area"], lang), 10, BOLD, WINE, "right")
+    if plan.get("courtyard"):
+        y -= 8
+        label(311, y-2, tr("Intérieur hors patio", "Indoor area"), 9, BOLD)
+        label(405, y-2, _area(plan["indoor_area"], lang), 9, BOLD, WINE, "right")
     y -= 17
     label(311, y, tr("Hypothèses", "Assumptions"), 15, TITLE, WINE)
     wall, partition = (round(plan["envelope"][k]*1000) for k in ("wall", "partition"))
