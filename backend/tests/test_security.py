@@ -84,9 +84,15 @@ class Security(unittest.TestCase):
             for prefix, headers in [(a, owner), (b, viewer)]:
                 self.assertEqual(c.post(prefix+"/logout", headers=headers).status_code, 200)
                 self.assertEqual(c.get(prefix+"/me", headers=headers).status_code, 401)
-            for _ in range(11):
-                result = c.post(a+"/login", json=dict(email="missing@example.org", password=password))
-            self.assertEqual(result.status_code, 429)
+            # Keep all requests within the same five-minute window, including
+            # on slow CI hosts crossing a wall-clock bucket boundary.
+            instant = security.datetime.now(security.timezone.utc)
+            with patch.object(security, "datetime", wraps=security.datetime) as clock:
+                clock.now.return_value = instant
+                for _ in range(10):
+                    result = c.post(a+"/login", json=dict(email="missing@example.org", password=password))
+                    self.assertEqual(result.status_code, 401)
+                self.assertEqual(c.post(a+"/login", json=dict(email="missing@example.org", password=password)).status_code, 429)
 
     def test_config(self):
         with patch.dict(os.environ, {}, clear=True):

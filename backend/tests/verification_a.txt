@@ -1,0 +1,17 @@
+Je souhaite une esquisse de plain-pied pour un studio lumineux.
+Enveloppe extérieure : 7,30 m × 5,20 m.
+Murs extérieurs : 20 cm. Cloisons : 10 cm.
+
+Programme (surfaces utiles) :
+- Entrée : 3,45 m²
+- Cuisine ouverte : 5,40 m²
+- Séjour avec coin nuit : 19,65 m²
+- Salle d’eau avec WC : 4,20 m²
+Total : 32,70 m²
+
+Contraintes :
+- Entrée au nord.
+- Grande fenêtre au sud.
+- Salle d’eau accessible depuis l’entrée.
+- Cuisine ouverte sur le séjour.
+- Passage libre de 80 cm minimum.

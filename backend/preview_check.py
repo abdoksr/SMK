@@ -114,6 +114,110 @@ async def verify_studio(post, get, path, history):
     log.info("SMK27 studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none")
 
 
+def _architecture_dxf(data, plan):
+    """Re-open the returned file. Match labelled CAD polygons to the chosen preview."""
+    from io import StringIO
+    import ezdxf
+    from shapely import Polygon, union_all
+
+    doc = ezdxf.read(StringIO(data.decode("utf-8")))
+    audit = doc.audit()
+    model = doc.modelspace()
+    layers = model.groupby("layer")
+    width, depth = (round(plan[axis] * 1000) for axis in ("width", "depth"))
+    needed = ("MURS", "CLOISONS", "FENETRES", "PORTES", "SANITAIRES", "MOBILIER", "TEXTES", "SURFACES")
+    if (audit.errors or audit.fixes or doc.header.get("$INSUNITS") != 4
+            or any(not layers.get("SMK-" + layer) for layer in needed)):
+        raise RuntimeError("Architecture DXF structure")
+    dimensions = [round(d.get_measurement(), 3) for d in model.query('DIMENSION[layer=="SMK-COTES"]')]
+    if len(dimensions) < 3 or not {width, depth}.issubset(dimensions):
+        raise RuntimeError("Architecture DXF dimensions")
+    walls = union_all([Polygon(entity.get_points("xy")) for entity in layers["SMK-MURS"]])
+    if walls.bounds != (0, 0, width, depth):
+        raise RuntimeError("Architecture DXF envelope")
+    expected = {cell["name"]: cell for cell in plan["cells"]}
+    if len(expected) != len(plan["cells"]):
+        raise RuntimeError("Architecture ambiguous room names")
+    for contour in layers["SMK-SURFACES"]:
+        if contour.dxftype() != "LWPOLYLINE" or not contour.closed or contour.has_arc:
+            raise RuntimeError("Architecture DXF outline")
+        name, area, unit = contour.get_xdata("SMK")
+        cell = expected.pop(name.value, None)
+        shape = Polygon(contour.get_points("xy"))
+        if (not cell or not shape.is_valid or unit.value != "m²" or not shape.equals(Polygon(cell["polygon"]))
+                or abs(area.value * 1_000_000 - shape.area) > .001
+                or abs(shape.area - cell["requested"] * 1_000_000) > cell["requested"] * 50_000 + .001):
+            raise RuntimeError("Architecture DXF mismatch")
+    if expected:
+        raise RuntimeError("Architecture DXF missing rooms")
+
+
+def _architecture_pdf(data):
+    """Check the A3 page size and ReportLab's cross-reference trailer in memory."""
+    import re
+    page = re.search(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]", data)
+    trailer = re.search(rb"startxref\s+(\d+)\s+%%EOF\s*\Z", data)
+    if (not data.startswith(b"%PDF-") or not page or not trailer
+            or not data.startswith(b"xref", int(trailer[1]))
+            or any(abs(float(size)*25.4/72 - mm) > .01 for size, mm in zip(page.groups(), (420, 297)))):
+        raise RuntimeError("Architecture PDF structure")
+
+
+async def verify_architecture(post, get, path, history):
+    """Exercise the same approval sequence as the UI. Never save or log its token."""
+    from math import isfinite
+    from plan_quality import audit
+
+    for filename, net, count, width, depth in (
+            ("studio.txt", 30, 4, 7, 5),
+            ("appartement_76.txt", 76, 8, 11, 8),
+            ("appartement_b.txt", 100, 9, 13, 8.5),
+            ("verification_a.txt", 32.7, 4, 7.3, 5.2),
+            ("verification_b.txt", 80.5, 8, 11.4, 8.2)):
+        text = Path(__file__).with_name("tests").joinpath(filename).read_text(encoding="utf-8")
+        parsed = (await post("/analyse", {"text": text, "lang": "fr"})).json()
+        rooms, envelope = parsed["rooms"], parsed["envelope"]
+        if ((envelope["width"], envelope["depth"]) != (width, depth) or len(rooms) != count
+                or round(sum(c["area"] * c["count"] for c in rooms), 2) != net):
+            raise RuntimeError("Architecture analysis")
+        request = dict(envelope, lang="fr", text=text, rooms=rooms,
+                       min_door=envelope.get("min_door", .8), engine="2.8")
+        result = (await post("/feasibility", request)).json()
+        if (not result["feasible"] or not result["token"] or not result["variants"]
+                or any(i["severity"] == "critical" for i in result["issues"])):
+            raise RuntimeError("Architecture feasibility")
+        variant = result["variants"][0]
+        if not variant["id"] or not isfinite(variant["score"]) or len(variant["cells"]) != count:
+            raise RuntimeError("Architecture variant")
+        accepted = dict(request, token=result["token"], variant=variant["id"], confirmed=True)
+        plan = (await post("/preview", accepted)).json()
+        if (plan.get("kind") != "architecture" or plan["id"] != variant["id"]
+                or not plan["requirements"] or any(r["status"] != "applied" for r in plan["requirements"])
+                or (plan["width"], plan["depth"]) != (width, depth)
+                or len(plan["cells"]) != count or plan["area"] != variant["area"]
+                or {c["name"]: c["area"] for c in rooms} != {c["name"]: c["requested"] for c in plan["cells"]}
+                or any(issue["severity"] == "critical" for issue in audit(plan))):
+            raise RuntimeError("Architecture preview")
+        dxf = (await post("/export/dxf", accepted)).content
+        await asyncio.to_thread(_architecture_dxf, dxf, plan)
+        _architecture_pdf((await post("/export/pdf", accepted)).content)
+        from PIL import Image
+        with Image.open(BytesIO((await post("/export/png", accepted)).content)) as raster:
+            if raster.format != "PNG" or raster.width <= raster.height:
+                raise RuntimeError("Architecture image")
+            raster.verify()
+        if history != await get(path + "/history"):
+            raise RuntimeError("Architecture history changed")
+        log.info("SMK28 brief=%gm2 rooms=%d analysis=ok feasibility=ok geometry=ok dxf=mm pdf=A3 write=none png=ok variants=%d",
+                 net, count, len(result["variants"]))
+    for change, reason in (({"depth": 3}, "CAPACITY"), ({"wall": None}, "MISSING")):
+        rejected = (await post("/feasibility", {**request, **change})).json()
+        if (rejected["feasible"] or rejected["token"] or rejected["variants"]
+                or reason not in {issue["id"] for issue in rejected["issues"]}):
+            raise RuntimeError("Architecture guard")
+    log.info("SMK28 impossible=blocked missing=blocked write=none")
+
+
 async def design(api, auth, other, get, project):
     """Staging data is read only. Editing variants is exercised on the isolated server."""
     root = "org/projects/" + project["id"]
@@ -148,6 +252,11 @@ async def design(api, auth, other, get, project):
         return (await api.post(path + route, headers=auth, json=body)).raise_for_status()
 
     await verify_studio(post, get, path, history)
+    try:
+        await verify_architecture(post, get, path, history)
+    except Exception as error:
+        log.error("SMK28 architecture=failed kind=%s", type(error).__name__)
+        raise
     apartment = Path(__file__).with_name("tests").joinpath("appartement_b.txt").read_text(encoding="utf-8")
     result = (await post("/analyse", {"text": apartment, "lang": "fr"})).json()
     rooms = result["rooms"]

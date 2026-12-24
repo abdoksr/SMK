@@ -23,6 +23,25 @@ class Preview(unittest.TestCase):
                 with patch.dict(os.environ, {key: "other"}):
                     self.assertFalse(preview_check.selected())
 
+    def test_probe_reads_cad_and_pdf_bytes(self):
+        import brief_interpreter
+        import architecture_files
+        import studio_plan
+        source = Path(__file__).with_name("studio.txt").read_text(encoding="utf-8")
+        parsed = brief_interpreter.analyse(source)
+        plan = studio_plan.generate(parsed["rooms"], parsed["envelope"])
+        dxf = architecture_files.dxf(plan)
+        pdf = architecture_files.pdf(plan)
+        preview_check._architecture_dxf(dxf, plan)
+        preview_check._architecture_pdf(pdf)
+        with self.assertRaises(RuntimeError):
+            preview_check._architecture_pdf(pdf[:-12])
+        with self.assertRaises(RuntimeError):
+            preview_check._architecture_dxf(dxf, dict(plan, depth=7))
+        plan["cells"][0]["requested"] += 1
+        with self.assertRaises(RuntimeError):
+            preview_check._architecture_dxf(dxf, plan)
+
     @unittest.skipUnless(os.getenv("SMK_TEST_MONGO_URL"), "SMK_TEST_MONGO_URL required")
     def test_preview(self):
         client = MongoClient(os.environ["SMK_TEST_MONGO_URL"])
@@ -39,8 +58,9 @@ class Preview(unittest.TestCase):
         env["SMK_MFA_KEY"] = Fernet.generate_key().decode()
         # Avoid sharing any of the application's process-global Motor clients with other tests.
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
-                                env=env, timeout=60, capture_output=True, text=True)
-        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK26" in line or "SMK27" in line)
+                                env=env, timeout=180, capture_output=True, text=True)
+        logs = "\n".join(line for line in result.stderr.splitlines()
+                         if any(version in line for version in ("SMK26", "SMK27", "SMK28")))
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -50,6 +70,10 @@ class Preview(unittest.TestCase):
         self.assertIn("portals=ok roles=ok", logs)
         self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
         self.assertIn("studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none", logs)
+        self.assertIn("SMK28 impossible=blocked missing=blocked write=none", logs)
+        for area, count in [(30, 4), (76, 8), (100, 9), (32.7, 4), (80.5, 8)]:
+            self.assertIn(f"SMK28 brief={area}m2 rooms={count} analysis=ok feasibility=ok geometry=ok "
+                          "dxf=mm pdf=A3 write=none png=ok", logs)
         self.assertIn("readiness=ok", logs)
         self.assertIn("apartment=9-rooms-100m2 constraints=4 analysis=ok write=none", logs)
         if client.admin.command("hello").get("setName"):
