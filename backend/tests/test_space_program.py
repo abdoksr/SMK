@@ -207,6 +207,37 @@ class Studies(unittest.TestCase):
         self.user["role"] = "viewer"
         self.assertEqual(self.c.post("p/design/preview", json=doc).status_code, 403)
 
+    def test_architecture_consent_cannot_be_replayed_after_an_edit(self):
+        text = Path(__file__).with_name("studio.txt").read_text(encoding="utf-8")
+        parsed = self.c.post("p/design/analyse", json={"text": text}).json()
+        body = dict(engine="2.8", rooms=parsed["rooms"], text=text, **parsed["envelope"])
+        report = self.c.post("p/design/feasibility", json=body).json()
+        self.assertTrue(report["feasible"])
+        accepted = dict(body, token=report["token"], variant=report["variants"][0]["id"], confirmed=True)
+        for route in ("preview", "save", "export/dxf", "export/pdf", "export/png"):
+            self.assertEqual(self.c.post("p/design/"+route, json=body).status_code, 422)
+            self.assertEqual(self.c.post("p/design/"+route, json=dict(accepted, depth=4)).status_code, 409)
+        for change in ({"variant": "0"*16}, {"token": "0"*64}):
+            self.assertEqual(self.c.post("p/design/preview", json=dict(accepted, **change)).status_code, 409)
+        self.assertEqual(self.c.post("p/design/preview", json=dict(accepted, geometry={})).status_code, 422)
+        self.assertEqual(self.c.get("p/design/history").json()["items"], [])
+        self.assertEqual(self.c.post("p/design/export/png", json=accepted).headers["content-type"], "image/png")
+        one = self.c.post("p/design/save", json=accepted).json()["id"]
+        self.assertEqual(self.c.post("p/design/save", json=accepted).json()["id"], one)
+        saved = self.c.get("p/design/history/"+one).json()
+        self.assertEqual(saved["plan"]["kind"], "architecture")
+        self.assertFalse({"token", "confirmed"}.intersection(saved["study"]))
+        self.assertEqual(self.c.get("second/design/history/"+one).status_code, 404)
+        self.assertEqual(self.c.post("private/design/feasibility", json=body).status_code, 404)
+
+    def test_area_proposal_is_read_only_and_unambiguous(self):
+        edit = dict(rooms=[room("Séjour")], text="Passe le séjour à 20,5 m²")
+        self.assertEqual(self.c.post("p/design/edit", json=edit).json(), dict(index=0, name="Séjour", area=20.5))
+        self.assertEqual(self.c.post("private/design/edit", json=edit).status_code, 404)
+        for changes in ({"rooms": edit["rooms"]*2}, {"text": "Verrouille le séjour"}, {"text": "Modifie tout"}):
+            self.assertEqual(self.c.post("p/design/edit", json=dict(edit, **changes)).status_code, 422)
+        self.assertEqual(self.c.get("p/design/history").json()["items"], [])
+
     def test_numeric_spellings_do_not_duplicate_the_study(self):
         keys = set()
         for width, area in [(10, 25), (10.0, "25.0"), ("10.00", "25.00")]:

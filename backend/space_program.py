@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pymongo.errors import DuplicateKeyError
 from starlette.concurrency import run_in_threadpool
 
+import architecture_brief
+import architecture_engine
 import brief_interpreter
 import concept_files
 import studio_plan
@@ -44,11 +46,23 @@ class Room(Input):
         return value
 
 
+class Edit(Brief):
+    rooms: list[Room] = Field(min_length=1, max_length=30)
+
+
 class Study(Input):
+    engine: Literal["2.8"] | None = None
+    depth: Decimal | None = Field(None, gt=0, le=1000, decimal_places=3)
+    wall: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
+    partition: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
+    min_door: Decimal | None = Field(None, gt=0, le=3, decimal_places=3)
+    token: str | None = Field(None, pattern="^[a-f0-9]{64}$")
+    variant: str | None = Field(None, pattern="^[a-f0-9]{16}$")
+    confirmed: bool | None = Field(None, strict=True)
     text: str = Field(default="", max_length=4000)
     lang: Literal["fr", "en"] = "fr"
     rooms: list[Room] = Field(min_length=1, max_length=30)
-    width: Decimal = Field(gt=0, le=1000, decimal_places=2, max_digits=6)
+    width: Decimal = Field(gt=0, le=1000, decimal_places=3, max_digits=7)
     layout: Literal["horizontal", "vertical"] = "horizontal"
     grouped: bool = Field(strict=True, default=True)
     studio: bool | None = Field(strict=True, default=None)
@@ -56,6 +70,12 @@ class Study(Input):
 
     @model_validator(mode="after")
     def check_count(self):
+        if not self.engine and (any(getattr(self, field) is not None for field in
+                                    ("depth", "wall", "partition", "min_door", "token", "variant", "confirmed"))
+                                or self.width*100 % 1):
+            raise ValueError("Choose the architecture engine for this study.")
+        if self.engine and (self.studio is not None or self.accepted_area is not None):
+            raise ValueError("Conflicting study versions")
         if sum(room.count for room in self.rooms) > 30:
             raise ValueError("30 rooms maximum")
         return self
@@ -80,8 +100,27 @@ def bands(cells, span):
     return best[-1][1]
 
 
+def evaluate(study):
+    if study.engine != "2.8":
+        raise HTTPException(422, "Version 2.8 requise" if study.lang == "fr" else "Version 2.8 required")
+    env = {k: getattr(study, k) for k in ("width", "depth", "wall", "partition")}
+    env["min_door"] = study.min_door or Decimal("0.8")
+    return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang)
+
+
 def diagram(study, *, commit=False):
     """Derive the geometry server-side for every preview, save and export."""
+    if study.engine:
+        fr = study.lang == "fr"
+        if not study.confirmed or not study.variant or not study.token:
+            raise HTTPException(422, "Validez la variante avant de dessiner." if fr else "Approve an option before drawing.")
+        report, plans = evaluate(study)
+        if report["feasible"] and report["token"] == study.token:
+            for candidate in plans:
+                if candidate["id"] == study.variant:
+                    return candidate
+        raise HTTPException(409, "Étude modifiée. Vérifiez la faisabilité et validez à nouveau." if fr else
+                            "Study changed. Check feasibility and approve again.")
     rooms = [r.model_dump() for r in study.rooms]
     envelope = brief_interpreter.envelope(study.text)
     if study.studio or (study.studio is None and studio_plan.eligible(rooms, envelope)):
@@ -141,10 +180,32 @@ async def access(pid, user):
 @router.post("/analyse")
 async def analyse(pid: str, body: Brief, user=Depends(director)):
     await access(pid, user)
-    result = await run_in_threadpool(brief_interpreter.analyse, body.text, body.lang)
+    result = await run_in_threadpool(architecture_brief.interpret, body.text, body.lang)
     if studio_plan.eligible(result["rooms"], result.get("envelope", {})):
         result["studio"] = True
     return result
+
+
+@router.post("/edit")
+async def propose_edit(pid: str, body: Edit, user=Depends(director)):
+    await access(pid, user)
+    edit = architecture_brief.parse_edit(body.text)
+    if not edit or edit["action"] != "set_area":
+        raise HTTPException(422, "Précisez une surface, par exemple « Passe le séjour à 20 m² »." if body.lang == "fr"
+                            else "Specify an area, for example “Set the living room to 20 m²”.")
+    name = studio_plan.folded(edit["name"])
+    matches = [i for i, room in enumerate(body.rooms) if studio_plan.folded(room.name) == name]
+    if len(matches) != 1 or body.rooms[matches[0]].count != 1:
+        raise HTTPException(422, "Utilisez le nom exact d’une pièce unique." if body.lang == "fr" else
+                            "Use the exact name of a single room.")
+    return dict(index=matches[0], name=body.rooms[matches[0]].name, area=edit["area"])
+
+
+@router.post("/feasibility")
+async def feasibility(pid: str, body: Study, user=Depends(director)):
+    await access(pid, user)
+    report, _ = await run_in_threadpool(evaluate, body)
+    return report
 
 
 @router.post("/preview")
@@ -175,7 +236,7 @@ async def save(pid: str, body: Study, user=Depends(director)):
     if project.get("status") == "archive":
         raise HTTPException(409, "Projet archivé")
     plan = await run_in_threadpool(diagram, body, commit=True)
-    study = body.model_dump(mode="json", exclude={"accepted_area", "studio"})
+    study = body.model_dump(mode="json", exclude_none=True, exclude={"accepted_area", "studio", "token", "confirmed"})
     if plan.get("kind") == "studio":
         study["studio"] = True
     elif body.studio is False:
@@ -196,12 +257,20 @@ async def save(pid: str, body: Study, user=Depends(director)):
 
 
 @router.post("/export/{fmt}")
-async def export(pid: str, fmt: Literal["pdf", "dxf"], body: Study, user=Depends(director)):
+async def export(pid: str, fmt: Literal["pdf", "dxf", "png"], body: Study, user=Depends(director)):
     project, _ = await access(pid, user)
     plan = await run_in_threadpool(diagram, body, commit=True)
     renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
     filename = "SMK-STUDIO-2D" if plan.get("kind") == "studio" else "SMK-ETUDE-2D"
-    data = await run_in_threadpool(renderer, plan, project["name"], body.lang)
-    return Response(data, media_type="application/pdf" if fmt == "pdf" else "application/dxf",
+    if plan.get("kind") == "architecture":
+        import architecture_files
+        renderer = {"png": architecture_files.png, "dxf": architecture_files.dxf, "pdf": architecture_files.pdf}[fmt]
+        data = await run_in_threadpool(renderer, plan, body.lang)
+        filename = "SMK-ESQUISSE-2D"
+    elif fmt == "png":
+        raise HTTPException(422, "PNG disponible en V2.8." if body.lang == "fr" else "PNG requires 2.8.")
+    else:
+        data = await run_in_threadpool(renderer, plan, project["name"], body.lang)
+    return Response(data, media_type={"pdf": "application/pdf", "dxf": "application/dxf", "png": "image/png"}[fmt],
                     headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"',
                              "Cache-Control": "private, no-store"})
