@@ -104,6 +104,15 @@ class SheetAnnotations(unittest.TestCase):
                 self.assertFalse(ink.intersects(mark), (i, mark))
                 self.assertFalse(any(mark.intersects(other) for other in marks[:i]), (i, mark))
 
+    def test_dimension_clearance_does_not_erase_an_opening_measurement(self):
+        from sheet_annotations import visible_segments
+        for plan in (self.flat, self.patio, source("appartement_76")[0]):
+            drawing = presentation(plan)
+            for v, lo, hi, axis, _ in drawing["dimensions"]:
+                if abs(hi-lo) <= 1000:
+                    a, b = [(axis, t) if v else (t, axis) for t in (lo, hi)]
+                    self.assertTrue(visible_segments(a, b, drawing["stroke_mask"]), (a, b))
+
     def test_native_dimension_graphics_clear_equipment(self):
         for p in (self.flat, self.studio):
             doc = ezdxf.read(StringIO(dxf(p).decode()))

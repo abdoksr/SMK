@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from shapely import LineString, Polygon, box, get_parts, intersects, prepare, union_all
+from shapely import LineString, Polygon, box, covers, get_parts, intersects, prepare, union_all
 from shapely.ops import polylabel
 
 from architecture_cad import denominator
@@ -226,7 +226,11 @@ def _measures(plan, scale, cells, ink):
             costs += 18000*intersects(walls, boxes)
             # Moving a baseline is cheaper than printing it through a table
             # or a door leaf. Never give up a legible value to do so.
-            costs += 500*intersects(ink, box(*baseline))
+            envelope = box(*baseline)
+            costs += 500*intersects(ink, envelope)
+            # A baseline wholly inside the door sweep would disappear
+            # during clipping, even if the value fits beside the opening.
+            costs += 16000*covers(ink, envelope)
             costs += 4*_overlaps(baseline, symbols)
             for end in (lo, hi):
                 witness = rect(same*end-scale*.18, np.minimum(lines, ref),
@@ -271,6 +275,6 @@ def presentation(plan, lang="fr"):
             used = union_all([box(*c["annotation"]["bounds"]) for c in cells if c["annotation"]])
             cell["annotation"] = _callout(cell, scale, lang, union_all(rooms).difference(used), room)
     dims, shifts, bounds = _measures(plan, scale, cells, ink)
-    mask = union_all([ink, *(box(*c["annotation"]["bounds"]) for c in cells)]).buffer(.32*scale)
+    mask = union_all([ink, *(box(*c["annotation"]["bounds"]) for c in cells)]).buffer(.20*scale)
     prepare(mask)
     return dict(plan, cells=cells, dimensions=dims, offsets=shifts, dimension_boxes=bounds, stroke_mask=mask)
