@@ -1,4 +1,4 @@
-"""SMK concept studies. A dimensional block study never edits the BIM or project fields."""
+"""Private concept studies and parametric studio sketches. No BIM or project edits."""
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 import brief_interpreter
 import concept_files
+import studio_plan
 import org_routes as org
 from studio_ops import director
 
@@ -50,6 +51,8 @@ class Study(Input):
     width: Decimal = Field(gt=0, le=1000, decimal_places=2, max_digits=6)
     layout: Literal["horizontal", "vertical"] = "horizontal"
     grouped: bool = Field(strict=True, default=True)
+    studio: bool | None = Field(strict=True, default=None)
+    accepted_area: Decimal | None = Field(default=None, gt=0, le=1000, decimal_places=2)
 
     @model_validator(mode="after")
     def check_count(self):
@@ -77,7 +80,31 @@ def bands(cells, span):
     return best[-1][1]
 
 
-def diagram(study):
+def diagram(study, *, commit=False):
+    """Derive the geometry server-side for every preview, save and export."""
+    rooms = [r.model_dump() for r in study.rooms]
+    envelope = brief_interpreter.envelope(study.text)
+    if study.studio or (study.studio is None and studio_plan.eligible(rooms, envelope)):
+        fr = study.lang == "fr"
+        if float(study.width) != envelope.get("width"):
+            raise HTTPException(422, "Vérifiez la largeur de l’enveloppe et relancez l’analyse." if fr
+                                else "Check the envelope width and analyse the brief again.")
+        if not studio_plan.supported_orientation(study.text):
+            raise HTTPException(422, "Cette variante prévoit une entrée au nord, un séjour au sud et une cuisine ouverte."
+                                if fr else "This layout requires a north entrance, south lounge and open kitchen.")
+        try:
+            plan = studio_plan.generate(rooms, envelope, study.lang)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if (commit and plan["area"] != plan["requested_area"]
+                and study.accepted_area != Decimal(str(plan["area"]))):
+            raise HTTPException(422, "Validez la surface utile proposée avant d’enregistrer ou d’exporter." if fr
+                                else "Accept the proposed net area before saving or exporting.")
+        return plan
+    return zoning(study)
+
+
+def zoning(study):
     ordered = sorted(study.rooms, key=lambda r: GROUPS.index(r.group)) if study.grouped else study.rooms
     cells = []
     for row in ordered:
@@ -114,13 +141,16 @@ async def access(pid, user):
 @router.post("/analyse")
 async def analyse(pid: str, body: Brief, user=Depends(director)):
     await access(pid, user)
-    return await run_in_threadpool(brief_interpreter.analyse, body.text, body.lang)
+    result = await run_in_threadpool(brief_interpreter.analyse, body.text, body.lang)
+    if studio_plan.eligible(result["rooms"], result.get("envelope", {})):
+        result["studio"] = True
+    return result
 
 
 @router.post("/preview")
 async def preview(pid: str, body: Study, user=Depends(director)):
     await access(pid, user)
-    return diagram(body)
+    return await run_in_threadpool(diagram, body)
 
 
 @router.get("/history")
@@ -144,8 +174,12 @@ async def save(pid: str, body: Study, user=Depends(director)):
     project, scope = await access(pid, user)
     if project.get("status") == "archive":
         raise HTTPException(409, "Projet archivé")
-    plan = diagram(body)
-    study = body.model_dump(mode="json")
+    plan = await run_in_threadpool(diagram, body, commit=True)
+    study = body.model_dump(mode="json", exclude={"accepted_area", "studio"})
+    if plan.get("kind") == "studio":
+        study["studio"] = True
+    elif body.studio is False:
+        study["studio"] = False
     # Treat 10, 10.0 and 10.00 as the same area or width on retries.
     study["width"] = plan["width"]
     for room in study["rooms"]:
@@ -164,9 +198,10 @@ async def save(pid: str, body: Study, user=Depends(director)):
 @router.post("/export/{fmt}")
 async def export(pid: str, fmt: Literal["pdf", "dxf"], body: Study, user=Depends(director)):
     project, _ = await access(pid, user)
-    plan = diagram(body)
+    plan = await run_in_threadpool(diagram, body, commit=True)
     renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
+    filename = "SMK-STUDIO-2D" if plan.get("kind") == "studio" else "SMK-ETUDE-2D"
     data = await run_in_threadpool(renderer, plan, project["name"], body.lang)
     return Response(data, media_type="application/pdf" if fmt == "pdf" else "application/dxf",
-                    headers={"Content-Disposition": f'attachment; filename="SMK-ETUDE-2D.{fmt}"',
+                    headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"',
                              "Cache-Control": "private, no-store"})

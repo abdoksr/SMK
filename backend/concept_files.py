@@ -39,6 +39,9 @@ def ascii_label(value):
 
 
 def dxf(plan, project, lang):
+    if plan.get("kind") == "studio":
+        from studio_dxf import dxf as studio_dxf
+        return studio_dxf(plan, project, lang)
     out = BytesIO()
 
     def put(*pairs):
@@ -77,6 +80,9 @@ def dxf(plan, project, lang):
 
 
 def pdf(plan, project, lang):
+    if plan.get("kind") == "studio":
+        from studio_pdf import pdf as studio_pdf
+        return studio_pdf(plan, project, lang)
     out = BytesIO()
     page = canvas.Canvas(out, pagesize=landscape(A4), invariant=1)
     page.setTitle("SMK | Étude de surfaces")

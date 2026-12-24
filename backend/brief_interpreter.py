@@ -118,13 +118,19 @@ _COUNTS = {word: i for names in ("un deux trois quatre cinq six sept huit neuf d
 _COUNTS.update(une=1, a=1, an=1, vingt=20, thirty=30, trente=30, twenty=20)
 _FLAGS = re.I
 # Keep decimal commas and decimal points. Split only outside a pair of digits.
-_BREAK = re.compile(r"[;!?\n\r•]+|(?<!\d)[,.]|[,.](?!\d)|\s+(?:avec|with|et|and|[+&])\s+", _FLAGS)
+_BREAK = re.compile(r"[;!?\n\r•]+|(?<!\d)[,.]|[,.](?!\d)|\s+(?:et|and|[+&])\s+", _FLAGS)
+_WITH = re.compile(r"\s+(?:avec|with)\s+", _FLAGS)
 _BULLET = re.compile(r"^(?:[-–—*•]\s+|\d{1,2}[.)]\s+)")
 _SECTION = re.compile(
     r"^(?:(?P<constraints>contraintes?|constraints?|requirements?)|"
     r"(?:program(?:me)?|pièces|rooms?|room schedule|surfaces?)(?:\s*\([^)]*\))?)"
     r"\s*(?::\s*|$)", _FLAGS)
-_REVIEW = re.compile(r"^(?:avant de|before|attends? (?:ma|la)|wait for)\b", _FLAGS)
+_REVIEW = re.compile(r"^(?:avant de|before|attends? (?:ma|la)|wait for|présente(?:-moi)?|"
+                     r"montre-moi|present|show me|first present)\b", _FLAGS)
+_DRAWING = re.compile(r"^(?:(?:dessine[rz]?|trace[rz]?|draw|show)\s+(?:(?:les|the)\s+)?"
+                      r"(?:murs?|portes?|fenêtres?|cotes?|walls?|doors?|windows?|dimensions?)|"
+                      r"export(?:e[rz]?)?|génère (?:le|un) (?:plan|dxf|pdf)|generate (?:the|a) (?:plan|dxf|pdf))\b", _FLAGS)
+
 # A suffix is an identifier only alongside an unambiguous field separator.
 # In particular, never interpret the first bound of "12 à 15 m²" as a room ID.
 _INDEXED = re.compile(r"[^\d]+\s[0-9]{1,2}")
@@ -164,14 +170,65 @@ def _number(value):
     return Decimal(value.replace(",", "."))
 
 
+# Read dimensions only after an explicit label. In particular, a room, site,
+# window or lot rectangle can never supply the building's width and depth.
+_LENGTH = rf"([0-9]{{1,2}} [0-9]{{3}}|{_NUMBER})"
+_UNIT = r"(mm|cm|m)"
+_LINK = r" *(?:(?::|=|de|of|is) *)?"
+_END = r"(?= *(?:$|[.,;!\n\r)]|(?:et|and|avec|with)\b))"
+_OUTER = re.compile(
+    r"(?:\b(?:enveloppe(?: exterieure| rectangulaire)?|emprise au sol|building footprint|"
+    r"(?:(?:building|external|exterior|outer) )?envelope)|"
+    # Bare 'external dimensions' must start a field. A room can also have dimensions.
+    r"(?:^|(?<=[.;!?\n\r]))[-–—*• ]*(?:dimensions exterieures|(?:external|exterior|outer) dimensions))\b"
+    + _LINK + r"(?:rectangle (?:de |of )?)?"
+    + _LENGTH + rf"\s*{_UNIT}?\s*(?:x|×|\*|sur|by)\s*{_LENGTH}\s*{_UNIT}\b" + _END)
+_THICKNESSES = {
+    "wall": r"murs? (?:exterieurs?|peripheriques?)|(?:external|exterior|outer) walls?",
+    "partition": r"cloisons?(?: interieures?)?|(?:interior |internal )?partitions?|(?:internal|interior) walls?",
+}
+_THICKNESS = {
+    field: re.compile(r"\b(?:" + label + r")\b(?: thickness)?" + _LINK + _LENGTH
+                      + r"\s*" + _UNIT + r"\b(?: thick)?" + _END)
+    for field, label in _THICKNESSES.items()
+}
+_DOOR = re.compile(
+    r"\b(?P<before>minimum |min |au moins |at least )?(?:portes?|doors?|passage libre)\b(?: width)?"
+    + _LINK + r"(?P<mid>minimum |min |au moins |at least )?(?P<value>" + _NUMBER + r")\s*"
+    r"(?P<unit>mm|cm|m)\b(?: de large| wide)?(?:\s+(?P<after>minimum|min|au moins|at least))?" + _END)
+
+
+def _metres(amount, unit):
+    return _number(amount.replace(" ", "")) / {"m": 1, "cm": 100, "mm": 1000}[unit]
+
+
+def envelope(text: str) -> dict:
+    """Return only unique, explicit metric values, never a guessed depth or thickness."""
+    if not isinstance(text, str) or len(text) > 4000:
+        return {}
+    source = re.sub(r"[^\S\r\n]+", " ", _fold(text).replace("\\\r", "\r").replace("\\\n", "\n"))
+    sizes = {(_metres(m[1], m[2] or m[4]), _metres(m[3], m[4])) for m in _OUTER.finditer(source)}
+    if len(sizes) != 1:
+        return {}
+    width, depth = sizes.pop()
+    if min(width, depth) <= 0:
+        return {}
+    result = {"width": float(width), "depth": float(depth)}
+    values = {key: {_metres(m[1], m[2]) for m in regex.finditer(source)} for key, regex in _THICKNESS.items()}
+    values["min_door"] = {_metres(m["value"], m["unit"]) for m in _DOOR.finditer(source)
+                          if m["before"] or m["mid"] or m["after"]}
+    for key, candidates in values.items():
+        if len(candidates) == 1 and min(candidates) > 0:
+            result[key] = float(candidates.pop())
+    return result
+
+
 def _surface(match, rectangle):
     if not match:
         return None
     area = _number(match[1])
     if rectangle:
-        metres = {"m": 1, "cm": 100, "mm": 1000}
-        area /= metres[(match[2] or match[4]).lower()]
-        area *= _number(match[3]) / metres[match[4].lower()]
+        area = _metres(match[1], (match[2] or match[4]).lower()) * _metres(match[3], match[4].lower())
     if Decimal("0.01") <= area <= 10000 and area == area.quantize(Decimal("0.01")):
         return float(area)
     return None
@@ -208,7 +265,9 @@ def _read(source):
         return None, True
     if _DIRECTIVE.match(_fold(label)):
         return None, True
-    group = _MODEL.predict(label)
+    # Classify a compound space by its head. The sleeping area belongs to
+    # the living room; it must not turn the room into a separate bedroom.
+    group = _MODEL.predict(_WITH.split(label, maxsplit=1)[0])
     if not group:
         return None, True
     area = _surface(measure, measure in rectangles)
@@ -221,28 +280,57 @@ def _read(source):
     return dict(name=label, count=count, group=group, area=area), review
 
 
+def _candidates(line):
+    """Keep a single area with its compound label, not a second room.
+
+    'Salon 20 m² avec terrasse 8 m²' and 'Maison avec une chambre' still
+    introduce distinct candidates, as do lists joined by punctuation.
+    """
+    for part in _BREAK.split(line):
+        start = cursor = 0
+        last_measure = max((m.start() for pattern in (_DIMS, _AREA) for m in pattern.finditer(part)), default=-1)
+        for match in _WITH.finditer(part):
+            head = part[cursor:match.start()]
+            cursor = match.end()
+            separate_areas = last_measure >= cursor and (_AREA.search(head) or _DIMS.search(head))
+            if separate_areas or _CONTEXT.search(_fold(head)) or re.search(r"\bstudio\b", head, _FLAGS):
+                yield part[start:match.start()].strip()
+                start = cursor
+        if part[start:].strip():
+            yield part[start:].strip()
+
+
 def _fragments(clean):
     """Separate explicit constraints before splitting lists of spaces and areas."""
     constraints = False
+    pending = ""
     for line in clean.splitlines():
         # A copied Markdown hard break is not part of the heading or constraint.
         line = line.strip().removesuffix("\\").rstrip()
         heading = _SECTION.match(line)
+        bullet = _BULLET.match(line)
+        item = _BULLET.sub("", line)
+        review, drawing = _REVIEW.match(item), _DRAWING.match(item)
+        if pending and (not line or heading or bullet or review or drawing or pending.endswith((".", "!", "?", ";"))):
+            yield "constraint", pending
+            pending = ""
         if heading:
             constraints = bool(heading["constraints"])
             line = line[heading.end():].strip()
         if not line:
             continue
-        if _REVIEW.match(line):
+        if review or drawing:
             constraints = False
-            yield "review", line
+            yield "review" if review else "drawing", item
         elif constraints:
-            # Keep commas, coordination and negation attached to the right room.
-            yield "constraint", _BULLET.sub("", line)
+            # Wraps inside clauses are common in pasted briefs. Never let an
+            # export instruction or a new bullet become part of the clause.
+            pending = (pending + " " + _BULLET.sub("", line)).strip()
         else:
-            for part in _BREAK.split(line):
-                if part.strip():
-                    yield "candidate", part.strip()
+            for part in _candidates(line):
+                yield "candidate", part
+    if pending:
+        yield "constraint", pending
 
 
 def analyse(text: str, lang: str = "fr") -> dict:
@@ -255,12 +343,18 @@ def analyse(text: str, lang: str = "fr") -> dict:
     # Keep source spelling for labels. Strip non-printable controls before rendering.
     clean = "".join(c if c.isprintable() or c in "\n\r" else " " for c in text)
     clean = re.sub(r"[ \t]+", " ", clean)
+    dimensions = envelope(clean)
+    if dimensions:
+        result["envelope"] = dimensions
     total = 0
     for kind, source in _fragments(clean):
         if kind == "constraint":
             if source not in result["constraints"]:
                 result["constraints"].append(source)
                 result["notes"].append(source)
+            continue
+        if kind == "drawing":
+            result["instructions"].append(source)
             continue
         if kind == "review":
             result["notes"].append(source)

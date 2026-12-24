@@ -5,11 +5,52 @@ from playwright.sync_api import expect
 from bridge_browser import exercise_bridge
 
 
+def _studio(find, download, screenshot):
+    """Read the unedited brief and export a preview without adding a history entry."""
+    brief = Path(__file__).resolve().parents[1] / "backend/tests/studio.txt"
+    find("design-text").fill(brief.read_text(encoding="utf-8"))
+    find("design-analyse").click()
+    expect(find("design-total")).to_have_text("4 pièces · 30 m²")
+    expect(find("room-name-1")).to_have_value("Séjour avec coin nuit")
+    expect(find("room-name-3")).to_have_value("Salle d'eau avec WC")
+    expect(find("design-envelope")).to_contain_text("7 × 5 m")
+    expect(find("design-studio")).to_be_checked()
+    expect(find("design-width")).to_have_count(0)
+    find("design-draw").click()
+    plan = find("design-plan")
+    expect(plan).to_contain_text("29,95 m² utiles")
+    expect(plan.locator("tbody tr")).to_have_count(4)
+    svg = find("studio-svg")
+    expect(svg.locator('[data-layer="walls"] polygon').first).to_be_visible()
+    expect(svg.locator('[data-layer="partitions"] polygon').first).to_be_visible()
+    for layer in ("windows", "doors"):
+        expect(svg.locator(f'[data-layer="{layer}"] polyline').first).to_be_attached()
+    expect(find("studio-accept")).not_to_be_checked()
+    for name in ("save", "pdf", "dxf"):
+        expect(find("design-" + name)).to_be_disabled()
+    plan.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+    screenshot("studio27")
+    find("studio-accept").check()
+    expect(find("design-save")).to_be_enabled()
+    dxf = download(find("design-dxf")).decode("utf-8")
+    records = [line.strip() for line in dxf.splitlines()]
+    units = records.index("$INSUNITS")
+    assert records[units+1:units+3] == ["70", "4"] and records[-1] == "EOF"
+    assert all(s in records for s in ("SMK-MURS", "SMK-SURFACES", "Entrée", "Séjour avec coin nuit"))
+    pdf = download(find("design-pdf"))
+    assert pdf.startswith(b"%PDF-")
+    body = subprocess.check_output(["pdftotext", "-", "-"], input=pdf).decode()
+    assert "29,95" in body.replace(".", ",")
+    expect(find("design-history")).to_have_count(0)
+    print("OK · studio 7 × 5 m, 4 rooms, 30 → 29.95 m², consent, UTF-8 mm DXF and PDF", flush=True)
+
+
 def exercise_design(page, download, screenshot):
     if not page.url.startswith("http://127.0.0.1:3121/org/projects/"):
         raise ValueError("Local project required")
     find = page.get_by_test_id
     find("tab-design").click()
+    _studio(find, download, screenshot)
     brief = Path(__file__).resolve().parents[1] / "backend/tests/appartement_b.txt"
     find("design-text").fill(brief.read_text(encoding="utf-8"))
     find("design-analyse").click()

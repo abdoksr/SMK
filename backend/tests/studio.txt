@@ -1,0 +1,15 @@
+Crée l'esquisse 2D d'un studio de plain-pied, en DXF pour AutoCAD.
+Enveloppe extérieure : 7 x 5 m. Murs extérieurs : 20 cm. Cloisons : 10 cm.
+Unité du DXF : millimètre.
+
+Pièces (surfaces utiles) :
+- Entrée : 3 m²
+- Séjour avec coin nuit : 18 m²
+- Cuisine ouverte : 5 m²
+- Salle d'eau avec WC : 4 m²
+
+Contraintes : entrée au nord, grande fenêtre au sud, salle d'eau
+accessible depuis l'entrée, porte de 80 cm minimum.
+
+Dessine les murs, portes, fenêtres et cotes sur des calques séparés.
+Présente d'abord ton interprétation et attends ma validation.

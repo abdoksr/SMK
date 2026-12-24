@@ -1,5 +1,7 @@
 # SMK V2.6 · Premier essai de l’assistant plans
 
+Pour un studio de quatre espaces, consulter [l’esquisse automatique V2.7](studio-v27.md). Les étapes ci-dessous concernent le schéma de surfaces.
+
 Avec le compte de direction, ouvrir **Organisation → Projets**, choisir le projet d’essai, puis **Assistant plans**. Utiliser une seule enveloppe rectangulaire et un niveau par étude.
 
 1. Cliquer sur **Essayer un exemple**, choisir **Reprendre une tâche** ou saisir son propre programme en français ou en anglais. Pour une première vérification, essayer « Salon 24 m², cuisine 12 m², 2 chambres de 14 m² chacune, salle de bains 6 m². Prévoir un accès au jardin. »

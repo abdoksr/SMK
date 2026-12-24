@@ -40,7 +40,7 @@ class Preview(unittest.TestCase):
         # Avoid sharing any of the application's process-global Motor clients with other tests.
         result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
                                 env=env, timeout=60, capture_output=True, text=True)
-        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK26" in line)
+        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK26" in line or "SMK27" in line)
         for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
                        "SMK_MFA_KEY", "MONGO_URL"):
             self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
@@ -49,6 +49,7 @@ class Preview(unittest.TestCase):
         self.assertIn("layout=sample-only contract-write=none archive=verified drive=disabled folders=ok", logs)
         self.assertIn("portals=ok roles=ok", logs)
         self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
+        self.assertIn("studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none", logs)
         self.assertIn("readiness=ok", logs)
         self.assertIn("apartment=9-rooms-100m2 constraints=4 analysis=ok write=none", logs)
         if client.admin.command("hello").get("setName"):

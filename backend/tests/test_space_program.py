@@ -2,6 +2,7 @@
 import asyncio
 from itertools import combinations, product
 import os
+from pathlib import Path
 import random
 import re
 import shutil
@@ -161,6 +162,50 @@ class Studies(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual({row["id"] for row in rows}, {first, second})
         self.assertEqual(set(rows[0]), {"id", "created", "area", "layout", "count"})
+
+    def test_studio_preview_requires_confirmation_before_save_and_export(self):
+        source = Path(__file__).with_name("studio.txt").read_text(encoding="utf-8")
+        result = self.c.post("p/design/analyse", json={"text": source}).json()
+        self.assertTrue(result["studio"])
+        study = dict(text=source, rooms=result["rooms"], width=result["envelope"]["width"], studio=True)
+        plan = self.c.post("p/design/preview", json=study).json()
+        self.assertEqual((plan["width"], plan["depth"], plan["area"]), (7, 5, 29.95))
+        self.assertEqual([c["area"] for c in plan["cells"]], [3, 17.95, 5, 4])
+        for route in ("export/pdf", "export/dxf", "save"):
+            for extra in ({}, {"accepted_area": 30}):
+                self.assertEqual(self.c.post("p/design/"+route, json={**study, **extra}).status_code, 422)
+        self.assertEqual(self.c.get("p/design/history").json(), {"items": []})
+        ok = dict(study, accepted_area=29.95)
+        pdf = self.c.post("p/design/export/pdf", json=ok)
+        dxf = self.c.post("p/design/export/dxf", json=ok)
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        self.assertIn("Séjour avec coin nuit", dxf.content.decode())
+        self.assertEqual(pdf.headers["Cache-Control"], "private, no-store")
+        if shutil.which("pdftotext"):
+            text = subprocess.check_output(["pdftotext", "-", "-"], input=pdf.content).decode()
+            for token in ("29,95", "1/25", "17,95", "7 000", "5 000", "SMK"):
+                self.assertIn(token, text)
+        self.assertEqual(self.c.get("p/design/history").json(), {"items": []})
+        saved = self.c.post("p/design/save", json=ok).json()
+        self.assertEqual(self.c.post("p/design/save", json=ok).json(), saved)
+        stored = self.c.get("p/design/history/"+saved["id"]).json()
+        self.assertEqual(stored["plan"], plan)
+        self.assertNotIn("accepted_area", stored["study"])
+        self.assertEqual(self.c.post("p/design/export/pdf", json=stored["study"]).status_code, 422)
+
+    def test_studio_validates_overrides_and_still_allows_explicit_zoning(self):
+        source = Path(__file__).with_name("studio.txt").read_text(encoding="utf-8")
+        result = self.c.post("p/design/analyse", json={"text": source}).json()
+        doc = dict(text=source, rooms=result["rooms"], width=7)
+        self.assertEqual(self.c.post("p/design/preview", json=doc).json()["kind"], "studio")
+        zoning = self.c.post("p/design/preview", json=dict(doc, studio=False)).json()
+        self.assertEqual(zoning["depth"], round(30/7, 8))
+        for patch in ({"width": 10}, {"rooms": doc["rooms"][:3]}, {"text": source.replace("au nord", "au sud")},
+                      {"text": source.replace("80 cm", "250 cm")}, {"text": source.replace("20 cm", "20 m")}):
+            response = self.c.post("p/design/preview", json={**doc, **patch, "studio": True})
+            self.assertEqual(response.status_code, 422)
+        self.user["role"] = "viewer"
+        self.assertEqual(self.c.post("p/design/preview", json=doc).status_code, 403)
 
     def test_numeric_spellings_do_not_duplicate_the_study(self):
         keys = set()

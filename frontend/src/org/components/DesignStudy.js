@@ -5,6 +5,7 @@ import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
 import ZoneDiagram, { families } from "./ZoneDiagram";
+import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
 import { PrimaryBtn, GhostBtn } from "./kit";
 
 const border = { borderColor: "var(--org-border)" };
@@ -12,6 +13,15 @@ const field = { ...border, background: "var(--surface)", color: "var(--ink)" };
 const muted = { color: "var(--ink-muted)" };
 const box = "min-w-0 w-full rounded-lg border px-2 py-2 text-sm";
 const initial = { text: "", width: "", rooms: [], grouped: true, layout: "horizontal" };
+
+// Axios returns the error as a Blob when an export was requested.
+async function validationDetail(data) {
+  if (data instanceof Blob && data.size < 65536) {
+    try { data = JSON.parse(await data.text()); }
+    catch { return ""; }
+  }
+  return typeof data?.detail === "string" ? data.detail : "";
+}
 
 function RoomRow({ r, i, update, remove, fr }) {
   return <div className="grid min-w-0 grid-cols-[1fr_1fr_auto] items-end gap-2 sm:grid-cols-[2fr_1.4fr_.7fr_1fr_auto]">
@@ -40,6 +50,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [draft, set] = useState(initial);
   const [analysis, review] = useState(null);
   const [plan, show] = useState(null);
+  const [accepted, accept] = useState(false);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   const [notice, notify] = useState("");
@@ -47,7 +58,11 @@ export default function DesignStudy({ id, tasks = [] }) {
   const gate = useRef(false);
   const history = useQuery({ queryKey: ["design-studies", id], queryFn: async () =>
     (await api.get(path + "/history")).data.items, retry: false, gcTime: 0 });
-  const { text, rooms, width, layout, grouped } = draft;
+  const { text, rooms, width, layout, grouped, studio } = draft;
+  const studioPlan = plan?.kind === "studio";
+  const adjusted = studioPlan && Number(plan.area)!==Number(plan.requested_area);
+  const needsConsent = adjusted && !accepted;
+  const needsAnalysis = studio && !analysis?.studio;
   const count = rooms.reduce((n,r) => n+Number(r.count),0);
   const incomplete = !rooms.length || count > 30 || rooms.some(r => !r.name.trim() ||
     r.area == null || Number(r.area) <= 0 || Number(r.area)>10000 || !Number.isInteger(Number(r.count)) || Number(r.count)<1);
@@ -59,11 +74,11 @@ export default function DesignStudy({ id, tasks = [] }) {
   function update(patch) {
     set({ ...draft, ...patch });
     if ("text" in patch) review(null);
-    mark(true); show(null); notify(""); fail("");
+    accept(false); mark(true); show(null); notify(""); fail("");
   }
   function replaceText(value) {
     if ((rooms.length || text.trim()) && !confirmReplace()) return;
-    update({ text: value, rooms: [] });
+    update({ text: value, rooms: [], studio: undefined, width: "" });
   }
   async function run(fn) {
     if (gate.current) return;
@@ -71,7 +86,7 @@ export default function DesignStudy({ id, tasks = [] }) {
     fail(""); notify(""); wait(true);
     try { await fn(); }
     catch (e) {
-      fail(e.response?.status === 422 ? tr("Vérifiez les surfaces et la largeur en mètres, avec deux décimales maximum. Limite de 30 pièces.",
+      fail(e.response?.status === 422 ? await validationDetail(e.response.data) || tr("Vérifiez les surfaces et la largeur en mètres, avec deux décimales maximum. Limite de 30 pièces.",
         "Check the areas and width in metres, up to two decimal places. Maximum 30 rooms.") :
         e.response?.status === 409 ? tr("Ce projet est archivé.", "This project is archived.") :
         tr("Action impossible. Votre saisie est conservée. Réessayez.", "Could not complete this action. Your input is still here. Try again."));
@@ -81,7 +96,8 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (rooms.length && !confirmReplace()) return;
     run(async () => {
       const { data } = await api.post(path + "/analyse", { text, lang });
-      update({ rooms: data.rooms });
+      update({ rooms: data.rooms, studio: data.studio || undefined,
+        width: data.studio ? data.envelope.width : studio ? "" : width });
       // Older servers return only notes. Newer ones also copy constraints into
       // notes for older clients, so show each constraint just once here.
       const constraints = data.constraints ?? [];
@@ -91,19 +107,38 @@ export default function DesignStudy({ id, tasks = [] }) {
     });
   }
   const payload = { ...draft, lang, rooms: rooms.map(r => ({ ...r, count: Number(r.count) })) };
+  // Approval belongs to this preview only, never to a draft or a restored study.
+  const approvedPayload = adjusted && accepted ? { ...payload, accepted_area: plan.area } : payload;
+  function draw() {
+    run(async () => {
+      accept(false); show(null);
+      const { data } = await api.post(path + "/preview", payload);
+      if (studio && data.kind !== "studio") {
+        fail(tr("Le serveur n’a pas renvoyé l’esquisse demandée. Relancez l’analyse.",
+          "The server did not return the requested sketch. Analyse the brief again."));
+        return;
+      }
+      show(data);
+    });
+  }
   function reopen(key) {
     if (!key || (dirty && !confirmReplace())) return;
     run(async () => {
       const {data} = await api.get(path + "/history/" + key);
-      set(data.study); show(data.plan); review(null); mark(false);
+      const form = { ...data.study };
+      delete form.accepted_area;
+      set(form); show(data.plan); accept(false); mark(false);
+      review(data.plan.kind === "studio" ? { studio:true, envelope:data.plan.envelope,
+        constraints:[], notes:[], instructions:[] } : null);
       notify(tr("Étude rechargée. Les modifications formeront une nouvelle variante.", "Study loaded. Edits will create a new variant."));
     });
   }
   function download(fmt) {
+    if (needsConsent) return;
     run(async () => {
-      const {data} = await api.post(path + "/export/" + fmt, payload, { responseType: "blob" });
+      const {data} = await api.post(path + "/export/" + fmt, approvedPayload, { responseType: "blob" });
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(data); link.download = "SMK-ETUDE-2D." + fmt;
+      link.href = URL.createObjectURL(data); link.download = (studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt;
       link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
     });
   }
@@ -135,11 +170,12 @@ export default function DesignStudy({ id, tasks = [] }) {
       <PrimaryBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
         {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
       {analysis && <aside className="space-y-2 break-words">
+        {analysis.envelope && <Envelope envelope={analysis.envelope} fr={fr}/>}
         {!!analysis.constraints.length && <div data-testid="design-constraints">
           <strong>{tr("Contraintes du programme", "Brief constraints")}</strong>
           <ul className="ml-5 list-disc">{analysis.constraints.map(line => <li key={line}>{line}</li>)}</ul>
         </div>}
-        {!!analysis.notes.length && <div style={{color:"var(--org-accent)"}}><strong>{tr("À reprendre manuellement", "Requires manual review")}</strong>
+        {!!analysis.notes.length && <div style={{color:"var(--org-accent)"}}><strong>{tr("Points à vérifier", "Details to review")}</strong>
           <ul className="ml-5 list-disc">{analysis.notes.map((n,i) => <li key={i}>{n}</li>)}</ul></div>}
         {!!analysis.instructions.length && <details>
           <summary className="cursor-pointer">{tr("Consignes de dessin extraites", "Extracted drawing instructions")}</summary>
@@ -148,7 +184,10 @@ export default function DesignStudy({ id, tasks = [] }) {
       </aside>}
       {rooms.length>0 && <>
         <h3 className="border-t pt-4 font-semibold" style={border}>{tr("Vérifier les surfaces", "Review areas")}</h3>
-        <p className="text-xs" style={muted}>{tr("Corrigez les quantités et les familles avant de tracer. Après modification de la consigne, relancez l’analyse ou ajustez ce tableau.",
+        <p className="text-xs" style={muted}>{studio ? tr(
+          "Vérifiez les quatre espaces et leurs surfaces. Si vous modifiez la consigne, relancez l’analyse.",
+          "Check the four rooms and their areas. If you edit the brief, analyse it again."
+        ) : tr("Corrigez les quantités et les familles avant de tracer. Après modification de la consigne, relancez l’analyse ou ajustez ce tableau.",
           "Check quantities and groups before drawing. If you edit the brief, analyse it again or manually update the table.")}</p>
         {rooms.map((r,i) => <RoomRow key={i} {...{r,i,fr}}
           remove={() => update({rooms:rooms.filter((_,j) => i!==j)})}
@@ -161,6 +200,17 @@ export default function DesignStudy({ id, tasks = [] }) {
           count + tr(" pièces · ", " rooms · ") + total + " m²"}</strong>}
       </div>
       {!!rooms.length && <>
+        {(analysis?.studio || studio) && <label className="flex items-center gap-2">
+          <input type="checkbox" data-testid="design-studio" checked={!!studio}
+            onChange={e => update({studio:e.target.checked, width:e.target.checked ? analysis.envelope.width : width})}/>
+          {tr("Générer l’esquisse du studio dans l’enveloppe indiquée", "Generate the studio sketch within the given envelope")}
+        </label>}
+        {studio ? <p className="text-xs" data-testid="design-scope" style={muted}>
+          {needsAnalysis ? tr("Consigne modifiée. Relancez l’analyse avant de tracer l’esquisse.",
+            "Brief changed. Analyse it again before drawing.") : tr(
+            "Les murs, les cloisons et les seuils réduisent la surface disponible. Vérifiez les surfaces obtenues avant l’export.",
+            "Walls, partitions and thresholds reduce the available area. Check the resulting areas before exporting.")}
+        </p> : <>
         <div className="grid gap-3 sm:grid-cols-2">
           <label>{tr("Largeur du schéma (m)", "Diagram width (m)")}
             <input type="number" min=".01" max="1000" step=".01" data-testid="design-width" className={box} style={field}
@@ -173,23 +223,31 @@ export default function DesignStudy({ id, tasks = [] }) {
         <label className="flex items-center gap-2"><input type="checkbox" checked={grouped} onChange={e => update({grouped:e.target.checked})}/>
           {tr("Regrouper les usages similaires", "Group similar uses")}</label>
         <p className="text-xs" style={muted} data-testid="design-scope">
-          {tr("Le schéma et ses exports répartissent les surfaces selon la largeur saisie. L’enveloppe, les murs, les cloisons, les ouvertures et l’orientation restent à définir sur le plan.",
-            "The diagram and its exports distribute areas using the width you enter. The building envelope, walls, partitions, openings and orientation still need to be defined on the floor plan.")}
+          {tr("Ce schéma et ses exports répartissent les surfaces selon la largeur saisie. L’enveloppe et les contraintes du programme ne sont pas appliquées. Les murs, les cloisons, les ouvertures et l’orientation restent à définir.",
+            "The diagram and its exports distribute areas using the width you enter. The envelope and brief constraints are not applied. Walls, partitions, openings and orientation remain to be defined.")}
         </p>
-        <PrimaryBtn testId="design-draw" disabled={incomplete || !(Number(width)>0) || busy || text.length>4000}
-          onClick={() => run(async () => show((await api.post(path+"/preview",payload)).data))}>
-          {tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>
+        </>}
+        <PrimaryBtn testId="design-draw" disabled={incomplete || !(Number(width)>0) || busy || text.length>4000 || needsAnalysis}
+          onClick={draw}>
+          {studio ? tr("Tracer l’esquisse 2D", "Draw 2D sketch") : tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>
       </>}
       {plan && <>
-        <ZoneDiagram plan={plan} fr={fr}/>
-        <div className="flex flex-wrap gap-2">
-          <PrimaryBtn testId="design-save" disabled={busy} onClick={() => run(async () => {
-            await api.post(path+"/save",payload); mark(false); await history.refetch();
+        {studioPlan ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
+        {adjusted && <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1" data-testid="studio-accept" checked={accepted}
+            onChange={e => accept(e.target.checked)}/>
+          <span>{tr("Pour enregistrer ou exporter, j’accepte la surface utile de ",
+            "To save or export, I accept the net area of ")}<strong>{formatArea(plan.area,fr)} m²</strong>
+            {tr(" au lieu des ", " instead of the requested ")}{formatArea(plan.requested_area,fr)} m²{fr ? " demandés." : "."}</span>
+        </label>}
+        <fieldset disabled={needsConsent} className="flex min-w-0 flex-wrap gap-2 disabled:opacity-60">
+          <PrimaryBtn testId="design-save" disabled={busy || needsConsent} onClick={() => run(async () => {
+            await api.post(path+"/save",approvedPayload); mark(false); await history.refetch();
             notify(tr("Étude enregistrée dans ce projet.", "Study saved in this project."));
           })}>{tr("Enregistrer l’étude", "Save study")}</PrimaryBtn>
           {["pdf","dxf"].map(fmt => <GhostBtn key={fmt} testId={"design-"+fmt} onClick={() => download(fmt)}>
             <Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
-        </div>
+        </fieldset>
         <p className="text-xs" style={muted}>{tr("Pour Archicad, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",
           "Import the DXF into a copy in Archicad. Set 1 unit to 1 mm and check a known dimension.")}</p>
       </>}

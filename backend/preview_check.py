@@ -79,6 +79,41 @@ def sample_template():
     return word.getvalue()
 
 
+async def verify_studio(post, get, path, history):
+    """Exercise the four-room brief on the existing staging fixture, without saving."""
+    import ezdxf
+    from io import StringIO
+
+    source = Path(__file__).with_name("tests").joinpath("studio.txt").read_text(encoding="utf-8")
+    parsed = (await post("/analyse", {"text": source})).json()
+    if (not parsed.get("studio") or [c["area"] for c in parsed["rooms"]] != [3, 18, 5, 4]
+            or parsed["envelope"] != dict(width=7, depth=5, wall=.2, partition=.1, min_door=.8)):
+        raise RuntimeError("Studio brief")
+    request = dict(text=source, rooms=parsed["rooms"], studio=True, width=parsed["envelope"]["width"])
+    plan = (await post("/preview", request)).json()
+    if ((plan["width"], plan["depth"], plan["area"]) != (7, 5, 29.95)
+            or [c["area"] for c in plan["cells"]] != [3, 17.95, 5, 4]):
+        raise RuntimeError("Studio dimensions")
+    request["accepted_area"] = 29.95
+    raw = (await post("/export/dxf", request)).content.decode("utf-8")
+    doc = ezdxf.read(StringIO(raw))
+    model = doc.modelspace()
+    zones = list(model.query('LWPOLYLINE[layer=="SMK-SURFACES"]'))
+    wall = model.query('LWPOLYLINE[layer=="SMK-MURS"]')
+    vertices = [p for entity in wall for p in entity.get_points("xy")]
+    extents = [(min(values), max(values)) for values in zip(*vertices)]
+    audit = doc.audit()
+    if (audit.errors or audit.fixes or doc.header.get("$INSUNITS") != 4 or len(zones) != 4
+            or not all(p.closed for p in zones) or extents != [(0, 7000), (0, 5000)]
+            or not {"SMK-PORTES", "SMK-FENETRES", "SMK-COTES"}.issubset(model.groupby("layer"))
+            or "Séjour avec coin nuit" not in raw):
+        raise RuntimeError("Studio DXF")
+    pdf = (await post("/export/pdf", request)).content
+    if not pdf.startswith(b"%PDF-") or history != await get(path + "/history"):
+        raise RuntimeError("Studio PDF or history changed")
+    log.info("SMK27 studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none")
+
+
 async def design(api, auth, other, get, project):
     """Staging data is read only. Editing variants is exercised on the isolated server."""
     root = "org/projects/" + project["id"]
@@ -112,6 +147,7 @@ async def design(api, auth, other, get, project):
     async def post(route, body):
         return (await api.post(path + route, headers=auth, json=body)).raise_for_status()
 
+    await verify_studio(post, get, path, history)
     apartment = Path(__file__).with_name("tests").joinpath("appartement_b.txt").read_text(encoding="utf-8")
     result = (await post("/analyse", {"text": apartment, "lang": "fr"})).json()
     rooms = result["rooms"]
