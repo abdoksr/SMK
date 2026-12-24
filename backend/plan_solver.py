@@ -14,7 +14,8 @@ PATTERNS = {
     "bath": r"(?:salle de bains?|salle d['’ ]eau|salle de douche|sdb|sde|bathroom|shower room)",
     "entry": r"(?:entree|hall|entry|entrance|foyer)",
     "corridor": r"(?:degagement|couloir|circulation|hallway|corridor)",
-    "kitchen": r"(?:cuisine|kitchenette|open[- ](?:plan )?kitchen|kitchen)",
+    "kitchen": r"(?:cuisine|kitchenette|(?:closed|enclosed|separate) kitchen|open[- ](?:plan )?kitchen|kitchen)",
+    "office": r"(?:bureau|office|home office|study)",
     "living": r"(?:sejour|salon|piece de vie|living room|lounge|living area|living)",
     "wc": r"(?:wc|toilettes?|water closet)",
 }
@@ -29,6 +30,10 @@ def expand(rooms):
             result.append(dict(number=len(result)+1, name=row["name"]+(f" {i+1}" if row["count"] > 1 else ""),
                                role=role, group=row["group"], master=bool(re.search("parental|master|primary", name)),
                                requested=float(row["area"]), target=round(float(row["area"])*1e6)))
+            if role == "kitchen" and re.search(r"\b(?:fermee|separee|closed|enclosed|separate)\b", name):
+                result[-1]["closed"] = True
+            if role == "bath" and re.search(r"\b(?:avec|with)\s+(?:wc|toilettes?|toilet)\b", name):
+                result[-1]["toilet"] = True
     return result
 
 
@@ -96,9 +101,10 @@ def _options(rows, iw, ih, t, door):
                 yield rank, (sides, sd, nd, ch, day, scale, data, len(bands[0]))
 
 
-def _solve(params, rows, iw, ih, t, door):
+def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
     from ortools.sat.python import cp_model
-    _, sd, nd, ch, day, scale, data, cut = params
+    _, sd, nd, ch, day, scale, data, cut, *landing = params
+    eh = landing[0] if landing else day
     target = {r["role"]: r["target"] for r in rows}
     model = cp_model.CpModel()
     costs, widths, closed, walls = [], [], [], []
@@ -117,16 +123,51 @@ def _solve(params, rows, iw, ih, t, door):
     sw = sum(widths[:cut])+cut*t
     nw = sum(widths[cut:])+(len(widths)-cut)*t
     cw = model.new_int_var(1100, iw-2150, "corridor_length")
-    model.add(cw >= sw)
-    model.add(cw >= nw)
-    model.add(sw <= iw-2750)
-    model.add(day <= nd+t)
+    kitchen_wall = t if any(r.get("closed") for r in rows) else 0
+    if adaptive:
+        # Only the doorway needs frontage on the hall. The adjoining bay
+        # can extend past its mouth, leaving an open alcove to the living area.
+        for count, edge in ((cut, sw), (len(data), nw)):
+            last = count-1
+            room = data[last][0]
+            side = 1260 if room["role"] == "bedroom" else (500 if room.get("toilet") else 60)
+            model.add(cw >= edge-widths[last]+door+100+side)
+            loss = model.new_int_var(0, iw, "hall_recess")
+            model.add(loss >= edge-cw)
+            costs.append(25*loss)
+        model.add(sw <= iw-2450)
+        if landing:
+            if eh == nd+t:
+                model.add(cw >= nw+800)
+            else:
+                model.add(cw == nw)
+        elif day > nd+t:
+            model.add(cw <= nw)
+    else:
+        model.add(cw >= sw)
+        model.add(cw >= nw)
+        model.add(sw <= iw-2750)
+        model.add(day <= nd+t)
     model.add(day >= max(900, door)+150)
     ew = model.new_int_var(max(900, door)+200, iw, "entry_width")
-    kw = iw-nw-ew
-    model.add(kw >= 1800)
-    area = {"entry": ew*day, "kitchen": kw*day, "corridor": cw*ch}
-    area["living"] = iw*ih-sum(closed)-sum(walls)-sum(area.values())
+    kw = iw-nw-ew-kitchen_wall
+    min_kw = max(1800, door+950) if kitchen_wall else 1800
+    model.add(kw >= min_kw)
+    if landing:
+        if day+kitchen_wall > nd+t:
+            model.add(cw <= nw+ew)
+    if kitchen_wall:
+        if not landing and day > nd:
+            # A corridor projecting under the entry cannot lie across the
+            # south kitchen wall, or leave an enclosed sliver above it.
+            model.add(cw <= nw if day < nd+t else cw <= nw+ew)
+        if day+800 > nd+ch:
+            # The kitchen return would pinch the route towards the living
+            # room. Leave a full landing to the right of the return instead.
+            model.add(sw+800 <= nw+ew)
+    area = {"entry": ew*eh, "kitchen": kw*day, "corridor": cw*ch}
+    area["living"] = (iw*ih-sum(closed)-sum(walls)-sum(area.values())
+                      - kitchen_wall*(day+kw+kitchen_wall))
     for key, val in area.items():
         a = target[key]
         model.add(val*100 >= 95*a)
@@ -140,15 +181,24 @@ def _solve(params, rows, iw, ih, t, door):
     if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return None
     spans = [(r["number"], solver.value(x), d) for (r, d, *_), x in zip(data, widths)]
-    return dict(south=spans[:cut], north=spans[cut:], sd=sd, nd=nd, ch=ch, cw=solver.value(cw),
-                ew=solver.value(ew), kw=solver.value(kw), day=day)
+    result = dict(south=spans[:cut], north=spans[cut:], sd=sd, nd=nd, ch=ch, cw=solver.value(cw),
+                  ew=solver.value(ew), kw=solver.value(kw), day=day)
+    if landing:
+        result['entry_depth'] = eh
+    return result
 
 
 def layouts(rows, size):
     w, h, a, t, door = size
     iw, ih = w-2*a, h-2*a
-    if sum(r["role"] in ("bedroom", "bath", "wc") for r in rows) > 6:
-        return
+    private = [r for r in rows if r["role"] in ("bedroom", "office", "bath", "wc")]
+    basic = (len(private) <= 6 and sum(r["role"] == "bath" for r in private) == 1 and
+             not any(r.get("closed") or r.get("toilet") or r["role"] == "office" for r in rows))
+    compact = sum(r["role"] == "bedroom" for r in private) == 1
+    if compact or not basic:
+        yield from _adaptive(rows, private, iw, ih, t, door)
+        if not basic:
+            return
     options = sorted(_options(rows, iw, ih, t, door), key=lambda item: item[0])
     # Prioritise distinct distributions over barely different room dimensions.
     seen, schedule = set(), []
@@ -158,7 +208,81 @@ def layouts(rows, size):
             schedule.append(params)
             seen.add(family)
     schedule += [opt for _, opt in options[:24] if opt not in schedule]
+    yielded = 0
     for params in schedule[:32]:
         solution = _solve(params, rows, iw, ih, t, door)
         if solution is not None:
+            yielded += 1
             yield solution
+    if yielded < 3 and not compact:
+        yield from _adaptive(rows, private, iw, ih, t, door)
+
+
+def _adaptive(rows, private, iw, ih, t, door):
+    from apartment_search import alternatives
+    # Reserve a trial for a different façade assignment and a rectangular
+    # day zone, useful for the optional lateral entrance.
+    proposals = list(alternatives(rows, private, iw, ih, t, door))
+    deferred, delivered = [], 0
+    for params in proposals:
+        if len(params) > 8 and delivered >= 2:
+            deferred.append(params)
+            continue
+        solution = _solve(params, rows, iw, ih, t, door, adaptive=True)
+        if solution is not None:
+            delivered += 1
+            yield solution
+    for params in deferred:
+        solution = _solve(params, rows, iw, ih, t, door, adaptive=True)
+        if solution is not None:
+            yield solution
+
+
+def rejection(rows, size, lang="fr"):
+    """Explain the first provable bound for this solver, never project feasibility."""
+    from apartment_search import minimum
+
+    def tr(fr, en):
+        return fr if lang == "fr" else en
+
+    def metres(n):
+        value = f"{n:.2f}"
+        return value.replace(".", ",") if lang == "fr" else value
+
+    w, h, a, t, door = size
+    iw, ih = w-2*a, h-2*a
+    private = [r for r in rows if r["role"] in ("bedroom", "office", "wc", "bath")]
+    reserved = 0
+    for r in private:
+        width, depth = minimum(r, door)
+        if r["target"]*105 < width*depth*100:
+            dims = f"{metres(width/1000)} × {metres(depth/1000)} m"
+            return (tr(f"{r['name']} ne reçoit pas le mobilier et la porte de cette famille de plans.",
+                       f"{r['name']} cannot fit the furniture and door in this layout family."),
+                    tr(f"Prévoir une zone utile d’au moins {dims} pour ce module ou revoir son équipement.",
+                       f"Allow at least {dims} of clear floor for this module or revise the fittings."))
+        reserved += t*(width+depth+t)
+    if any(r.get("closed") for r in rows):
+        reserved += t*(max(1800, door+950)+max(max(900, door)+150, door+650)+t)
+    target = sum(r["target"] for r in rows)
+    if iw*ih < target*.95+reserved:
+        wall_area = metres(reserved/1e6)
+        usable = metres((iw*ih-reserved)/1e6)
+        return (tr(f"Ces implantations réservent au moins {wall_area} m² aux cloisons et seuils.",
+                   f"These layouts reserve at least {wall_area} m² for partitions and thresholds."),
+                tr(f"Il reste au plus {usable} m² utiles. Augmenter l’emprise ou réduire les surfaces.",
+                   f"At most {usable} m² remain usable. Enlarge the envelope or reduce room areas."))
+    hall = next((r for r in rows if r["role"] == "corridor"), None)
+    if hall:
+        length = hall["target"]*1.05/door
+        required = ((len(private)+1)//2)*(door+100+t)
+        if length < required:
+            return (tr(f"Le dégagement offre au plus {metres(length/1000)} m de longueur pour ces accès.",
+                       f"The hall can be at most {metres(length/1000)} m long for these doors."),
+                    tr(f"Il faut au moins {metres(required/1000)} m sur la façade de dégagement la plus chargée.",
+                       f"At least {metres(required/1000)} m is needed on the busier hall side."))
+    inner = f"{metres(iw/1000)} × {metres(ih/1000)} m"
+    return (tr(f"Aucun agencement vérifié dans les deux bandes desservies par le dégagement ({inner} intérieurs).",
+               f"No verified two-band layout with a shared hall in the {inner} interior."),
+            tr("Étudier une autre proportion d’enveloppe ou déplacer le dégagement. La recherche est limitée à ces implantations.",
+               "Try another envelope aspect ratio or hall location. The search is limited to these layouts."))

@@ -80,8 +80,8 @@ _SUBJECTS = {
 }
 _DIRECTIONS = {"nord": "north", "sud": "south", "est": "east", "ouest": "west",
                "north": "north", "south": "south", "east": "east", "west": "west"}
-_FACING = re.compile(r"(.+?) (?:oriente[es]* |orient[es]* |faces? |facing )?"
-                     r"(?:au |a l'|vers le |to the |on the )?(" + "|".join(_DIRECTIONS) + r")(?: side)?")
+_FACING = re.compile(r"(.+?) (?:oriente[es]* |orient[es]* |donne |faces? |facing )?"
+                     r"(?:au |a l'|vers le |vers l'|cote |sur le |sur l'|to the |on the )?(" + "|".join(_DIRECTIONS) + r")(?: side)?")
 _BEDROOMS = r"(?:(?:les |toutes les |chaque )?chambres?|(?:the |all |each |every )?bedrooms?)"
 _CORRIDOR = r"(?:(?:le )?(?:degagement|couloir)|(?:the )?(?:corridor|hallway))"
 _HAS_FR = r"(?:(?:a|ont|avec|possede(?:nt)?|doi(?:t|vent) avoir) (?:chacune )?|dispose(?:nt)? d')"
@@ -104,7 +104,7 @@ _SEPARATORS = re.compile(r"[;!?]+|(?<!\d)[,.]|[,.](?!\d)")
 _AND = re.compile(r"\s+(?:et|and)\s+", re.I)
 _OPTION = (r"(?:si possible|de preference|idealement|facultati(?:f|ve)|optionnel(?:le)?|preference|"
            r"if possible|preferably|ideally|optional)")
-_PREFIX_OPTION = re.compile(r"^"+_OPTION+r"(?:\s*:\s*|\s+)")
+_PREFIX_OPTION = re.compile(r"^(?:"+_OPTION+r"|je prefere(?: que)?)(?:\s*:\s*|\s+)")
 _SUFFIX_OPTION = re.compile(r"\s+\(?"+_OPTION+r"\)?$")
 _STYLES = {
     "moderne": "modern", "modern": "modern", "marocain": "moroccan", "marocaine": "moroccan",
@@ -131,7 +131,19 @@ def _rule(kind, subject=None, target=None, *, direction=None, value_mm=None):
 
 
 def _match(clause, context, bedroom_count):
-    value = re.sub(r"^(?:(?:le|la|the) |l')", "", _normalize(clause))
+    # Remove a single positive request prefix. No substring matching or
+    # stripping of negations. Compound unknown instructions stay for review.
+    value = re.sub(r"^(?:je (?:souhaite|voudrais|veux|demande)(?: que)? |"
+                   r"(?:place[rz]?|mets?|prevoir|prevoyez|ajoute[rz]?|orienter) |"
+                   r"(?:please )?(?:i want|i would like|put|place|add|provide) )", "", _normalize(clause))
+    value = re.sub(r"^(?:(?:le|la|les|un|une|the|a|an) |l')", "", value)
+    value = re.sub(r"\b(?:doit|devrait) (?:etre |se trouver |donner )", "", value)
+    value = re.sub(r"\b(?:donne|donnant) (?:sur |vers )(?=(?:l'|le )(?:nord|sud|est|ouest)$)", "sur ", value)
+    if re.fullmatch(r"(?:cuisine (?:fermee|separee|independante)(?: du (?:sejour|salon))?|"
+                    r"(?:closed|separate|enclosed) kitchen)", value):
+        return [_rule("separate","kitchen")]
+    if re.fullmatch(r"(?:toutes les )?chambres? donne(?:nt)? sur (?:le )?(?:couloir|degagement)", value):
+        return [_rule("access","bedroom","corridor")]
     if match := _STYLE.fullmatch(value):
         return [_rule("style", _STYLES[match[1]])]
     if (match := _SITE.fullmatch(value)) and (number := Decimal(match[1].replace(",", "."))) > 0:
@@ -199,6 +211,8 @@ def _requirements(result):
         return _match(core, context, count), core == value
 
     for line in result["constraints"]:
+        if not line.strip(" •–—-\t"):
+            continue
         context = None
         pending = ""
         for clause in _SEPARATORS.split(line):
@@ -263,6 +277,10 @@ def _requirements(result):
         if _normalize(room["name"]) in ("cuisine ouverte", "open kitchen", "open-plan kitchen"):
             if not any(r.kind == "open_to" for r in rules):
                 append(room["name"], [_rule("open_to", "kitchen", "living")])
+        if re.fullmatch(r"cuisine (?:fermee|separee|independante)|(?:closed|enclosed|separate) kitchen",
+                        _normalize(room["name"])):
+            if not any(r.kind == "separate" and r.subject == "kitchen" for r in rules):
+                append(room["name"], [_rule("separate","kitchen")])
     return rules
 
 

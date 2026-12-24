@@ -17,9 +17,11 @@ import re
 from threading import BoundedSemaphore
 
 import architecture_brief
+import side_entry
+from furnishing import improve
 from plan_geometry import apartment, reflect
 from plan_quality import audit
-from plan_solver import expand, layouts
+from plan_solver import expand, layouts, rejection
 import studio_plan
 
 _WORKERS = BoundedSemaphore(1)
@@ -52,7 +54,10 @@ def checked_requirements(plan, rules, lang):
         if not ok:
             errors.append(dict(id=rule["id"], severity="critical" if rule["mandatory"] else "warning",
                                location=rule["source"], message=checks[-1]["message"] if rule["kind"] == "style" else
-                               tr("Contrainte non satisfaite.", "Constraint not met."),
+                               tr("Aucune ouverture vérifiée sur la façade demandée." if rule["kind"]=="orientation" else
+                                  "La liaison ou l’ouverture demandée n’est pas vérifiée.",
+                                  "No verified opening on the requested façade." if rule["kind"]=="orientation" else
+                                  "The requested connection or opening was not verified."),
                                suggestion=tr("Revoir les choix esthétiques avec l’architecte.", "Review aesthetics with the architect.")
                                if rule["kind"] == "style" else
                                tr("Revoir la disposition ou l’orientation demandée.", "Review layout or orientation.")))
@@ -117,7 +122,12 @@ def _candidates(rows, rooms, env, size, south, lang):
             yield reflect(studio_plan.generate(rooms, env, lang, detailed=True), mirror, south)
         return
     for sol in layouts(rows, size):
-        yield reflect(apartment(rows, env, size, sol), False, south)
+        try:
+            drawing = apartment(rows, env, size, sol)
+        except ValueError:
+            # A disconnected residual area disqualifies this placement only.
+            continue
+        yield reflect(drawing, False, south)
 
 
 def _rank(plan, tr):
@@ -140,7 +150,38 @@ def _explore(rows, rooms, env, size, south, lang, balanced):
                 yield reflect(deepcopy(plan), True, False)
 
 
-def evaluate(text, rooms, envelope, lang="fr", *, balanced=False):
+def _oriented(rows, rooms, env, size, south, lang, balanced, lateral):
+    if not lateral or studio_plan.eligible(rooms, env):
+        yield from _explore(rows, rooms, env, size, south, lang, balanced)
+        return
+    east = lateral == "east"
+    # First preserve the daylight exposures, then examine a perpendicular layout.
+    base = _candidates(rows, rooms, env, size, False, lang)
+    yield from side_entry.transverse(islice(base, MAX_TRIALS), east, south)
+    rotated = dict(env, width=env["depth"], depth=env["width"])
+    dims = [size[1], size[0], *size[2:]]
+    for drawing in _explore(rows, rooms, rotated, dims, not east, lang, balanced):
+        yield side_entry.transpose(drawing)
+
+
+def _resize_options(size, net):
+    """Nearest alternative shapes given actual partition take-up, never silently applied."""
+    w, h, a, t, _ = size
+    inner_w, inner_h = w-2*a, h-2*a
+    # Exploratory sizes only. Every suggestion is regenerated and audited.
+    budget = net*1.035
+    seen = {(w,h)}
+    def grid(v):
+        return 50*round(v/50)
+    choices = [(w, grid(budget/inner_w)+2*a), (grid(budget/inner_h)+2*a,h),
+               (grid((budget*1.35)**.5)+2*a,grid((budget/1.35)**.5)+2*a)]
+    for x,y in choices:
+        if (x,y) not in seen and min(x,y)>=3000 and max(x,y)<=30000:
+            seen.add((x,y))
+            yield x/1000,y/1000
+
+
+def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True):
     """Return the public, drawing-free assessment and internal verified models."""
     def tr(fr, en):
         return fr if lang == "fr" else en
@@ -209,33 +250,69 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False):
     rows = expand(rooms)
     total = sum(r["target"] for r in rows)
     inner = (W-2*a)*(H-2*a)
+    def layout_refusal(details):
+        # Called outside the solver semaphore. A verified alternative only
+        # returns dimensions, never a drawing, approval token or variant.
+        if _suggest and 1 <= len(rows) <= 11 and total > 0:
+            for width, depth in _resize_options(size, total):
+                alt = dict(env, width=width, depth=depth)
+                result, drawings = evaluate(text, rooms, alt, lang, balanced=balanced, _suggest=False)
+                if result["feasible"] and drawings:
+                    dims = f"{width:g} × {depth:g} m"
+                    details[0]["adjustment"] = dict(width=width, depth=depth)
+                    details[0]["suggestion"] = tr(
+                        f"Une esquisse a passé les contrôles avec une enveloppe de {dims.replace('.', ',')}. "
+                        "Si le terrain le permet, changer les deux dimensions dans le formulaire et relancer le contrôle.",
+                        f"A {dims} footprint passed sketch checks. If the site allows, enter these dimensions and check again.")
+                    break
+        return reject(details)
+
     if 95*total > inner*100:
-        return reject([issue("CAPACITY", tr(f"Il reste {inner/1e6:.2f} m² avant cloisons pour un minimum de {total*.95/1e6:.2f} m².",
+        return layout_refusal([issue("CAPACITY", tr(f"Il reste {inner/1e6:.2f} m² avant cloisons pour un minimum de {total*.95/1e6:.2f} m².",
                                                f"Only {inner/1e6:.2f} m² before partitions for a minimum of {total*.95/1e6:.2f} m²."),
                              tr("Augmenter l’enveloppe ou réduire le programme en réservant les cloisons.",
                                 "Enlarge the footprint or reduce areas allowing for partitions."))])
     counts = Counter(r["role"] for r in rows)
-    supported = (1 <= counts["bedroom"] <= 4 and counts["wc"] <= 1 and
-                 all(counts[r] == 1 for r in ("entry", "living", "corridor", "bath", "kitchen"))
+    kitchen = next((r for r in rows if r["role"] == "kitchen"), None)
+    if kitchen and any(r["subject"] == "kitchen" and r["kind"] == "separate" for r in rules):
+        kitchen["closed"] = True
+    if kitchen and kitchen.get("closed") and any(r["subject"] == "kitchen" and r["kind"] == "open_to"
+                                                and r["mandatory"] for r in rules):
+        return reject([issue("KITCHEN_CONFLICT",
+                             tr("La cuisine est demandée ouverte et fermée.", "Both an open and a closed kitchen are required."),
+                             tr("Choisir une seule liaison au séjour.", "Choose a single kitchen connection."))])
+    supported = (1 <= counts["bedroom"] <= 4 and counts["wc"] <= 1
+                 and 1 <= counts["bath"] <= 2 and counts["office"] <= 1 and
+                 all(counts[r] == 1 for r in ("entry", "living", "corridor", "kitchen"))
                  and not counts["other"])
     if (not supported and not studio_plan.eligible(rooms, env)) or any(
             re.search(r"\b(?:fermee|closed|separee|enclosed|separate)\b", studio_plan.folded(r["name"]))
-            for r in rows if r["role"] != "wc"):
+            for r in rows if r["role"] not in (("wc", "kitchen") if supported else ("wc",))):
         names = [r["name"] for r in rows if r["role"] == "other"]
-        return reject([issue("TYPOLOGY", tr("Distribution non prise en charge.", "Unsupported layout."),
-                             tr("Prévoir entrée, séjour, cuisine ouverte, salle d’eau et, pour 1 à 4 chambres, un dégagement.",
-                                "Use entry, living, open kitchen and bathroom. Add a corridor for 1–4 bedrooms."),
-                             ", ".join(names) or here)])
+        expected = {"entry":("entrée",1,1), "living":("séjour",1,1), "kitchen":("cuisine",1,1),
+                    "corridor":("dégagement",1,1), "bath":("salle d’eau",1,2), "bedroom":("chambre",1,4),
+                    "office":("bureau",0,1), "wc":("WC",0,1)}
+        details = [f"{tr(fr, k)} ({counts[k]})" for k,(fr,low,high) in expected.items()
+                   if not low <= counts[k] <= high]
+        reason = ", ".join(names+details) or tr("séparation non gérée", "unsupported separation")
+        return reject([issue("TYPOLOGY", tr(f"Composition à revoir pour {reason}.", f"Check the programme for {reason}."),
+                             tr("Prévoir une entrée, un séjour, une cuisine, un dégagement, 1 à 4 chambres, "
+                                "1 ou 2 salles d’eau, au plus un bureau et un WC séparé.",
+                                "Use one entrance, living room, kitchen and corridor, one to four bedrooms, "
+                                "one or two bathrooms and at most one office and one WC."), reason)])
     unknown = [r for r in rules if r["kind"] == "review" and r["mandatory"]]
     if unknown:
-        return reject([issue(r["id"], tr("Consigne non vérifiable.", "Cannot verify this instruction."),
-                             tr("Préciser ou reformuler la contrainte.", "Clarify or rephrase the constraint."),
+        return reject([issue(r["id"], tr("Consigne non reconnue dans cette formulation.", "Unrecognised instruction."),
+                             tr("Séparer les exigences et indiquer une pièce et une relation par ligne, par exemple « Séjour au sud ».",
+                                "Separate the requirements, one room and one relation per line, for example ‘Living room facing south’."),
                              r["source"]) for r in unknown])
     orientations = [r for r in rules if r["kind"] == "orientation"
                     and r["subject"] in ("entry", "living", "large_window")]
     required = [r for r in orientations if r["mandatory"]]
     south = any((r["subject"], r["direction"]) in {
         ("entry", "south"), ("living", "north"), ("large_window", "north")} for r in required or orientations)
+    lateral = next((r["direction"] for r in required or orientations if r["subject"] == "entry"
+                    and r["direction"] in ("east","west")), None)
     failed, seen = [], set()
     default = issue("LAYOUT", tr("Aucune distribution vérifiée dans les familles explorées.",
                                   "No verified layout within the explored families."),
@@ -243,13 +320,15 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False):
                        "Review dimensions, corridor shape and room areas."))
     with _WORKERS:
         try:
-            for plan in islice(_explore(rows, rooms, env, size, south, lang, balanced), MAX_TRIALS):
+            for plan in islice(_oriented(rows, rooms, env, size, south, lang, balanced, lateral), MAX_TRIALS):
                 signature = digest([(c["number"], c["polygon"]) for c in plan["cells"]])
                 if signature in seen:
                     break
                 seen.add(signature)
                 report["attempts"] += 1
                 plan.update(kind="architecture", version="2.8", engine_version="2.9")
+                if supported:
+                    improve(plan)
                 errors, checks = checked_requirements(plan, rules, lang)
                 if any(i["severity"] == "critical" for i in errors):
                     failed.append(errors)
@@ -264,7 +343,13 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False):
                 default["message"] = str(exc)
     report["corrections"] = min(len(failed), max(0, report["attempts"]-1))
     if not plans:
-        return reject(min(failed, key=len) if failed else [default])
+        if not failed and supported:
+            default["message"],default["suggestion"] = rejection(rows,size,lang)
+            if lateral:
+                default["message"] += tr(" Aucun accès latéral vérifié.", " No verified side entrance.")
+        if failed:
+            return reject(min(failed, key=len))
+        return layout_refusal([default])
     if balanced:
         plans = shortlist(plans)
     else:

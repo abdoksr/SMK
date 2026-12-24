@@ -127,8 +127,8 @@ def apartment(rows, envelope, size, sol):
         dims.append((0, hinge, hinge+clear, base+direction*165, base))
         return right
 
-    def slide_wc(i, left, y):
-        # Only when the panel fits within this WC's own return. Keep the
+    def sliding_door(i, left, y):
+        # Only when the panel fits within this bay’s own return. Keep the
         # marker inside the bay so mirrored plans and saved DXFs agree.
         lo, hi = left+50, left+50+door
         track, mid = y+t//2, (lo+hi)//2
@@ -150,9 +150,10 @@ def apartment(rows, envelope, size, sol):
             y, u = (edge, edge+depth) if north else (edge-depth, edge)
             space(i, lft, y, x, u)
             base = U-t if north else D
-            first = lft+min(125, (width-door-100)//2)
-            if cells[i]["role"] == "wc" and x-first >= 2*door+150:
-                end = slide_wc(i, first, base)
+            first = max(R-sol["cw"], lft+min(125, (width-door-100)//2))
+            shallow_bath = cells[i]["role"] == "bath" and depth < door+1550
+            if (cells[i]["role"] == "wc" or shallow_bath) and x-first >= 2*door+150:
+                end = sliding_door(i, first, base)
             else:
                 end = hinged(i, corridor, first, base, 1 if north else -1, door)
             g["partitions"].extend([rect(lft-t, y, lft, u), rect(lft-t, base, first, base+t),
@@ -167,30 +168,64 @@ def apartment(rows, envelope, size, sol):
                 item(i, "bed", x-1900, by, x, by+1400)
                 fy = y if north else u-565
                 item(i, "wardrobe", x-1250, fy, x, fy+565)
+            elif role == "office":
+                centre = x-min(820, width//2)
+                window(i, centre, min(1350, width-350), north)
+                dy, cy = (u-650, u-1250) if north else (y, y+750)
+                item(i, "desk", centre-700, dy, centre+700, dy+650)
+                item(i, "chair", centre-225, cy, centre+225, cy+500)
             elif role == "bath":
                 sy = u-850 if north else y
                 item(i, "shower", x-850, sy, x, sy+850, True)
                 # Reserve a pier beside the tray, even after a reflection.
                 span = min(700, width-850-300-100)
-                if span >= 350 and u-y >= door+1550:
+                if span >= 350 and (u-y >= door+1550 or cells[i].get("toilet")):
                     window(i, lft+100+span//2, span, north)
+                elif u-y < door+1550 and width >= 2190:
+                    # On a shallow bay the basin sits on the façade. Use only
+                    # the unoccupied pier between it and the shower tray.
+                    opening_width = min(700, width-850-300-690)
+                    window(i, lft+690+opening_width//2, opening_width, north)
                 # Fix the basin to the side wall beyond the shower so its user
                 # faces a usable floor strip instead of a narrow gap.
-                if u-y >= door+1550:
+                if cells[i].get("toilet"):
+                    # Keep the basin on the door-side return and the WC on
+                    # the façade, away from the shower and its 300 mm pier.
+                    ty = u-655 if north else y
+                    item(i, "toilet", lft+225, ty, lft+615, ty+655, True)
+                    by = y+50 if north else u-600
+                    item(i, "basin", x-430, by, x, by+550, True)
+                elif u-y >= door+1550:
                     by = u-1550 if north else y+1000
                     item(i, "basin", lft, by, lft+430, by+550, True)
                 else:
                     by = u-430 if north else y
                     item(i, "basin", lft+40, by, lft+590, by+430, True)
             else:
-                item(i, "toilet", (x+lft)//2-195, y, (x+lft)//2+195, y+655, True)
+                ty = u-655 if north else y
+                if (north or y == a) and width >= 1030:
+                    side = min(500, width-730)
+                    window(i, x-80-side//2, side, north)
+                    centre = lft+410
+                else:
+                    centre = (x+lft)//2
+                item(i, "toilet", centre-195, ty, centre+195, ty+655, True)
             x = lft-t
 
     K = a+sol["kw"]
     L = N-sol["day"]
     space(kitchen, a, L, K, N)
-    space(entry, K, L, K+sol["ew"], N)
-    hinged(entry, 0, K+100, N, -1, plan["entrance"])
+    start = K
+    if cells[kitchen].get("closed"):
+        # The two returns and the door threshold consume real floor area.
+        # Both are included in the width solver before this drawing is made.
+        start += t
+        first = K-door-225
+        last = hinged(kitchen, living, first, L-t, 1, door)
+        g["partitions"].extend([rect(K, L, start, N), rect(a, L-t, first, L),
+                                rect(last, L-t, start, L)])
+    space(entry, start, N-sol.get("entry_depth", sol["day"]), start+sol["ew"], N)
+    hinged(entry, 0, start+100, N, -1, plan["entrance"])
     window(kitchen, a+sol["kw"]//2, 1100, True)
     item(kitchen, "counter", a, N-600, K, N)
     item(kitchen, "counter", a, L+100, a+600, N-600)
