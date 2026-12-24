@@ -1,7 +1,10 @@
+# Only the server executable is needed for short-lived, loopback-only restore drills.
+FROM mongo:7.0-jammy AS verification
 FROM python:3.12-slim-bookworm
+COPY --from=verification /usr/bin/mongod /usr/local/bin/mongod
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation2 fonts-dejavu-core fonts-noto-core \
-    && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 smk
+RUN apt-get update && apt-get install -y --no-install-recommends libcurl4 libssl3 libreoffice-writer fonts-liberation2 fonts-dejavu-core fonts-noto-core \
+    && mongod --version && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 smk
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

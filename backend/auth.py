@@ -1,13 +1,11 @@
 import os
 import studio_security as security
-from starlette.concurrency import run_in_threadpool
+import account_security as accounts
 import bcrypt
 from datetime import datetime, timezone
-from bson import ObjectId
-from fastapi import APIRouter, Request, Response, HTTPException, Depends
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Request, Response, Depends
 
-from db import db, serialize
+from db import db
 
 
 
@@ -28,32 +26,18 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 async def get_current_user(request: Request) -> dict:
-    uid = await security.identity(db, request, "finance", get_jwt_secret())
-    user = await db.users.find_one({"_id": ObjectId(uid)}, {"password_hash": 0})
-    security.role(user, "finance", request.method)
-    return serialize(user)
-
-
-class LoginInput(BaseModel):
-    email: EmailStr
-    password: str
+    user = await accounts.subject(db, "finance", get_jwt_secret(), request)
+    return accounts.public(user, "finance")
 
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+auth_router.include_router(accounts.routes("finance", lambda: db, get_jwt_secret))
 
 
 @auth_router.post("/login")
-async def login(payload: LoginInput, request: Request):
-    email = payload.email.lower().strip()
-    await security.throttle(db, email, request)
-    user = await db.users.find_one({"email": email})
-    if not user or len(payload.password.encode()) > 72 or not await run_in_threadpool(verify_password, payload.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect")
-    security.role(user, "finance", "GET")
-    token = await security.issue(db, str(user["_id"]), "finance", get_jwt_secret())
-    out = serialize(user)
-    out.pop("password_hash", None)
-    return {"user": out, "access_token": token}
+async def login(payload: accounts.Login, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await accounts.login(db, "finance", get_jwt_secret(), payload, request)
 
 
 @auth_router.post("/logout")
@@ -83,9 +67,9 @@ async def seed_admin():
             "role": "admin",
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
-    elif not verify_password(admin_password, existing["password_hash"]):
+    elif not existing.get("password_managed") and not verify_password(admin_password, existing["password_hash"]):
         await db.users.update_one(
-            {"email": admin_email},
+            {"_id": existing["_id"], "password_hash": existing["password_hash"], "password_managed": {"$ne": True}},
             {"$set": {"password_hash": hash_password(admin_password)}},
         )
         await db.auth_sessions.delete_many({"uid": str(existing["_id"])})

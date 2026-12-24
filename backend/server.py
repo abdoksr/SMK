@@ -5,7 +5,12 @@ import os
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
+import asyncio
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
+import studio_jobs
 from starlette.middleware.cors import CORSMiddleware
 import logging
 from studio_security import validate_config, check_primary_accounts
@@ -22,6 +27,7 @@ from config import COMPANY_NAME, COMPANY_SUBTITLE
 
 # --- Organisation module (routes at /api/org/..., separate login, separate database) ---
 from org_routes import org_router, init_org
+from studio_ops import router as studio_router
 
 app = FastAPI(title=f"{COMPANY_NAME} - {COMPANY_SUBTITLE}")
 
@@ -32,6 +38,16 @@ app.include_router(analytics_router)  # /api/dashboard, /api/tresorerie, ...
 
 # Organisation (architecte) endpoints — fully separate URL space, own login, own database
 app.include_router(org_router)       # /api/org/*
+app.include_router(studio_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    # Never echo passwords, time-based codes or recovery codes in validation errors.
+    if request.url.path.startswith(("/api/auth/", "/api/org/auth/")):
+        return JSONResponse({"detail": "Vérifiez les champs de connexion et de sécurité."}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
 
 # One or several frontend origins can hit this backend (e.g. finance.smk.ma and org.smk.ma,
 # or a single combined frontend serving both /finance and /org routes)
@@ -61,6 +77,18 @@ async def startup():
     if os.getenv("SMK_PREVIEW_PROBE"):
         from preview_check import run
         await run(app)
+    if studio_jobs.enabled():
+        from preview_check import selected
+        app.state.stop_jobs = asyncio.Event()
+        app.state.jobs = asyncio.create_task(studio_jobs.watch(
+            app.state.stop_jobs, client[os.environ["DB_NAME_ORG"]], client[os.environ["DB_NAME"]], selected()))
+
+
+@app.on_event("shutdown")
+async def stop_jobs():
+    if hasattr(app.state, "jobs"):
+        app.state.stop_jobs.set()
+        await app.state.jobs
 
 
 @app.get("/api/")

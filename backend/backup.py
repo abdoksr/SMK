@@ -8,7 +8,12 @@ from bson import BSON
 from cryptography.fernet import Fernet
 from pymongo import MongoClient
 
-TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards", "mail_leases", "contract_writers"}
+TRANSIENT = {"auth_sessions", "login_attempts", "drive_states", "billing_guards", "mail_leases",
+             "contract_writers", "mfa_enrollments", "smk_jobs", "smk_notifications", "smk_vault"}
+
+
+class ArchiveTooLarge(RuntimeError):
+    """Refuse even a partial upload if the full encrypted snapshot will not fit."""
 
 
 def inventory(sources):
@@ -16,7 +21,7 @@ def inventory(sources):
     for portal in ("finance", "org"):
         db = sources[portal]
         for name in sorted(db.list_collection_names()):
-            if name in TRANSIENT or name.startswith("system."):
+            if name in TRANSIENT or name.startswith(("system.", "smk_vault.")):
                 continue
             coll = db[name]
             indexes = [dict(i) for i in coll.list_indexes() if i["name"] != "_id_"]
@@ -37,7 +42,7 @@ def records(sources, session=None):
         raise RuntimeError("Collections or indexes changed during snapshot")
 
 
-def save(sources, path, key, *, session=None):
+def save(sources, path, key, *, session=None, max_bytes=None):
     cipher = Fernet(key)
     archive = uuid4().hex
     count = 0
@@ -47,7 +52,11 @@ def save(sources, path, key, *, session=None):
         with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
             def emit(record):
                 frame = dict(archive=archive, number=count, version=1, record=record)
-                stream.write(cipher.encrypt(BSON.encode(frame)) + b"\n")
+                encrypted = cipher.encrypt(BSON.encode(frame))
+                if max_bytes is not None and stream.tell() + len(encrypted) + 1 > max_bytes:
+                    raise ArchiveTooLarge("Archive exceeds remaining storage")
+                stream.write(encrypted)
+                stream.write(b"\n")
             for record in records(sources, session=session):
                 emit(record)
                 count += 1

@@ -8,7 +8,7 @@ export function uploadsPath(projectId) {
 
 // Keep at most one block in memory during the preflight pass. The digest binds
 // a resumed transfer to the entire file, including bytes already sent to Drive.
-function readBlock(blob, signal) {
+export function readBlock(blob, signal) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     const abort = () => reader.abort();

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import StudioStatus from "@/org/components/StudioStatus";
 import Today from "@/org/components/Today";
 import ProjectActions from "@/org/components/ProjectActions";
 import Direction from "@/org/components/Direction";
@@ -52,6 +53,7 @@ export default function Dashboard() {
       </div>
 
       <Today />
+      {user?.role === "direction" && <StudioStatus />}
       {project && <section className="mb-6">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <label htmlFor="quick-project" className="text-sm font-medium" style={{ color: "var(--ink)" }}>

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Sheet, SheetTrigger, SheetContent, SheetTitle } from "@/shared/components/ui/sheet";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard, Users, FolderKanban, FileText, ReceiptText, Wallet,
+  ShieldCheck, LayoutDashboard, Users, FolderKanban, FileText, ReceiptText, Wallet,
   CreditCard, TrendingUp, BookOpenCheck, Landmark, Package, Scale,
   CalendarRange, FileBarChart, LogOut, ArrowLeft, Menu,
 } from "lucide-react";
@@ -85,6 +85,7 @@ export function Layout({ children }) {
         </nav>
         <div className="border-t border-white/10 px-3 py-4">
           <div className="mb-2 px-3 text-xs text-white/60 truncate">{user?.email}</div>
+          {renderLink({ to: "/security", label: "Sécurité du compte", icon: ShieldCheck, testid: "security" }, close)}
           <a href="/" data-testid="switch-space-btn"
             className="flex w-full items-center rounded-md px-3 py-2.5 text-sm text-white/80 transition-all hover:bg-white/10 hover:text-white">
             <ArrowLeft className="mr-2 h-4 w-4" /> Changer d'espace

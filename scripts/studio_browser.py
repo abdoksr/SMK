@@ -26,6 +26,9 @@ from playwright.sync_api import sync_playwright, expect
 from finance_expenses_browser import exercise_expenses
 from site_browser import exercise_site_mobile
 from contracts_browser import exercise_contract_preview
+from cryptography.fernet import Fernet
+from security_browser import exercise_security
+from drive_browser import exercise_drive
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = "http://127.0.0.1:3121"
@@ -191,7 +194,11 @@ def exercise(page, org_pw, finance_pw, team_pw):
     print("OK · mobile 390px, My day, mission, isolated collaborator, persisted status and project privacy", flush=True)
     page.goto(WEB + "/org/dashboard")
     find("quick-project").wait_for()
+    find("studio-status-open").click()
+    expect(find("studio-status")).to_contain_text("Aucun e-mail envoyé")
+    expect(find("studio-status")).to_contain_text("Gabarit à fournir")
     screenshot("dashboard")
+    find("studio-status-open").click()
     page.goto(project)
     find("tab-contracts").click()
     find("edit-contract-data").click()
@@ -201,6 +208,16 @@ def exercise(page, org_pw, finance_pw, team_pw):
     find("save-project").click()
     expect(find("merge-value-honoraires").first).to_have_text("5000.00")
     screenshot("contract")
+    find("layout-test").click()
+    expect(find("layout-notice")).to_contain_text("sans clauses", timeout=20000)
+    expect(find("confirm-contract")).to_have_count(0)
+    layout = Document(BytesIO(download(find("contract-preview-docx"))))
+    assert len(layout.tables[0].rows) == 10
+    sample_pdf = download(find("contract-preview-pdf"))
+    text = subprocess.check_output(["pdftotext", "-", "-"], input=sample_pdf).decode()
+    assert "SANS VALEUR CONTRACTUELLE" in text and "[honoraires]" in text and "5000" not in text
+    find("cancel-contract-preview").click()
+    print("OK · sample Word table and PDF without project values or confirmation", flush=True)
     doc, buf = Document(), BytesIO()
     tags = ["client", "adresse_client", "titre_foncier", "superficie_terrain", "superficie_projet", "honoraires"]
     doc.add_paragraph("EXERCICE FICTIF " + " | ".join("{{" + tag + "}}" for tag in tags))
@@ -228,6 +245,7 @@ def exercise(page, org_pw, finance_pw, team_pw):
     for name in ("admin", "contracts", "aps", "authorization", "3d", "execution", "site"):
         find("folder-" + name).wait_for()
     screenshot("folders")
+    exercise_drive(page)
     find("folder-aps").click()
     find("new-document-btn").click()
     find("document-title-input").fill("Plan APS")
@@ -429,6 +447,7 @@ def exercise(page, org_pw, finance_pw, team_pw):
     expect(find("factures-row")).to_contain_text("Phase fictive")
     assert download(find("factures-pdf-btn")).startswith(b"%PDF-")
     print("OK · mobile phase forecast, explicit confirmation, linked invoice and PDF", flush=True)
+    exercise_security(page, WEB, EMAIL, org_pw, finance_pw)
     assert not errors, errors
     print("OK · billing client, quote, invoice, payment, expense, category, monthly PDF", flush=True)
 
@@ -440,7 +459,7 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", 3121), partial(Pages, directory=str(build)))
         Thread(target=server.serve_forever, daemon=True).start()
         env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG") if k in os.environ}
-        env.update(MONGO_URL="mongodb://127.0.0.1:27323", FRONTEND_URL=WEB, DB_NAME="fiction_fin", DB_NAME_ORG="fiction_org",
+        env.update(SMK_MFA_KEY=Fernet.generate_key().decode(), SMK_MAIL_MODE="preview", MONGO_URL="mongodb://127.0.0.1:27323", FRONTEND_URL=WEB, DB_NAME="fiction_fin", DB_NAME_ORG="fiction_org",
                    PYTHON_DOTENV_DISABLED="1", SMK_KHAOULA_USER_ID="", FOUNDER_EMAIL=EMAIL, ADMIN_EMAIL=EMAIL, SMK_PROTECT_EXISTING_ACCOUNTS="true")
         for key in ("FOUNDER_PASSWORD", "ADMIN_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG"):
             env[key] = secrets.token_urlsafe(36)

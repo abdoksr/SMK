@@ -45,20 +45,20 @@ async def check_primary_accounts(finance, org):
             if await db.users.find_one({}, {"_id": 1}):
                 raise RuntimeError("Check existing account for " + prefix + "_EMAIL")
             continue
-        if not bcrypt.checkpw(os.environ[prefix + "_PASSWORD"].encode(), primary["password_hash"].encode()):
+        if not bcrypt.checkpw(os.environ[prefix + "_PASSWORD"].encode(), primary.get("bootstrap_guard", primary["password_hash"]).encode()):
             raise RuntimeError("Existing account protected. Check " + prefix + "_PASSWORD")
 
 
 async def indexes(db):
-    for name in ("auth_sessions", "login_attempts"):
+    for name in ("auth_sessions", "login_attempts", "mfa_enrollments"):
         await db[name].create_index("expires", expireAfterSeconds=0)
 
 
-async def throttle(db, email, request):
+async def throttle(db, email, request, *, scope="login"):
     now = datetime.now(timezone.utc)
     bucket = int(now.timestamp()) // 300
     ip = request.client.host if request.client else "unknown"
-    for prefix, subject, limit in (("login", email, 10), ("source", ip, 100)):
+    for prefix, subject, limit in ((scope, email, 10), ("source", ip, 100)):
         key = hashlib.sha256(f"{prefix}:{subject}:{bucket}".encode()).hexdigest()
         attempt = await db.login_attempts.find_one_and_update(
             {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"expires": now+timedelta(minutes=10)}},
@@ -82,10 +82,10 @@ def role(user, portal, method):
     user["role"] = name
 
 
-async def issue(db, uid, portal, secret):
+async def issue(db, uid, portal, secret, *, epoch=None):
     expires = datetime.now(timezone.utc) + timedelta(hours=12)
     sid = secrets.token_urlsafe(32)
-    await db.auth_sessions.insert_one({"_id": sid, "uid": uid, "expires": expires})
+    await db.auth_sessions.insert_one({"_id": sid, "uid": uid, "expires": expires, "epoch": epoch})
     return jwt.encode(dict(sub=uid, jti=sid, aud=portal, exp=expires), secret, algorithm="HS256")
 
 
@@ -99,7 +99,9 @@ async def identity(db, request, portal, secret):
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Session expirée ou invalide")
     session = {"_id": claims["jti"], "uid": claims["sub"]}
-    if not await db.auth_sessions.find_one(session):
+    record = await db.auth_sessions.find_one({**session, "expires": {"$gt": datetime.now(timezone.utc)}})
+    if not record:
         raise HTTPException(401, "Session fermée")
+    request.state.epoch = record.get("epoch")
     request.state.session = session
     return claims["sub"]

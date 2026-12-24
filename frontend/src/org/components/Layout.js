@@ -5,7 +5,7 @@ import { useLang } from "@/org/context/LangContext";
 import { useTheme } from "@/org/context/ThemeContext";
 import { useAuth } from "@/org/context/AuthContext";
 import {
-  LayoutDashboard, FolderKanban, CheckSquare, CalendarRange,
+  ShieldCheck, LayoutDashboard, FolderKanban, CheckSquare, CalendarRange,
   FileText, Users, HardHat, StickyNote, FileSignature, CalendarClock, Gavel,
   Sun, Moon, LogOut, Languages, Menu, X, ArrowLeft,
 } from "lucide-react";
@@ -94,6 +94,12 @@ export function Layout({ children }) {
             <p className="truncate text-[11px]" style={{ color: "var(--ink-muted)" }}>{user?.email}</p>
           </div>
         </div>
+        <NavLink to="/security" data-testid="nav-security" onClick={() => setOpen(false)}
+          style={({ isActive }) => ({ color: isActive ? "var(--org-accent)" : "var(--ink)" })}
+          className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-[var(--bg)]">
+          <ShieldCheck size={16} strokeWidth={1.75} />
+          {lang === "fr" ? "Sécurité du compte" : "Account security"}
+        </NavLink>
         <button
           data-testid="logout-btn"
           onClick={logout}

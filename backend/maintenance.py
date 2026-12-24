@@ -1,5 +1,6 @@
 """Off-host scheduled backups. No HTTP endpoint, no persistent restore server."""
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import secrets
 import socket
@@ -14,7 +15,7 @@ from pymongo.errors import ServerSelectionTimeoutError
 import backup
 
 
-def capture(client, names, path, key):
+def capture(client, names, path, key, *, max_bytes=None):
     """Both portals must belong to one snapshot-capable deployment."""
     if len(set(names.values())) != 2 or set(names) != {"finance", "org"}:
         raise ValueError("Two distinct sources required")
@@ -25,19 +26,23 @@ def capture(client, names, path, key):
     if not (hello.get("setName") or hello.get("msg") == "isdbgrid"):
         raise ValueError("Online backups require replica snapshots")
     with client.start_session(snapshot=True) as session:
-        backup.save(sources, path, key, session=session)
+        backup.save(sources, path, key, session=session, max_bytes=max_bytes)
 
 
-def rehearse(path, key):
-    """Verify every restored document on an authenticated, disposable local MongoDB."""
+@contextmanager
+def isolated_mongo():
+    """Yield a local authenticated (PyMongo client, URI) pair. Never log the URI."""
     with TemporaryDirectory(prefix="smk-verify-") as tmp:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         cmd = [os.environ.get("MONGOD", "mongod"), "--dbpath", tmp, "--auth", "--port", str(port),
                "--bind_ip", "127.0.0.1", "--nounixsocket", "--wiredTigerCacheSizeGB", "0.25",
+               "--setParameter", "diagnosticDataCollectionEnabled=false",
                "--logpath", str(Path(tmp) / "mongo.log")]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The local verifier never needs the source URI, backup key or web secrets.
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env={"PATH": os.environ["PATH"], "HOME": tmp, "LANG": "C.UTF-8"})
         try:
             uri = f"mongodb://127.0.0.1:{port}/?directConnection=true"
             pwd = secrets.token_urlsafe(48)
@@ -56,16 +61,12 @@ def rehearse(path, key):
                     break
                 else:
                     raise RuntimeError("Test server unavailable")
-            with MongoClient(uri, username="verification", password=pwd, serverSelectionTimeoutMS=4000) as target:
+            # token_urlsafe produces only unreserved URI characters.
+            auth_uri = f"mongodb://verification:{pwd}@127.0.0.1:{port}/?directConnection=true&authSource=admin"
+            with MongoClient(auth_uri, serverSelectionTimeoutMS=4000) as target:
                 if target.admin.command("serverStatus")["pid"] != proc.pid:
                     raise RuntimeError("Unexpected restore destination")
-                targets = {k: target["verify_" + k] for k in ("finance", "org")}
-                count = backup.restore(targets, path, key)
-                with path.open("rb") as stream:
-                    collections = [item for _, item in backup.read(stream, Fernet(key)) if item["kind"] == "collection"]
-                if backup.inventory(targets) != collections:
-                    raise ValueError("Restored indexes differ")
-                return count
+                yield target, auth_uri
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -74,6 +75,18 @@ def rehearse(path, key):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+
+def rehearse(path, key):
+    """Verify every restored document on an authenticated, disposable local MongoDB."""
+    with isolated_mongo() as (target, _):
+        targets = {k: target["verify_" + k] for k in ("finance", "org")}
+        count = backup.restore(targets, path, key)
+        with path.open("rb") as stream:
+            collections = [item for _, item in backup.read(stream, Fernet(key)) if item["kind"] == "collection"]
+        if backup.inventory(targets) != collections:
+            raise ValueError("Restored indexes differ")
+        return count
 
 
 def cycle():

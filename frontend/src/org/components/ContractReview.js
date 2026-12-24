@@ -20,7 +20,7 @@ function PreviewFiles({ preview, tr }) {
     <div className="flex flex-wrap items-center gap-4">
       {Object.entries(files).map(([fmt, url]) =>
         <a className="inline-flex items-center gap-1 py-2 font-medium underline"
-          data-testid={"contract-preview-" + fmt} key={fmt} href={url} download={"SMK-APERCU-V" + preview.version + "." + fmt}>
+          data-testid={"contract-preview-" + fmt} key={fmt} href={url} download={(preview.layout ? "SMK-ESSAI" : "SMK-APERCU-V" + preview.version) + "." + fmt}>
           <Download size={15} />{tr("Aperçu", "Preview")} {fmt === "pdf" ? "PDF" : "Word"}
         </a>)}
     </div>
@@ -28,7 +28,7 @@ function PreviewFiles({ preview, tr }) {
       ? <iframe title={tr("Aperçu du contrat PDF", "Agreement PDF preview")} className="h-[55vh] w-full rounded-lg border"
           src={files.pdf} referrerPolicy="no-referrer" />
       : <p data-testid="contract-download-help" className="text-sm" style={{ color: "var(--ink-muted)" }}>
-          {tr("Sélectionnez « Aperçu PDF » puis ouvrez le fichier téléchargé pour vérifier la mise en page avant de confirmer.",
+          {preview.layout ? tr("Ouvrez l’aperçu PDF téléchargé pour vérifier le rendu.", "Open the downloaded PDF to check the layout.") : tr("Sélectionnez « Aperçu PDF » puis ouvrez le fichier téléchargé pour vérifier la mise en page avant de confirmer.",
             "Select “Preview PDF” and open the downloaded file to check the layout before confirming.")}
         </p>}
   </>;
@@ -48,7 +48,7 @@ export default function ContractReview({ preview, tr, onConfirm, onCancel, busy,
   const [accepted, accept] = useState(false);
   const [expired, expire] = useState(false);
   useEffect(() => {
-    if (!preview.ready) return;
+    if (!preview.ready || preview.layout) return;
     const timer = setTimeout(() => expire(true), Math.max(0, preview.expires * 1000 - Date.now()));
     return () => clearTimeout(timer);
   }, [preview]);
@@ -56,7 +56,10 @@ export default function ContractReview({ preview, tr, onConfirm, onCancel, busy,
   const version = "V" + preview.version;
   return <section className="space-y-3 rounded-lg border p-3" data-testid="contract-review"
     style={{ borderColor: "var(--org-border)" }}>
-    <h4 className="font-semibold">{tr("Vérification du gabarit", "Template review")} · {version}</h4>
+    <h4 className="font-semibold">{preview.layout ? tr("Essai de mise en page", "Layout test") : tr("Vérification du gabarit", "Template review") + " · " + version}</h4>
+    {preview.layout && <p data-testid="layout-notice">{preview.sample && tr("Exemple sans clauses. ", "Sample without clauses. ")}
+      {tr("Les balises sont remplacées par des libellés fictifs. Ce document n’a aucune valeur contractuelle.",
+          "Tags use placeholder text. This document has no contractual value.")}</p>}
     <p className="text-xs">{tr("Aucune version créée. Le gabarit du studio reste inchangé.",
       "No version created. The studio template is unchanged.")}</p>
     {!preview.ready && <div role="alert" data-testid="contract-diagnostics" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
@@ -72,7 +75,7 @@ export default function ContractReview({ preview, tr, onConfirm, onCancel, busy,
     {preview.ready && <>
       {children}
       <PreviewFiles preview={preview} tr={tr} />
-      {expired ? <p role="alert">{tr("Aperçu expiré. Préparez un nouvel aperçu.", "Preview expired. Prepare a new preview.")}</p> :
+      {preview.layout ? null : expired ? <p role="alert">{tr("Aperçu expiré. Préparez un nouvel aperçu.", "Preview expired. Prepare a new preview.")}</p> :
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1" data-testid="accept-contract" checked={accepted}
             onChange={e => accept(e.target.checked)} />
@@ -84,7 +87,7 @@ export default function ContractReview({ preview, tr, onConfirm, onCancel, busy,
         </label>}
     </>}
     <div className="flex flex-wrap gap-3">
-      {preview.ready && <PrimaryBtn testId="confirm-contract" disabled={!accepted || expired || busy} onClick={onConfirm}>
+      {preview.ready && !preview.layout && <PrimaryBtn testId="confirm-contract" disabled={!accepted || expired || busy} onClick={onConfirm}>
         {tr("Créer la version", "Create version")} {version}
       </PrimaryBtn>}
       <GhostBtn testId="cancel-contract-preview" onClick={onCancel}>{tr("Fermer sans enregistrer", "Close without saving")}</GhostBtn>

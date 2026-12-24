@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { AuthProvider, useAuth } from "@/finance/context/AuthContext";
 import { Toaster } from "@/shared/components/ui/sonner";
 import { Layout } from "@/finance/components/Layout";
+import AccountSecurity from "@/shared/components/AccountSecurity";
+import { api } from "@/finance/lib/api";
 import Login from "@/finance/pages/Login";
 import Dashboard from "@/finance/pages/Dashboard";
 import Clients from "@/finance/pages/Clients";
@@ -20,6 +22,11 @@ import CreancesDettes from "@/finance/pages/CreancesDettes";
 import Budget from "@/finance/pages/Budget";
 import Rapports from "@/finance/pages/Rapports";
 
+function Security() {
+  const { user } = useAuth();
+  return <AccountSecurity portal="finance" api={api} email={user.email} />;
+}
+
 function Protected({ children }) {
   const location = useLocation();
   const { user, loading } = useAuth();
@@ -33,6 +40,7 @@ function Protected({ children }) {
 function AppRoutes() {
   return (
     <Routes>
+      <Route path="/security" element={<Protected><Security /></Protected>} />
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<Protected><Dashboard /></Protected>} />
       <Route path="/clients" element={<Protected><Clients /></Protected>} />

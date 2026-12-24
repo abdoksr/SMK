@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+from cryptography.fernet import Fernet
 from pymongo import MongoClient
 import preview_check
 
@@ -29,19 +30,34 @@ class Preview(unittest.TestCase):
         prefix = "smk_check_test_" + uuid4().hex
         env = dict(DB_NAME=prefix+"_fin", DB_NAME_ORG=prefix+"_org", MONGO_URL=os.environ["SMK_TEST_MONGO_URL"],
                    FOUNDER_EMAIL="test@example.org", ADMIN_EMAIL="test@example.org", FRONTEND_URL="https://example.org",
-                   SMK_PROTECT_EXISTING_ACCOUNTS="true", PATH=os.environ["PATH"], PYTHON_DOTENV_DISABLED="1")
+                   SMK_PROTECT_EXISTING_ACCOUNTS="true", SMK_MAIL_MODE="preview",
+                   PATH=os.environ["PATH"], PYTHON_DOTENV_DISABLED="1")
         for name in ("DB_NAME", "DB_NAME_ORG"):
             self.addCleanup(client.drop_database, env[name])
         for name in ("ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG"):
             env[name] = secrets.token_urlsafe(36)
+        env["SMK_MFA_KEY"] = Fernet.generate_key().decode()
         # Avoid sharing any of the application's process-global Motor clients with other tests.
-        subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
-                       env=env, check=True, timeout=45)
+        result = subprocess.run([sys.executable, "-c", EXERCISE], cwd=Path(__file__).resolve().parents[1],
+                                env=env, timeout=60, capture_output=True, text=True)
+        logs = "\n".join(line for line in result.stderr.splitlines() if "SMK25" in line)
+        for hidden in ("FOUNDER_EMAIL", "ADMIN_PASSWORD", "FOUNDER_PASSWORD", "JWT_SECRET", "JWT_SECRET_ORG",
+                       "SMK_MFA_KEY", "MONGO_URL"):
+            self.assertTrue(env[hidden] not in logs, "Unexpected credential in diagnostic output")
+        self.assertEqual(result.returncode, 0, logs)
+        self.assertIn("security=both-portals isolation=ok studio=ok mail=preview", logs)
+        self.assertIn("layout=sample-only contract-write=none archive=verified drive=disabled folders=ok", logs)
+        self.assertIn("portals=ok roles=ok", logs)
+        if client.admin.command("hello").get("setName"):
+            self.assertIn("snapshot=verified", logs)
         self.assertEqual(client[env["DB_NAME_ORG"]].contracts.count_documents({}), 0)
         self.assertEqual(client[env["DB_NAME_ORG"]].contract_templates.count_documents({}), 0)
         self.assertEqual(client[env["DB_NAME_ORG"]].site_approvals.count_documents({}), 0)
+        for collection in ("drive_tokens", "drive_transfers", "contract_writers"):
+            self.assertEqual(client[env["DB_NAME_ORG"]][collection].count_documents({}), 0)
         for name in ("DB_NAME", "DB_NAME_ORG"):
             self.assertEqual(client[env[name]].auth_sessions.count_documents({}), 0)
+            self.assertEqual(client[env[name]].mfa_enrollments.count_documents({}), 0)
 
 
 EXERCISE = """

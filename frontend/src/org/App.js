@@ -2,9 +2,11 @@ import "@/org/App.css";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/org/context/AuthContext";
-import { LangProvider } from "@/org/context/LangContext";
+import { LangProvider, useLang } from "@/org/context/LangContext";
 import { ThemeProvider } from "@/org/context/ThemeContext";
 import { Layout } from "@/org/components/Layout";
+import AccountSecurity from "@/shared/components/AccountSecurity";
+import api from "@/org/lib/api";
 import Login from "@/org/pages/Login";
 import Dashboard from "@/org/pages/Dashboard";
 import Projects from "@/org/pages/Projects";
@@ -17,6 +19,11 @@ import Meetings from "@/org/pages/Meetings";
 import Decisions from "@/org/pages/Decisions";
 import Notes from "@/org/pages/Notes";
 
+function Security() {
+  const { user } = useAuth();
+  return <AccountSecurity portal="org" api={api} email={user.email} lang={useLang().lang} />;
+}
+
 function Protected({ children }) {
   const location = useLocation();
   const { user, checking } = useAuth();
@@ -27,7 +34,7 @@ function Protected({ children }) {
 
 function PublicOnly({ children }) {
   const from = useLocation().state?.from;
-  const target = typeof from === "string" && /^\/(projects(\/[a-zA-Z0-9_-]+)?|contracts|visits|documents|tasks|planning|dashboard|contacts|meetings|decisions|notes)(\?|$)/.test(from)
+  const target = typeof from === "string" && /^\/(projects(\/[a-zA-Z0-9_-]+)?|security|contracts|visits|documents|tasks|planning|dashboard|contacts|meetings|decisions|notes)(\?|$)/.test(from)
     ? from : "/dashboard";
   const { user, checking } = useAuth();
   if (checking) return <div className="flex h-screen items-center justify-center" style={{ backgroundColor: "var(--bg)" }} />;
@@ -43,6 +50,7 @@ function App() {
           <BrowserRouter basename="/org">
             <AuthProvider>
               <Routes>
+                <Route path="/security" element={<Protected><Security /></Protected>} />
                 <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
                 <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
                 <Route path="/projects" element={<Protected><Projects /></Protected>} />

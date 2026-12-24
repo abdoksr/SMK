@@ -1,5 +1,5 @@
 from fastapi import BackgroundTasks, APIRouter, HTTPException, Depends, Request
-from pydantic import BaseModel, Field, EmailStr, field_validator
+from pydantic import BaseModel, Field, field_validator
 from decimal import Decimal
 import re
 from typing import List, Optional
@@ -12,6 +12,7 @@ import bcrypt
 import hashlib
 from pymongo.errors import DuplicateKeyError
 import studio_security as security
+import account_security as accounts
 import contracts
 import document_files
 import studio_finance
@@ -64,10 +65,8 @@ def verify_password(pw: str, hashed: str) -> bool:
 
 
 async def get_current_user(request: Request) -> dict:
-    uid = await security.identity(db, request, "org", JWT_SECRET_ORG)
-    user = await db.users.find_one({"id": uid}, {"_id": 0, "password_hash": 0})
-    security.role(user, "org", request.method)
-    return user
+    user = await accounts.subject(db, "org", JWT_SECRET_ORG, request)
+    return accounts.public(user, "org")
 
 
 def clean(doc: dict) -> dict:
@@ -76,10 +75,6 @@ def clean(doc: dict) -> dict:
 
 
 # ------------------------------------------------------------------ models
-class LoginBody(BaseModel):
-    email: EmailStr
-    password: str
-
 
 class ProjectDetails(BaseModel):
     mission_lead: Optional[str] = Field(None, max_length=150)
@@ -240,19 +235,13 @@ async def recompute_progress(project_id: str, owner_id: str):
 
 
 # ------------------------------------------------------------------ auth routes
+org_router.include_router(accounts.routes("org", lambda: db, lambda: JWT_SECRET_ORG, prefix="/auth"))
+
+
 @org_router.post("/auth/login")
-async def login(body: LoginBody, request: Request):
-    email = body.email.lower().strip()
-    await security.throttle(db, email, request)
-    user = await db.users.find_one({"email": email})
-    if not user or len(body.password.encode()) > 72 or not await run_in_threadpool(verify_password, body.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Email ou mot de passe incorrect")
-    security.role(user, "org", "GET")
-    token = await security.issue(db, user["id"], "org", JWT_SECRET_ORG)
-    return {
-        "token": token,
-        "user": {"id": user["id"], "email": user["email"], "name": user["name"], "role": user["role"]},
-    }
+async def login(body: accounts.Login, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await accounts.login(db, "org", JWT_SECRET_ORG, body, request)
 
 
 @org_router.post("/auth/logout")
@@ -1520,9 +1509,10 @@ async def seed():
         logger.info(f"Seeded founder user {email}")
     else:
         uid = user["id"]
-        if not verify_password(password, user["password_hash"]):
+        if not user.get("password_managed") and not verify_password(password, user["password_hash"]):
             await db.users.update_one(
-                {"id": uid}, {"$set": {"password_hash": hash_password(password)}}
+                {"id": uid, "password_hash": user["password_hash"], "password_managed": {"$ne": True}},
+                {"$set": {"password_hash": hash_password(password)}}
             )
             await db.auth_sessions.delete_many({"uid": uid})
 

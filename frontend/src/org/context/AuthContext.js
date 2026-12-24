@@ -28,8 +28,10 @@ export function AuthProvider({ children }) {
     loadMe();
   }, [loadMe]);
 
-  const login = async (email, password) => {
-    const { data } = await api.post("/auth/login", { email, password });
+  const login = async (email, password, otp) => {
+    const { data } = await api.post("/auth/login", { email, password, ...(otp ? { otp } : {}) }, { timeout: 30000 });
+    if (data?.mfa_required === true) return { mfa_required: true };
+    if (!data?.user || typeof data.token !== "string" || !data.token) throw new Error("Invalid session");
     sessionStorage.setItem("smk_org_token", data.token);
     setUser(data.user);
     return data.user;

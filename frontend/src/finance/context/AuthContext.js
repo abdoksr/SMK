@@ -25,8 +25,10 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (email, password) => {
-    const { data } = await api.post("/auth/login", { email, password });
+  const login = async (email, password, otp) => {
+    const { data } = await api.post("/auth/login", { email, password, ...(otp ? { otp } : {}) }, { timeout: 30000 });
+    if (data?.mfa_required === true) return { mfa_required: true };
+    if (!data?.user || typeof data.access_token !== "string" || !data.access_token) throw new Error("Invalid session");
     sessionStorage.setItem("smk_finance_token", data.access_token);
     setUser(data.user);
     return data.user;

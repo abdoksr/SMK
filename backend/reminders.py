@@ -1,5 +1,7 @@
 """Private opt-in agenda digests. Execute from a scheduler, independent of the web service."""
 import argparse
+from base64 import urlsafe_b64encode
+import httpx
 import asyncio
 import hashlib
 import os
@@ -36,8 +38,37 @@ def recipients():
 
 
 def configured():
-    return all(os.getenv(k) for k in ("SMK_MAIL_FROM", "SMK_SMTP_HOST", "SMK_SMTP_LOGIN",
-                                      "SMK_SMTP_PASSWORD", "SMK_MAIL_RECIPIENTS", "FRONTEND_URL"))
+    transports = {
+        "smtp": ("SMK_SMTP_HOST", "SMK_SMTP_LOGIN", "SMK_SMTP_PASSWORD"),
+        "gmail": ("SMK_GMAIL_CLIENT_ID", "SMK_GMAIL_CLIENT_SECRET", "SMK_GMAIL_REFRESH_TOKEN"),
+    }
+    required = transports.get(os.getenv("SMK_MAIL_TRANSPORT", "smtp"))
+    return bool(required and all(os.getenv(k) for k in
+                                 (*required, "SMK_MAIL_FROM", "SMK_MAIL_RECIPIENTS", "FRONTEND_URL")))
+
+
+def locked():
+    return (os.getenv("SMK_MAIL_MODE", "deliver") != "deliver"
+            or os.getenv("SMK_AUTOMATION") == "preview"
+            or os.getenv("DB_NAME_ORG") == "smk_preprod_organisation"
+            or os.getenv("DB_NAME") == "smk_preprod_finance"
+            or os.getenv("RENDER_EXTERNAL_HOSTNAME") == "smk-preprod-backend.onrender.com")
+
+
+async def pending(db, finance, account, now, *, scheduled):
+    start = time.fromisoformat(os.getenv("SMK_MAIL_TIME", "08:00"))
+    alerts = await events(db, account["id"], now, finance=finance, user=account)
+    rows = [e for e in alerts if e["pending"] and (not scheduled or
+            e["kind"] in {"assignment", "mission", "reminder"} or now.time() >= start)]
+    sent = {s["_id"] async for s in db.mail_sent.find(
+        {"_id": {"$in": [e["key"] for e in rows]}}, {"_id": 1})}
+    return [row for row in rows if row["key"] not in sent]
+
+
+async def preview(db, finance, account, now):
+    """Show pending items even before the mail hour. Never acquire a lease or mark them sent."""
+    rows = await pending(db, finance, account, now, scheduled=False)
+    return dict(Counter(row["kind"] for row in rows))
 
 
 def message(email, rows):
@@ -57,7 +88,31 @@ def message(email, rows):
     return msg
 
 
+def _gmail(msg, client):
+    token = client.post("https://oauth2.googleapis.com/token", data={
+        "client_id": os.environ["SMK_GMAIL_CLIENT_ID"],
+        "client_secret": os.environ["SMK_GMAIL_CLIENT_SECRET"],
+        "refresh_token": os.environ["SMK_GMAIL_REFRESH_TOKEN"],
+        "grant_type": "refresh_token",
+    }).raise_for_status().json()
+    if token.get("scope") and "https://www.googleapis.com/auth/gmail.send" not in token["scope"].split():
+        raise OSError("Mail permission unavailable")
+    sent = client.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                       headers={"Authorization": "Bearer " + token["access_token"]},
+                       json={"raw": urlsafe_b64encode(msg.as_bytes()).decode("ascii")}).raise_for_status()
+    if not sent.json().get("id"):
+        raise OSError("No delivery acknowledgement")
+
+
 def send(msg):
+    if locked() or not configured() or address(str(msg["To"])) not in recipients():
+        raise ValueError("Mail delivery unavailable")
+    if os.getenv("SMK_MAIL_TRANSPORT") == "gmail":
+        try:
+            with httpx.Client(timeout=20, follow_redirects=False, trust_env=False) as client:
+                return _gmail(msg, client)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise OSError("Mail delivery failed") from None
     with smtplib.SMTP_SSL(os.environ["SMK_SMTP_HOST"], int(os.getenv("SMK_SMTP_PORT", "465")),
                          timeout=25, context=ssl.create_default_context()) as smtp:
         smtp.login(os.environ["SMK_SMTP_LOGIN"], os.environ["SMK_SMTP_PASSWORD"])
@@ -81,10 +136,9 @@ async def recipient(db, email):
 
 async def dispatch(db, finance, now, *, deliver=False, sender=send):
     """One notification per occurrence. Concurrent invocations share a per-account lease."""
-    if deliver and not configured():
-        raise ValueError("Missing SMTP configuration or recipient allowlist")
+    if deliver and (locked() or not configured()):
+        raise ValueError("Mail delivery disabled or missing configuration")
     allowed = recipients()
-    start = time.fromisoformat(os.getenv("SMK_MAIL_TIME", "08:00"))
     summary = Counter()
     for email in sorted(allowed):
         account = await recipient(db, email)
@@ -102,12 +156,7 @@ async def dispatch(db, finance, now, *, deliver=False, sender=send):
                 summary["busy"] += 1
                 continue
         try:
-            alerts = await events(db, uid, now, finance=finance, user=account)
-            rows = [e for e in alerts if e["pending"] and (
-                e["kind"] in {"assignment", "mission", "reminder"} or now.time() >= start)]
-            sent = {s["_id"] async for s in db.mail_sent.find(
-                {"_id": {"$in": [e["key"] for e in rows]}}, {"_id": 1})}
-            todo = [row for row in rows if row["key"] not in sent]
+            todo = await pending(db, finance, account, now, scheduled=True)
             if not todo:
                 continue
             summary["due"] += len(todo)

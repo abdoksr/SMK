@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
+import DrivePlan from "./DrivePlan";
 import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 
@@ -43,6 +44,7 @@ export default function DriveFolder({ id }) {
   const connect = state === "connect" || (state === "reconnect" && result !== "connected");
   const style = "font-medium underline underline-offset-2 disabled:opacity-50";
   return (
+    <>
     <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-sm" data-testid="drive-folder" aria-live="polite">
       <strong>Google Drive</strong>
       {isError ? <button className={style} onClick={() => refetch()}>{tr("Actualiser", "Refresh")}</button>
@@ -58,5 +60,7 @@ export default function DriveFolder({ id }) {
       {result === "account" && <span>{tr("Utilisez le compte Google du cabinet.", "Use the studio Google account.")}</span>}
       {(result === "error" || action.isError) && <span>{tr("Connexion impossible. Réessayez.", "Connection failed. Try again.")}</span>}
     </div>
+    <DrivePlan id={id} />
+    </>
   );
 }

@@ -98,7 +98,7 @@ export default function Contracts({ id, project, onEdit }) {
     qc.invalidateQueries({ queryKey: ["direction"] });
   }
 
-  function prepare() {
+  function prepare(layout = false) {
     setReview(null);
     const upload = file.current.files[0];
     if (upload && (!/\.docx$/i.test(upload.name) || !upload.size || upload.size > 5000000)) {
@@ -106,13 +106,13 @@ export default function Contracts({ id, project, onEdit }) {
       return;
     }
     execute(async () => {
-      const { data: report } = await api.post(path + "/preview", upload || null, { headers: { "Content-Type": "application/octet-stream" } });
-      setReview({ ...report, upload, snapshot });
+      const { data: report } = await api.post(path + (layout ? "/layout" : "/preview"), upload || null, { headers: { "Content-Type": "application/octet-stream" } });
+      setReview({ ...report, upload, snapshot, layout });
     });
   }
 
   function confirmVersion() {
-    if (!preview?.ready || busy) return;
+    if (!preview?.ready || preview.layout || busy) return;
     execute(async () => {
       const { version, ticket, docx, pdf, upload } = preview;
       const source = await encodedSource(upload);
@@ -180,16 +180,19 @@ export default function Contracts({ id, project, onEdit }) {
           onChange={e => { setReview(null); select(!!e.target.files.length); setFailure(""); }} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={prepare}>
+        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={() => prepare()}>
           {tr("Analyser et prévisualiser", "Analyze and preview")} · Word &amp; PDF
         </PrimaryBtn>
+        <GhostBtn testId="layout-test" disabled={busy} onClick={() => prepare(true)}>
+          {selected ? tr("Tester la mise en page", "Test the layout") : tr("Essayer sans gabarit", "Try a sample template")}
+        </GhostBtn>
         {selected && <GhostBtn onClick={() => { file.current.value = ""; setReview(null); select(false); setFailure(""); }}>
           {tr("Retirer la sélection", "Clear selection")}
         </GhostBtn>}
       </div>
       {busy && <p role="status">{tr("Traitement en cours…", "Processing…")}</p>}
-      {preview && <ContractReview {...{ preview, tr, busy }} onConfirm={confirmVersion} onCancel={() => setReview(null)}>
-        <MergeValues values={preview.values} tr={tr} />
+      {preview && <ContractReview key={preview.layout ? "test" : "version"} {...{ preview, tr, busy }} onConfirm={confirmVersion} onCancel={() => setReview(null)}>
+        {!preview.layout && <MergeValues values={preview.values} tr={tr} />}
       </ContractReview>}
       {failure && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
         <p>{failure}</p>
