@@ -195,15 +195,16 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
     actual = sum(c["area_mm2"] for c in cells)
     if actual+t*(bh+bw+t) != iw*ih:
         raise ValueError("Invalid studio geometry")
-    # Furniture is indicative. Keep two long sides of a 140 x 190 cm bed free.
+    # Keep a reachable approach to the bed on the wardrobe side.
     bed = R-2000
     wardrobe = bed-900
+    wardrobe_start = a+(820 if detailed else 700)
     sofa_end = a+800
     fixtures = [
         outline(bed, Y-1900, bed+1400, Y), outline(bed+50, Y-400, bed+660, Y-60),
         outline(bed+740, Y-400, bed+1350, Y-60), [(bed, Y-470), (bed+1400, Y-470)],
-        outline(wardrobe-600, a+700, wardrobe, Y-250),
-        [(wardrobe-60, a+700), (wardrobe-60, Y-250)],
+        outline(wardrobe-600, wardrobe_start, wardrobe, Y-250),
+        [(wardrobe-60, wardrobe_start), (wardrobe-60, Y-250)],
         outline(a+60, a+400, sofa_end, a+2020), [(a+230, a+400), (a+230, a+2020)],
         [(a+230, a+1210), (sofa_end, a+1210)], ellipse(a+1440, a+960, 350, 270),
         outline(a, N-600, K, N), outline(a, L+100, a+600, N-600),
@@ -217,6 +218,15 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
         outline(X+80, B, X+765, B+430), ellipse(X+420, B+215, 246, 150),
         outline(R-155, N-795, R, N-235), ellipse(R-380, N-515, 225, 179),
     ]
+    if detailed:
+        # Fit the basin on the short wall beside the sliding door. Keeping
+        # it on the rear wall pinched the route into the shower to 385 mm.
+        tray = min(900, bw-1100)
+        basin = min(430, bw-tray-800)
+        sanitary[:5] = [
+            outline(R-tray, B, R, B+900), [(R-tray, B), (R, B+900)], [(R, B), (R-tray, B+900)],
+            outline(X, B+135, X+basin, B+685), ellipse(X+basin//2, B+410, basin//3, 185),
+        ]
     dimensions = [
         (0, 0, W, a//2, a//2), (1, 0, H, a//2, a//2),
         (0, a, R, a+220, a+220), (0, s0, s1, a+85, a),
@@ -259,5 +269,7 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
             (2, "table", fixtures[9]), (3, "counter", fixtures[10]), (3, "counter", fixtures[11]),
             (4, "shower", sanitary[0]), (4, "basin", sanitary[3]),
             (4, "toilet", rect(R-605, N-795, R, N-235)))]
+        from comfort import furnish_entrance
+        furnish_entrance(plan, 1, studio=True)
         add_limits(plan)
     return plan

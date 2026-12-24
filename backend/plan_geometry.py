@@ -5,6 +5,7 @@ from math import cos, radians, sin
 from shapely import Polygon, box, get_parts, union_all
 from shapely.ops import polylabel
 
+from comfort import bed_offset, furnish_entrance
 from studio_plan import rect, outline, ellipse
 
 
@@ -97,7 +98,8 @@ def apartment(rows, envelope, size, sol):
                 layer.append(outline(r-420, mid-235, r-75, mid+235))
             layer.append([(r-485, y), (r-485, u)])
         elif kind == "wardrobe":
-            layer.append([(x, y+55), (r, y+55)])
+            front = u-55 if y == min(p[1] for p in cells[i]["polygon"]) else y+55
+            layer.append([(x, front), (r, front)])
         elif kind == "sofa":
             layer.extend([[(x+170, y), (x+170, u)], [(x+170, (y+u)//2), (r, (y+u)//2)]])
 
@@ -125,6 +127,20 @@ def apartment(rows, envelope, size, sol):
         dims.append((0, hinge, hinge+clear, base+direction*165, base))
         return right
 
+    def slide_wc(i, left, y):
+        # Only when the panel fits within this WC's own return. Keep the
+        # marker inside the bay so mirrored plans and saved DXFs agree.
+        lo, hi = left+50, left+50+door
+        track, mid = y+t//2, (lo+hi)//2
+        right = hi+50
+        ops.append(opening("door", i, corridor, [left, y, right, y+t], door, sliding=True))
+        g["doors"].extend([outline(left, y, lo, y+t), outline(hi, y, right, y+t),
+                           outline(lo, track-16, hi, track+16),
+                           [(mid-135, track), (mid+135, track), (mid+75, track-12),
+                            (mid+135, track), (mid+75, track+12)]])
+        dims.append((0, lo, hi, y-165, y))
+        return right
+
     space(corridor, R-sol["cw"], D+t, R, U-t)
     for north, band in enumerate(("south", "north")):
         edge = U if north else D
@@ -135,7 +151,10 @@ def apartment(rows, envelope, size, sol):
             space(i, lft, y, x, u)
             base = U-t if north else D
             first = lft+min(125, (width-door-100)//2)
-            end = hinged(i, corridor, first, base, 1 if north else -1, door)
+            if cells[i]["role"] == "wc" and x-first >= 2*door+150:
+                end = slide_wc(i, first, base)
+            else:
+                end = hinged(i, corridor, first, base, 1 if north else -1, door)
             g["partitions"].extend([rect(lft-t, y, lft, u), rect(lft-t, base, first, base+t),
                                     rect(end, base, x, base+t)])
             if not north and y > a:
@@ -143,14 +162,26 @@ def apartment(rows, envelope, size, sol):
             role = cells[i]["role"]
             if role == "bedroom":
                 window(i, lft+width//3, min(1600, width//2), north)
-                by = u-1750 if north else y+350
+                offset = bed_offset(u-y, 565)
+                by = u-1400-offset if north else y+offset
                 item(i, "bed", x-1900, by, x, by+1400)
                 fy = y if north else u-565
                 item(i, "wardrobe", x-1250, fy, x, fy+565)
             elif role == "bath":
                 sy = u-850 if north else y
                 item(i, "shower", x-850, sy, x, sy+850, True)
-                item(i, "basin", lft+40, sy+180, lft+555, sy+600, True)
+                # Reserve a pier beside the tray, even after a reflection.
+                span = min(700, width-850-300-100)
+                if span >= 350 and u-y >= door+1550:
+                    window(i, lft+100+span//2, span, north)
+                # Fix the basin to the side wall beyond the shower so its user
+                # faces a usable floor strip instead of a narrow gap.
+                if u-y >= door+1550:
+                    by = u-1550 if north else y+1000
+                    item(i, "basin", lft, by, lft+430, by+550, True)
+                else:
+                    by = u-430 if north else y
+                    item(i, "basin", lft+40, by, lft+590, by+430, True)
             else:
                 item(i, "toilet", (x+lft)//2-195, y, (x+lft)//2+195, y+655, True)
             x = lft-t
@@ -190,6 +221,7 @@ def apartment(rows, envelope, size, sol):
             g["walls"].append(rect(cursor, y, left, y+a))
             cursor = right
         g["walls"].append(rect(cursor, y, W, y+a))
+    furnish_entrance(plan, entry)
     for i, c in cells.items():
         p = Polygon(c["polygon"])
         free = p.difference(union_all([Polygon(o["polygon"]) for o in objects if o["cell"] == i]+

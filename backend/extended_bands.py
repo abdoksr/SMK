@@ -6,8 +6,9 @@ the recess. This permits rooms with returns without counting unbuilt areas.
 """
 from itertools import islice, permutations, product
 
-from shapely import LineString, box
+from shapely import LineString, Polygon, box
 
+from comfort import bed_offset
 from extended_geometry import Drawing
 
 
@@ -152,11 +153,29 @@ def _equip(d, role, i, l, r, y, top, north):
         d.item(i, kind, l+x, top-offset-depth if north else y+offset, width, depth)
 
     if role == "wc":
+        if 1250 <= h < 1500 and w >= max(2720, d.door+1800):
+            # A stepped façade can leave a wide, shallow WC. Turn the
+            # toilet against the return rather than pointing at the door.
+            item("toilet", w-665, 220, 665, 390)
+            item("basin", w-2025, 0, 550, 410)
+            return
         item("toilet", w//2-195, 0, 390, 665)
-        item("basin", w-350, 775, 350, 405)
+        # Keep the hand basin beyond the WC's 800 mm approach.
+        if h >= 1960 + d.door and w >= 1050:
+            projection = min(350, w - 800)
+            item("basin", w-projection, 1510, projection, 405)
+        else:
+            item("basin", w-350, 775, 350, 405)
     elif role == "bath":
         item("shower", w-850, 0, 850, 850)
-        item("basin", 50, 10, 550, 450)
+        # A basin beside the tray must leave a clear entry to the shower,
+        # including when a toilet occupies the opposite wall on upper floors.
+        basin_y = top-1550 if north else y+1000
+        room = Polygon(d.cells[i]["polygon"])
+        if h >= 1550+d.door and w >= 1620 and room.covers(box(l, basin_y, l+430, basin_y+550)):
+            item("basin", 0, 1000, 430, 550)
+        else:
+            item("basin", 50, 10, 550, 450)
     elif role == "reception":
         item("reception_desk", w-810, min(1300, (h-1250)//2), 700, 1250)
         item("chair", w-1260, min(1450, (h-1250)//2+220), 400, 410)
@@ -173,7 +192,18 @@ def _equip(d, role, i, l, r, y, top, north):
     elif role == "storage":
         item("storage", 40, 0, w-80, 490)
     elif role == "bedroom":
-        item("bed", w-1980, 225, 1950, 1400)
+        item("bed", w-1980, bed_offset(h, 580, 225), 1950, 1400)
+        # Where a setback shortens the bay, put storage along a return
+        # wall if it leaves the window and a full approach clear.
+        if north and h < 2780:
+            room = Polygon(d.cells[i]["polygon"])
+            for x in (l, r-580):
+                start = max(top + 160, int(room.bounds[3]) - 1550)
+                bay = box(x if x == l else x-800, start,
+                          x+1380 if x == l else x+580, start+1300)
+                if room.covers(bay) and start+1400 <= room.bounds[3]:
+                    d.item(i, "wardrobe", x, start, 580, 1300)
+                    return
         item("wardrobe", w-1300, h-580, 1300, 580)
     elif role in ("living", "waiting"):
         item("sofa", w-2100, 250, 1900, 810)

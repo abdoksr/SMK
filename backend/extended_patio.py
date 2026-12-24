@@ -121,7 +121,9 @@ def _build(rows, env, size, option):
             d.item(i, "wardrobe", r-915, north-510, 915, 510)
         elif role == "wc":
             d.hinged(i, hall, lft+60, top, 1)
-            d.item(i, "toilet", (lft+r)//2-200, north-650, 400, 650)
+            # Leave the basin clear without forcing the user into its edge.
+            centre = max(lft+400, min((lft+r)//2, r-750))
+            d.item(i, "toilet", centre-200, north-650, 400, 650)
             d.item(i, "basin", r-350, top+t+240, 350, 410)
         else:
             d.hinged(i, hall, lft+110, top, 1)
