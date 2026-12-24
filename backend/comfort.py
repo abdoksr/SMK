@@ -276,7 +276,17 @@ def furnish_entrance(plan, entry, studio=False):
         # The coat cupboard backs onto the wall on the bedroom side.
         if right-x < 1450 or top-y < 2600:
             return
+        # Leave the mouth of a head-on hall clear. A further bay against
+        # this return can then be fitted without narrowing the passage.
+        at_foot = any(c["role"] == "corridor" and
+                      zone.boundary.intersection(Polygon(c["polygon"]).boundary).intersection(
+                          LineString([(x, y), (right, y)])).length >= PASSAGE
+                      for c in plan["cells"])
         bottom = y+400
+        if at_foot and top-y >= 1500+PASSAGE+door["clear"]:
+            upper = box(right-580, y+1500, right, y+2500)
+            if zone.covers(upper) and Polygon(door["swing"]).distance(upper) >= 50:
+                bottom = y+1500
         shelf = box(right-580, bottom, right, bottom+1000)
         support = LineString([(right, bottom), (right, bottom+1000)])
         fronts = [(right-520, bottom), (right-520, bottom+1000)]

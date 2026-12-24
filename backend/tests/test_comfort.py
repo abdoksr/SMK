@@ -9,7 +9,7 @@ from shapely import LineString, Polygon, box, union_all
 
 from architecture_brief import interpret
 from architecture_engine import evaluate
-from comfort import review
+from comfort import furnish_entrance, review
 from levels import generate
 from plan_geometry import reflect
 from plan_quality import audit
@@ -37,7 +37,8 @@ def shape(plan, kind, cell):
 class Comfort(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.flat = evaluate(*data("appartement_b"), balanced=True)[1][0]
+        cls.flats = evaluate(*data("appartement_b"), balanced=True)[1]
+        cls.flat = cls.flats[0]
         cls.studio = evaluate(*data("studio"), balanced=True)[1][0]
         cls.others = json.loads((ROOT/"design29.json").read_text(encoding="utf-8"))
 
@@ -73,7 +74,16 @@ class Comfort(unittest.TestCase):
         self.assertNotIn("ENTRANCE_VIEW", flags(old))
 
     def test_fitted_storage_actually_interrupts_sightline_without_closing_the_route(self):
-        for base, key in ((self.studio, "shower"), (self.flat, "toilet")):
+        # Synthetic V2.11 floor before entrance storage. Current apartments
+        # use a direct hall, so the WC need no longer face the front door.
+        legacy = json.loads((ROOT/"comfort_legacy.json").read_text(encoding="utf-8"))
+        self.assertEqual(audit(legacy), [])
+        self.assertIn("NIGHT_ROUTE", flags(legacy))
+        self.assertIn("ENTRANCE_VIEW", flags(legacy))
+        entry = next(c["number"] for c in legacy["cells"] if c["role"] == "entry")
+        furnish_entrance(legacy, entry)
+        self.assertIn("NIGHT_ROUTE", flags(legacy))
+        for base, key in ((self.studio, "shower"), (legacy, "toilet")):
             for reverse in (False, True):
                 plan = reflect(deepcopy(base), east=reverse)
                 door = next(o for o in plan["openings"] if o["kind"] == "door" and not o["b"])
@@ -105,15 +115,29 @@ class Comfort(unittest.TestCase):
                 self.assertEqual(plan["openings"], saved)
 
     def test_bathroom_window_separate_from_shower_and_basin(self):
+        # Keep the preferred daylit bathroom and check the opening of
+        # every other variant, including mirrored plans.
+        for index, plan in enumerate(self.flats):
+            bath = next(c for c in plan["cells"] if c["role"] == "bath")
+            room = bath["number"]
+            sink = shape(plan, "basin", room)
+            left, _, right, _ = Polygon(bath["polygon"]).bounds
+            bays = [o for o in plan["openings"] if o["kind"] == "window" and o["a"] == room]
+            if index == 0:
+                self.assertTrue(bays, "The preferred variant needs a bathroom window")
+                self.assertEqual(sink.bounds[0], left)
+            else:
+                self.assertTrue(sink.bounds[0] == left or sink.bounds[2] == right)
+            if not bays:
+                self.assertIn(bath["name"], [i["location"] for i in review(plan) if i["id"] == "AIR_LIGHT"])
+            for bay in bays:
+                self.assertGreaterEqual(shape(plan, "shower", room).distance(box(*bay["box"])), 300)
+
+    def test_wc_approach_and_swing(self):
         p = self.flat
-        shower = shape(p, "shower", 7)
-        sink = shape(p, "basin", 7)
-        bay = next(o for o in p["openings"] if o["kind"] == "window" and o["a"] == 7)
-        self.assertGreaterEqual(shower.distance(Polygon(rect(*bay["box"]))), 300)
-        self.assertEqual(sink.bounds[0], Polygon(p["cells"][6]["polygon"]).bounds[0])
         self.assertNotIn("FITTING_ACCESS", flags(p))
-        self.assertIn("AIR_LIGHT", flags(p))  # WC remains internal
-        self.assertIn("NIGHT_ROUTE", flags(p))
+        self.assertIn("WC", [i["location"] for i in review(p) if i["id"] == "AIR_LIGHT"])
+        self.assertNotIn("NIGHT_ROUTE", flags(p))
         self.assertNotIn("APPROACH_SWING", flags(p))
         self.assertNotIn("SWING_COLLISION", flags(p))
         # The V2.11 inward leaf entered the front use area. Reproducing it
@@ -142,8 +166,11 @@ class Comfort(unittest.TestCase):
                 self.assertTrue(result)
                 for p in result:
                     self.assertEqual(audit(p), [])
-                    self.assertNotIn("FITTING_ACCESS", flags(p))
-                    self.assertFalse([x for x in review(p) if x["severity"] == "critical"])
+                    findings = review(p)
+                    codes = {x["id"] for x in findings}
+                    self.assertNotIn("FITTING_ACCESS", codes)
+                    self.assertNotIn("NIGHT_ROUTE", codes)
+                    self.assertFalse([x for x in findings if x["severity"] == "critical"])
                     if key == "villa":
                         wc = next(c["number"] for c in p["cells"] if c["role"] == "wc")
                         door = next(o for o in p["openings"] if o["kind"] == "door" and o["a"] == wc)

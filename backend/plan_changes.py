@@ -248,6 +248,27 @@ def resize(source, target, delta, locks, *, update_targets=True, absolute=False)
             options.insert(0, (pair, None))
             options.extend((pair, share) for share in (.75, .25))
             break
+    # An open return beside an entrance may be shorter than a passage.
+    # Try a compact transfer around the corner instead of taking area from
+    # the hall under the bedroom doors. The hallway itself is never moved.
+    # These are zoning boundaries, not substitute door openings.
+    if cells[target]["role"] == "living" and delta > 0:
+        for op in source["openings"]:
+            if op["kind"] != "open" or target not in (op["a"], op["b"]) or op["clear"] >= 800:
+                continue
+            j = op["a"]+op["b"]-target
+            if cells[j]["role"] != "entry" or j in locks:
+                continue
+            floor = Polygon(cells[j]["polygon"])
+            x, y, r, top = op["box"]
+            vertical = x == r
+            for length in (round(delta**.5), 800):
+                if length <= op["clear"]:
+                    continue
+                for bounds in ([(x, y, x, y+length), (x, top-length, x, top)] if vertical else
+                               [(x, y, x+length, y), (r-length, y, r, y)]):
+                    if floor.boundary.covers(LineString([bounds[:2], bounds[2:]])):
+                        options.append(([(j, bounds)], None))
     for selected, share in options:
         try:
             q = _move(source, target, selected, delta, update_targets, absolute, share)

@@ -125,6 +125,103 @@ test("only a reviewed and confirmed variant draws, saves or exports", async () =
   expect(find("design-feasibility").disabled).toBe(true);
 });
 
+// HTTP fixtures only. No layout or drawing is generated in these interaction tests.
+const offer = {
+  feasible:false, token:null, variants:[], living_consent:"ab".repeat(32),
+  issues:[{severity:"critical",message:"No verified direct access."}],
+};
+
+test.each(["fr","en"])("living room access requires a separate choice before review and approval (%s)",async lang=>{
+  await analyse(lang);
+  const direct = {...form,lang};
+  const exception = {...direct,living_consent:offer.living_consent};
+  await check(offer);
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",direct);
+  expect(find("design-allow-living").textContent).toContain(lang==="fr"?"séjour":"living room");
+  expect(find("design-variants")).toBeNull();
+  expect(find("design-confirm")).toBeNull();
+  await click("design-draw");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  api.post.mockResolvedValueOnce({data:{...report,via_living:true}});
+  await click("design-allow-living");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",exception);
+  expect(find("design-living-exception").textContent).toContain(lang==="fr"?"traverser":"cross");
+  expect(find("design-allow-living")).toBeNull();
+  expect(find("design-confirm").checked).toBe(false);
+  expect(find("design-draw").disabled).toBe(true);
+  await click("design-variant-1");
+  await click("design-confirm");
+  const consented = {...approved,...exception};
+  api.post.mockResolvedValueOnce({data:{...plan,via_living:true}});
+  await click("design-draw");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/preview",consented);
+  api.post.mockResolvedValueOnce({data:{id:"saved"}});
+  await click("design-save");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/save",consented);
+  for (const fmt of ["pdf","dxf","png","ifc"]) {
+    api.post.mockRejectedValueOnce({response:{status:503}});
+    await click("design-"+fmt);
+    expect(api.post).toHaveBeenLastCalledWith(base+"/export/"+fmt,consented,{responseType:"blob"});
+  }
+  await check(offer);
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",direct);
+  expect(find("design-plan")).toBeNull();
+});
+
+test("a malformed invitation, unrequested exception or inconsistent preview fails closed", async()=>{
+  await analyse();
+  for (const patch of [{living_consent:"invalid"},{variants:[variant]},{token:"unexpected"}]) {
+    await check({...offer,...patch});
+    expect(find("design-allow-living")).toBeNull();
+  }
+  await check({...report,via_living:true});
+  expect(find("design-confirm")).toBeNull();
+  expect(host.querySelector('[role="alert"]').textContent).toContain("accord");
+  await check();
+  await click("design-confirm");
+  api.post.mockResolvedValueOnce({data:{...plan,via_living:true}});
+  await click("design-draw");
+  expect(find("design-plan")).toBeNull();
+  expect(find("design-confirm")).toBeNull();
+});
+
+test("changing study mode or editing the brief revokes permission to use the living room",async()=>{
+  await analyse();
+  await check(offer);
+  api.post.mockResolvedValueOnce({data:{...report,via_living:true}});
+  await click("design-allow-living");
+  await click("design-confirm");
+  await click("design-mode-levels");
+  await click("design-mode-study");
+  expect(find("design-confirm")).toBeNull();
+  await check(offer);
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",form);
+  api.post.mockResolvedValueOnce({data:{...report,via_living:true}});
+  await click("design-allow-living");
+  await setField("design-depth","6");
+  expect(find("design-living-exception")).toBeNull();
+  expect(find("design-confirm")).toBeNull();
+  await check(offer);
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",{...form,depth:6});
+  await setField("room-area-0","4");
+  expect(find("design-allow-living")).toBeNull();
+});
+
+test("a saved exception stays labelled and its permission never transfers to a new search",async()=>{
+  api.get.mockResolvedValueOnce({data:{items:[{id:"saved",created:"2026-12-24",area:29.95,count:4}]}});
+  await mount();
+  for (let i=0;i<20&&!find("design-history");i++)
+    await act(async () => { await new Promise(r=>setTimeout(r,10)); });
+  api.get.mockResolvedValueOnce({data:{study:{...approved,living_consent:offer.living_consent},plan:{...plan,via_living:true}}});
+  await setField("design-history","saved");
+  expect(find("design-living-exception")).toBeTruthy();
+  expect(find("design-confirm")).toBeNull();
+  await check(offer);
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",form);
+  expect(find("design-living-exception")).toBeNull();
+  expect(find("design-allow-living")).toBeTruthy();
+});
+
 test("incomplete, infeasible or blocked requirements prevent drawing, including in English", async () => {
   await analyse("en");
   for(const [key,value] of [["depth",""],["wall","? cm"],["min_door","79 cm"]]) {

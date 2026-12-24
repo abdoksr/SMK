@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
+import hmac
 import json
 from math import log
 from typing import Annotated, Literal
@@ -75,6 +76,7 @@ class Edit(Brief):
 class Study(Input):
     engine: Literal["2.8"] | None = None
     balanced: bool = Field(False, strict=True)
+    living_consent: str | None = Field(None, pattern="^[a-f0-9]{64}$")
     depth: Decimal | None = Field(None, gt=0, le=1000, decimal_places=3)
     wall: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
     partition: Decimal | None = Field(None, gt=0, le=1, decimal_places=3)
@@ -94,7 +96,7 @@ class Study(Input):
     @model_validator(mode="after")
     def check_count(self):
         if not self.engine and (self.balanced or any(getattr(self, field) is not None for field in
-                                    ("depth", "wall", "partition", "min_door", "token", "variant", "confirmed"))
+                                    ("depth", "wall", "partition", "min_door", "token", "variant", "confirmed", "living_consent"))
                                 or self.width*100 % 1):
             raise ValueError("Choose the architecture engine for this study.")
         if self.engine and (self.studio is not None or self.accepted_area is not None):
@@ -123,24 +125,45 @@ def bands(cells, span):
     return best[-1][1]
 
 
-def evaluate(study):
+def _living_challenge(study, scope):
+    """Separate opt-in, bound to one owner, project, mode and exact brief.
+
+    Only returned following a failed direct search. Never store the challenge
+    with an archived drawing or reuse its value as the drawing approval.
+    """
+    payload = study.model_dump(mode="json", exclude_none=True,
+                               exclude={"token", "variant", "confirmed", "living_consent"})
+    data = architecture_engine.digest(["smk:living-trial:v1", scope, payload])
+    return hmac.new(org.JWT_SECRET_ORG.encode(), data.encode(), sha256).hexdigest()
+
+
+def evaluate(study, *, scope=None):
     if study.engine != "2.8":
         raise HTTPException(422, "Version 2.8 requise" if study.lang == "fr" else "Version 2.8 required")
     env = {k: getattr(study, k) for k in ("width", "depth", "wall", "partition")}
     env["min_door"] = study.min_door or Decimal("0.8")
     try:
-        return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang, balanced=study.balanced)
+        consent = study.living_consent
+        if consent and (not scope or not hmac.compare_digest(consent, _living_challenge(study, scope))):
+            raise HTTPException(409, "Accord invalide pour cette étude. Relancez le contrôle." if study.lang == "fr"
+                                else "Permission does not match this study. Check again.")
+        report, plans = architecture_engine.evaluate(
+            study.text, [r.model_dump() for r in study.rooms], env, study.lang,
+            balanced=study.balanced, allow_living=bool(consent))
+        if scope and report.get("requires_living_consent") and not plans:
+            report["living_consent"] = _living_challenge(study, scope)
+        return report, plans
     except brief_dialogue.Unclear as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
-def diagram(study, *, commit=False):
+def diagram(study, *, commit=False, scope=None):
     """Derive the geometry server-side for every preview, save and export."""
     if study.engine:
         fr = study.lang == "fr"
         if not study.confirmed or not study.variant or not study.token:
             raise HTTPException(422, "Validez la variante avant de dessiner." if fr else "Approve an option before drawing.")
-        report, plans = evaluate(study)
+        report, plans = evaluate(study, scope=scope)
         if report["feasible"] and report["token"] == study.token:
             for candidate in plans:
                 if candidate["id"] == study.variant:
@@ -245,8 +268,8 @@ async def propose_edit(pid: str, body: Edit, user=Depends(director)):
 
 @router.post("/feasibility")
 async def feasibility(pid: str, body: Study, user=Depends(director)):
-    await access(pid, user)
-    report, plans = await run_in_threadpool(evaluate, body)
+    _, scope = await access(pid, user)
+    report, plans = await run_in_threadpool(evaluate, body, scope=scope)
     if report.get("feasible"):
         # Review each option before drawing. Never reveal outlines until consent.
         from comfort import review
@@ -259,8 +282,8 @@ async def feasibility(pid: str, body: Study, user=Depends(director)):
 
 @router.post("/preview")
 async def preview(pid: str, body: Study, user=Depends(director)):
-    await access(pid, user)
-    plan = await run_in_threadpool(diagram, body)
+    _, scope = await access(pid, user)
+    plan = await run_in_threadpool(diagram, body, scope=scope)
     return await run_in_threadpool(display_plan, plan, body.lang)
 
 
@@ -301,8 +324,8 @@ async def save(pid: str, body: Study, user=Depends(director)):
     project, scope = await access(pid, user)
     if project.get("status") == "archive":
         raise HTTPException(409, "Projet archivé")
-    plan = await run_in_threadpool(diagram, body, commit=True)
-    study = body.model_dump(mode="json", exclude_none=True, exclude={"accepted_area", "studio", "token", "confirmed"})
+    plan = await run_in_threadpool(diagram, body, commit=True, scope=scope)
+    study = body.model_dump(mode="json", exclude_none=True, exclude={"accepted_area", "studio", "token", "confirmed", "living_consent"})
     if plan.get("kind") == "studio":
         study["studio"] = True
     elif body.studio is False:
@@ -334,8 +357,8 @@ async def store_study(scope, study, plan):
 
 @router.post("/export/{fmt}")
 async def export(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Study, user=Depends(director)):
-    project, _ = await access(pid, user)
-    plan = await run_in_threadpool(diagram, body, commit=True)
+    project, scope = await access(pid, user)
+    plan = await run_in_threadpool(diagram, body, commit=True, scope=scope)
     return await render_plan(plan, project, fmt, body.lang)
 
 

@@ -68,6 +68,62 @@ def _accessible(cells, throats, objects, outside):
     return {i for i, cell in cells.items() if reached.intersects(cell.buffer(-PASSAGE/2+EPS))}
 
 
+def private_route(plan, *, via_living=False):
+    """Check an audited floor, restricting travel to the permitted rooms.
+
+    An open joint can be narrower than the circulation disc. Check the
+    declared links AND erode the actual circulation space, minus furniture.
+    Test one bedroom at a time so no bedroom can be used as a shortcut.
+    """
+    roles = {c["number"]: c["role"] for c in plan["cells"]}
+    if not {"entry", "corridor"} <= set(roles.values()):
+        return True  # no separate entrance/hall pair on this floor
+    passage = {"entry", "corridor"}
+    if via_living:
+        passage.add("living")
+    through = {i for i, role in roles.items() if role in passage}
+    bedrooms = {i for i, role in roles.items() if role == "bedroom"}
+    corridor = {i for i, role in roles.items() if role == "corridor"}
+    geometry = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
+    contents = [Polygon(o["polygon"]) for o in plan["objects"]]
+    links, channels, outside = {}, [], []
+    start = set()
+    for op in plan["openings"]:
+        if op["kind"] not in ("door", "open") or op["clear"] < PASSAGE:
+            continue
+        a, b = op["a"], op["b"]
+        if not a:
+            a, b = b, a
+        if not b and (roles[a] != "entry" or op["kind"] != "door"):
+            continue
+        x, y, r, t = op["box"]
+        if b:
+            links.setdefault(a, set()).add(b)
+            links.setdefault(b, set()).add(a)
+        if x != r and y != t:
+            throat = _channel(op["box"], r-x > t-y, op["clear"], not b)
+            channels.append((a, b, throat))
+            if not b:
+                start.add(a)
+                outside.append(throat.difference(box(0, 0, plan["width"]*1000, plan["depth"]*1000)))
+    if not start:
+        return False
+    visited, todo = set(start), list(start)
+    while todo:
+        for neighbour in links.get(todo.pop(), ()):
+            if neighbour in through and neighbour not in visited:
+                visited.add(neighbour)
+                todo.append(neighbour)
+    if not corridor <= visited or any(not links.get(n, set()) & visited for n in bedrooms):
+        return False
+
+    def reached(ids):
+        throats = [shape for a, b, shape in channels if a in ids and (not b or b in ids)]
+        return _accessible({k: geometry[k] for k in ids}, throats, contents, union_all(outside))
+
+    return corridor <= reached(visited) and all(i in reached(visited | {i}) for i in bedrooms)
+
+
 def audit(plan, lang="fr"):
     """Return JSON-safe findings. A malformed or unreadable plan never passes."""
     issues = []

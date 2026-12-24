@@ -11,7 +11,7 @@ import direct_edit
 from architecture_brief import interpret, parse_edit
 from architecture_engine import MAX_TRIALS, checked_requirements, _rank, digest
 from plan_changes import resize, shorten_routes, windows
-from plan_quality import audit
+from plan_quality import audit, private_route
 from revision_geometry import partitions, storage_access, wardrobes
 from studio_plan import folded
 from redistribution import at_destination, office, relocate
@@ -429,6 +429,7 @@ def revise(source, source_id, text, request):
             active_locks.update(n for n in targets if n != step.get("target"))
         kitchen = kitchen or choice == "kitchen"
         seen, valid = set(), []
+        lost_route = False
         violations, warnings = [], []
         if choice == "direct":
             try:
@@ -457,6 +458,12 @@ def revise(source, source_id, text, request):
                         report["issues"] = reason
                         return report, []
                 continue
+            # Consent never transfers to a different plan. Existing studies
+            # remain available for viewing and exact reprints.
+            if not private_route(candidate):
+                lost_route = True
+                continue
+            candidate.pop("via_living", None)
             below, outside = _area_limits(candidate, initial, minima, tr)
             if below:
                 violations.extend(below)
@@ -468,6 +475,11 @@ def revise(source, source_id, text, request):
             if len(valid) == 3:
                 break
         if not valid:
+            if lost_route:
+                return reject("PRIVATE_ROUTE", "La modification ne conserve pas l’accès direct au dégagement.",
+                              "The edit does not preserve direct hall access.",
+                              tr("Revoir la modification ou refaire une étude des accès.",
+                                 "Revise the edit or run a new access study."))
             if violations:
                 return reject("MINIMUM", "Minimum non respecté. "+violations[0],
                               "Minimum not met. "+violations[0], tr("Réduire le transfert demandé.",

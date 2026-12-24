@@ -141,16 +141,19 @@ def apartment(rows, envelope, size, sol):
         dims.append((0, lo, hi, y-165, y))
         return right
 
-    space(corridor, R-sol["cw"], D+t, R, U-t)
+    axial = sol.get("axial")
+    hall_left = a+sol["ew"] if axial else R-sol["cw"]
+    hall_right = hall_left+sol["cw"]
+    space(corridor, hall_left, D+t, hall_right, U-t)
     for north, band in enumerate(("south", "north")):
         edge = U if north else D
-        x = R
+        x = hall_right if axial and not north else R
         for i, width, depth in sol[band]:
             lft = x-width
             y, u = (edge, edge+depth) if north else (edge-depth, edge)
             space(i, lft, y, x, u)
             base = U-t if north else D
-            first = max(R-sol["cw"], lft+min(125, (width-door-100)//2))
+            first = max(hall_left, lft+min(125, (width-door-100)//2))
             shallow_bath = cells[i]["role"] == "bath" and depth < door+1550
             if (cells[i]["role"] == "wc" or shallow_bath) and x-first >= 2*door+150:
                 end = sliding_door(i, first, base)
@@ -160,6 +163,8 @@ def apartment(rows, envelope, size, sol):
                                     rect(end, base, x, base+t)])
             if not north and y > a:
                 g["partitions"].append(rect(lft-t, y-t, x, y))
+                if axial:
+                    g["partitions"].append(rect(x, y-t, x+t, base+t))
             role = cells[i]["role"]
             if role == "bedroom":
                 window(i, lft+width//3, min(1600, width//2), north)
@@ -214,7 +219,10 @@ def apartment(rows, envelope, size, sol):
 
     K = a+sol["kw"]
     L = N-sol["day"]
-    space(kitchen, a, L, K, N)
+    if axial:
+        space(kitchen, a, a, K, D+t)
+    else:
+        space(kitchen, a, L, K, N)
     start = K
     if cells[kitchen].get("closed"):
         # The two returns and the door threshold consume real floor area.
@@ -224,15 +232,35 @@ def apartment(rows, envelope, size, sol):
         last = hinged(kitchen, living, first, L-t, 1, door)
         g["partitions"].extend([rect(K, L, start, N), rect(a, L-t, first, L),
                                 rect(last, L-t, start, L)])
-    space(entry, start, N-sol.get("entry_depth", sol["day"]), start+sol["ew"], N)
-    hinged(entry, 0, start+100, N, -1, plan["entrance"])
-    window(kitchen, a+sol["kw"]//2, 1100, True)
+    if sol.get("lateral"):
+        from side_entry import wall_opening
+        if axial:
+            space(entry, a, D+t, hall_left, N)
+        else:
+            space(entry, a, U-t, K, L)
+        width = plan["entrance"]
+        hinge = (D+t+width+150) if axial else (L+U-t+width)//2
+        bounds, swing, paths = wall_opening(a, hinge, width)
+        ops.append(opening("door", entry, 0, bounds, width, swing=swing))
+        g["doors"].extend(paths)
+        dims.append((1, hinge-width, hinge, a//2, 0))
+    else:
+        space(entry, start, N-sol.get("entry_depth", sol["day"]), start+sol["ew"], N)
+        hinged(entry, 0, start+100, N, -1, plan["entrance"])
+    window(kitchen, a+sol["kw"]//2, 1100, not axial)
+    old_fixtures = len(g["fixtures"])
     item(kitchen, "counter", a, N-600, K, N)
     item(kitchen, "counter", a, L+100, a+600, N-600)
     g["fixtures"].append(outline(a+sol["kw"]//2-325, N-480, a+sol["kw"]//2+325, N-110))
     for dx in (160, 410):
         for dy in (780, 1020):
             g["fixtures"].append(ellipse(a+dx, N-dy, 84, 84))
+
+    if axial:
+        for o in objects:
+            if o["cell"] == kitchen:
+                o["polygon"] = [(x, H-y) for x,y in o["polygon"]]
+        g["fixtures"][old_fixtures:] = [[(x, H-y) for x,y in path] for path in g["fixtures"][old_fixtures:]]
 
     occupied = [Polygon(c["polygon"]) for i, c in cells.items() if i != living]
     occupied += [Polygon(p) for p in g["partitions"]]
@@ -241,13 +269,18 @@ def apartment(rows, envelope, size, sol):
     if floor.geom_type != "Polygon" or floor.interiors or not floor.is_valid:
         raise ValueError("Disconnected living area")
     cells[living]["polygon"] = [(int(x), int(y)) for x, y in list(floor.exterior.coords)[:-1]]
-    yspan = L-a
-    xspan = R-a-sum(width+t for _, width, _ in sol["south"])
-    dims.extend([(0, a, a+xspan, D-170, D), (1, a, L, a+880, a)])
-    window(living, a+xspan//2, min(2800, xspan-430), False)
-    item(living, "sofa", a+35, a+475, a+785, a+min(2295, yspan-80))
-    item(living, "table", a+1240, a+990, a+1860, a+1810)
-    g["walls"] = [rect(0, a, a, N), rect(R, a, W, N)]
+    left = K if axial else a
+    yspan = sol["day"] if axial else (U-t if sol.get("lateral") else L)-a
+    xspan = hall_right-left-sum(width+t for _, width, _ in sol["south"])
+    dims.extend([(0, left, left+xspan, D-170, D), (1, a, a+yspan, left+880, a)])
+    window(living, left+xspan//2, min(2800, xspan-430), False)
+    item(living, "sofa", left+35, a+475, left+785, a+min(2295, yspan-80))
+    item(living, "table", left+1240, a+990, left+1860, a+1810)
+    if sol.get("lateral"):
+        bottom, top = bounds[1], bounds[3]
+        g["walls"] = [rect(0, a, a, bottom), rect(0, top, a, N), rect(R, a, W, N)]
+    else:
+        g["walls"] = [rect(0, a, a, N), rect(R, a, W, N)]
     for y in (0, N):
         cursor = 0
         for left, _, right, _ in sorted(o["box"] for o in ops if o["b"] == 0 and o["box"][1] == y):

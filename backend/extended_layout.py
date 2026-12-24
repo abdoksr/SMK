@@ -5,6 +5,8 @@ the overall enclosing rectangle. A patio is a separate open-air cell. No
 unmeasured recess, existing wall or storey is silently added to the design.
 """
 from collections import Counter
+
+from plan_quality import private_route
 from copy import deepcopy
 from decimal import Decimal
 from itertools import islice
@@ -191,6 +193,11 @@ def evaluate_extended(text, rooms, env, size, program, lang):
             errors, checks = checked_requirements(plan, rules, lang)
             if any(i["severity"] == "critical" for i in errors):
                 failed.append(errors)
+                continue
+            if not private_route(plan):
+                failed.append([problem("PRIVATE_ROUTE",
+                                       tr("Accès direct au dégagement non vérifié.", "Direct hall access not verified."),
+                                       tr("Revoir la distribution.", "Review the layout."))])
                 continue
             score, reasons = _rank(plan, tr)
             if patio:

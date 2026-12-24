@@ -13,7 +13,7 @@ import { Tradeoffs } from "./RevisionAreas";
 import { planExamples } from "./planExamples";
 import PlanDialogue, { BriefHistory } from "./PlanDialogue";
 import ZoneDiagram, { families } from "./ZoneDiagram";
-import ArchitectureStudy, { dimensions, Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
+import ArchitectureStudy, { dimensions, Issues, LivingException, livingOffer, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
 import { PrimaryBtn, GhostBtn } from "./kit";
 
@@ -61,6 +61,10 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [snapshot,loadSnapshot]=useState({});
   const [levelText, setLevelText] = useState("");
   function selectMode(next) {
+    if (next !== mode && (assessment?.livingConsent || livingOffer(assessment?.report))) {
+      assess(null);
+      if (!saved) show(null);
+    }
     switchMode(next);
     fail(""); notify("");
   }
@@ -74,7 +78,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [exportConsent, confirmExport] = useState(null);
   const revision = plan?.revision;
   const savedExport = !!saved?.opened && exportConsent===lang;
-  useEffect(() => { display(null); confirmExport(null); }, [lang]);
+  useEffect(() => { display(null); confirmExport(null); assess(null); }, [lang,id]);
   function clearSaved() {
     record(null); edit(false); display(null); confirmExport(null);
   }
@@ -93,7 +97,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const studioPlan = plan?.kind === "studio";
   const adjusted = studioPlan && Number(plan.area)!==Number(plan.requested_area);
   const architecture = draft.engine === "2.8";
-  const current = assessment?.lang === lang ? assessment : null;
+  const current = assessment?.lang === lang && assessment.project === id && assessment.draft === draft ? assessment : null;
   const approved = current?.confirmed && validVariant(current.report,current.index);
   const needsConsent = (adjusted && !accepted) || (architecture && !approved);
   const needsAnalysis = (studio && !analysis?.studio) || (architecture && !analysis?.program);
@@ -185,6 +189,7 @@ export default function DesignStudy({ id, tasks = [] }) {
     ({name,area,group,count:Number(count)})) };
   const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8", balanced:true } : { ...base, studio };
   const payload = architecture && approved ? { ...study, token:current.report.token,
+    ...(current.livingConsent ? {living_consent:current.livingConsent} : {}),
     variant:current.report.variants[current.index].id, confirmed:true } : study;
 
   function proposeArea(phrase, receive) {
@@ -199,11 +204,19 @@ export default function DesignStudy({ id, tasks = [] }) {
       }
     });
   }
-  function check() {
+  function check(allowLiving=false) {
+    const livingConsent = allowLiving === true ? livingOffer(current?.report) : null;
+    if (allowLiving && !livingConsent) return;
     run(async () => {
       clearDrawing(); assess(null);
-      const { data } = await api.post(path + "/feasibility", study);
-      assess({ report:data, lang, index:0, confirmed:false });
+      const request = livingConsent ? { ...study, living_consent:livingConsent } : study;
+      const { data } = await api.post(path + "/feasibility", request);
+      if (data.feasible && !!data.via_living !== !!livingConsent) {
+        fail(tr("Le parcours proposé ne correspond pas à votre accord. Relancez la vérification.",
+          "The proposed route does not match your permission. Check feasibility again."));
+        return;
+      }
+      assess({ report:data, project:id, lang, draft, index:0, confirmed:false, livingConsent });
     });
   }
   function choose(index,confirmed) {
@@ -217,7 +230,8 @@ export default function DesignStudy({ id, tasks = [] }) {
     run(async () => {
       accept(false); clearDrawing();
       const { data } = await api.post(path + "/preview", payload);
-      if (architecture && !matchesPreview(data,study,current.report.variants[current.index])) {
+      if (architecture && (!!data.via_living !== !!current.report.via_living ||
+          !matchesPreview(data,study,current.report.variants[current.index]))) {
         assess(null);
         const issue = data.issues?.find(i => i.severity==="critical");
         fail(issue ? [issue.location,issue.message,issue.suggestion].filter(Boolean).join(" · ") :
@@ -252,6 +266,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       delete form.token;
       delete form.variant;
       delete form.confirmed;
+      delete form.living_consent;
       assess(null); accept(false); mark(false);
       if (data.plan.kind === "architecture") {
         set({ ...form, engine:"2.8", studio:undefined }); show(data.plan);
@@ -478,6 +493,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       </>}
       </>}
       {plan && <>
+        {plan.via_living && !current && <LivingException fr={fr}/>}
         {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
         {architecture && <Issues items={plan.issues?.filter(i => !current?.report.issues?.some(r => r.id===i.id))} fr={fr}/>}
         {adjusted && <label className="flex items-start gap-2">

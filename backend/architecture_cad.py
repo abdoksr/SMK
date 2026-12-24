@@ -173,6 +173,8 @@ def _cartouche(doc, sheet, plan, fr, scale):
 
 
 def title(plan, lang):
+    if plan.get("via_living"):
+        return "Exception – accès par le séjour" if lang == "fr" else "Exception – access through living room"
     level = plan.get("level")
     if not level:
         return "Esquisse de plain-pied" if lang == "fr" else "Single-storey sketch"

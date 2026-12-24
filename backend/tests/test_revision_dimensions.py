@@ -1,4 +1,4 @@
-"""Check room dimensions on real revisions, including an 11 mm setback."""
+"""Check room dimensions on real revisions, including living room setbacks."""
 from pathlib import Path
 import unittest
 
@@ -10,11 +10,15 @@ from plan_revision import revise
 
 
 class RevisionDimensions(unittest.TestCase):
-    def proposals(self, fixture, instruction):
+    def proposals(self, fixture, instruction, *, balanced=False):
         text = Path(__file__).with_name(fixture+".txt").read_text(encoding="utf-8")
         brief = interpret(text)
-        _, plans = evaluate(text, brief["rooms"], brief["envelope"])
+        _, plans = evaluate(text, brief["rooms"], brief["envelope"], balanced=balanced)
         source = plans[0]
+        # Measure the source footprint independently of both sets of annotations.
+        living = next(c for c in source["cells"] if c["role"] == "living")
+        x0, y0, x1, y1 = Polygon(living["polygon"]).bounds
+        spans = [x1-x0, y1-y0]
         report, candidates = revise(source, "a"*64, text, dict(
             instruction=instruction, lang="fr", locked_rooms=[], lock_envelope=True))
         self.assertTrue(candidates, report)
@@ -42,17 +46,24 @@ class RevisionDimensions(unittest.TestCase):
                              else box(low, axis-145, high, axis+145))
                     self.assertTrue(floor.covers(strip), cell["name"])
                     lengths[cell["role"]].append(high-low)
-            yield lengths
+            yield lengths, spans
 
     def test_small_return_does_not_replace_the_living_room_depth(self):
-        # The first solution leaves 11 mm between the hall and the entrance.
-        choices = list(self.proposals("verification_b", "Agrandis le dégagement de 1 m²"))
-        self.assertEqual(choices[0]["living"], [5490, 5250])
+        for balanced in (False, True):
+            with self.subTest(balanced=balanced):
+                choices = list(self.proposals("verification_b", "Agrandis le dégagement de 1 m²",
+                                              balanced=balanced))
+                lengths, spans = choices[0]
+                self.assertEqual(lengths["living"], spans)
 
     def test_door_shift_keeps_a_full_depth_dimension_on_option_b(self):
-        choices = list(self.proposals("appartement_b", "Optimise les circulations"))
-        self.assertEqual(choices[0]["living"][1], 5469)
+        for balanced in (False, True):
+            with self.subTest(balanced=balanced):
+                choices = list(self.proposals("appartement_b", "Optimise les circulations",
+                                              balanced=balanced))
+                lengths, spans = choices[0]
+                self.assertEqual(lengths["living"][1], spans[1])
 
     def test_l_shaped_kitchen_after_reallocation(self):
         choices = list(self.proposals("studio", "Réduis la cuisine de 1 m²"))
-        self.assertIn([2500, 2000], [c["kitchen"] for c in choices])
+        self.assertIn([2500, 2000], [c["kitchen"] for c, _ in choices])

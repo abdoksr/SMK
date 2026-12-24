@@ -70,13 +70,19 @@ def _span(band, limits, depth, north, scale, door, t):
     return data, span, shape
 
 
-def alternatives(rows, private, iw, ih, t, door):
+def alternatives(rows, private, iw, ih, t, door, *, through_living=False, lateral=False):
     """Offer CP-SAT a bounded shortlist across distinct distributions."""
     targets = {r["role"]: r["target"] for r in rows}
     main = max(900, door)
     divider = t if any(r.get("closed") for r in rows) else 0
     total = sum(r["target"] for r in rows)
-    scale = min(1.045, max(.955, (iw*ih - t*len(private)*5800-divider*5500)/total))
+    # Keep the original allowance for two-band bedroom layouts. Changing this
+    # also changes the depth of the sanitary bay in existing CAD studies.
+    classic = (not divider and sum(r["role"]=="bedroom" for r in private) >= 2
+               and sum(r["role"]=="bath" for r in private)==1
+               and not any(r["role"]=="office" or r.get("toilet") for r in private))
+    scale = (min(1.047, max(.953, (iw*ih - t*len(private)*6000)/total)) if classic else
+             min(1.045, max(.955, (iw*ih - t*len(private)*5800-divider*5500)/total)))
     day_area = targets["kitchen"]+targets["entry"]
     families, direct = {}, {}
     for sides, bands, limits, (smin, nmin) in _bands(private, door, t, iw, ih):
@@ -106,11 +112,28 @@ def alternatives(rows, private, iw, ih, t, door):
                     continue
                 low = max(main+150, door+650 if divider else 1250)
                 high = min(nd+t+ch-divider-50, ih-2500-divider)
+                if lateral:
+                    # Stack the kitchen on top of a west-facing entrance. The
+                    # entrance shares its southern edge with the private hall.
+                    # The final width is a CP-SAT variable, not this estimate.
+                    height = nd+t
+                    eh = round(height*targets["entry"]/day_area)
+                    kh = height-eh
+                    if divider or eh < main+300 or kh < 1600 or cw*1.09 < nw+door:
+                        continue
+                    if abs(height*remaining-day_area) > .18*day_area:
+                        continue
+                    score = (abs(height*remaining-day_area*scale)/height + abs(cw-nw-door)
+                             + 1.4*abs(ch-1050) + .1*(south[2]+north[2])
+                             + 1200*sum(r.get("master", False) for r in bands[1]))
+                    params = (sides, sd, nd, ch, kh, scale, south[0]+north[0], len(bands[0]), eh)
+                    direct.setdefault(sides, []).append((score, params))
+                    continue
                 # Give the private hall a direct connection to the entry.
                 # Fit the entry to its own depth, either flush with the head
-                # of the corridor or sharing 800 mm of its short side.
-                for extra in (0, 800):
-                    if (not extra and cw*1.09 < nw+800) or (extra and abs(cw-nw) > cw*.09):
+                # of the corridor or sharing a doorway width of its short side.
+                for extra in (() if through_living else (0, door)):
+                    if (not extra and cw*1.09 < nw+door) or (extra and abs(cw-nw) > cw*.09):
                         continue
                     eh = nd+t+extra
                     ew = targets["entry"]*scale/eh
@@ -122,11 +145,16 @@ def alternatives(rows, private, iw, ih, t, door):
                         continue
                     if divider and kh+800 > nd+ch and sw+800 > nw+ew:
                         continue
-                    score = (abs(cw-nw-(0 if extra else 800))+.25*abs(cw-sw)
+                    score = (abs(cw-nw-(0 if extra else door))+.25*abs(cw-sw)
                              +.1*(south[2]+north[2])+1.4*abs(ch-1050)
                              +.17*abs(kh-2400)+1200*sum(r.get("master", False) for r in bands[1]))
+                    # Retain an adequate landing in front of short wet bays.
+                    if classic and any(r["role"] == "wc" for r in bands[1]):
+                        score += max(0, main+1000-nd)
                     params = (sides, sd, nd, ch, kh, scale, south[0]+north[0], len(bands[0]), eh)
                     direct.setdefault(sides, []).append((score, params))
+                if not through_living:
+                    continue
                 high = min(high, 105*targets["entry"]//(100*(main+200)))
                 if high < low:
                     continue
@@ -146,6 +174,52 @@ def alternatives(rows, private, iw, ih, t, door):
                         + .3*max(0, max(sw, nw)-cw))
                 args = (sides, sd, nd, ch, day, scale, south[0]+north[0], len(bands[0]))
                 families.setdefault(sides, []).append((rank, args))
+    if not through_living:
+        # Explore distinct assignments before refining one. On shallow sites
+        # a single band depth can survive. Small worktop-depth changes give
+        # the solver further width choices within the same exact area bounds.
+        choices = []
+        for family in direct.values():
+            # Let a narrow frontage use the entire existing budget. A run of
+            # near-miss depths should not hide a valid jamb further down.
+            for index, (cost, params) in enumerate(sorted(family, key=lambda p: p[0])[:32]):
+                choices.append((index, cost, params))
+        ranked = sorted(choices, key=lambda p: p[:2])
+        # Keep two different partition options for the principal bedroom.
+        # Sharing its long wall with another large bedroom gives the designer
+        # a reversible area transfer without disturbing the landing.
+        if not lateral and ranked and any(r.get("master") for r in private):
+            def neighbour(item):
+                _, _, params = item
+                data, cut = params[6:8]
+                for band in (data[:cut], data[cut:]):
+                    for left, right in zip(band, band[1:]):
+                        if left[0].get("master") and right[0]["role"] == "bedroom":
+                            return right[0]["target"]
+                return 0
+            # In a head-on entrance a clear 1.5 m landing, an 800 mm
+            # cupboard approach and the door sweep can share the return.
+            # Prefer a bay that keeps those areas separate if one exists.
+            def reserve(item):
+                params = item[2]
+                depth = params[-1]
+                return (depth == params[2]+t and depth >= 1500+800+main
+                        and targets["entry"]*scale/depth >= 1450)
+            family = [(0, cost, params) for options in direct.values() for cost, params in options]
+            paired = max(family, key=lambda x: (neighbour(x), reserve(x), -x[1]))
+            if neighbour(paired) > neighbour(ranked[0]):
+                ranked = [item for item in ranked if item[2] != paired[2]]
+                ranked.insert(1, paired)
+        for _, _, params in ranked[:32]:
+            yield params
+        if not lateral and len(ranked) < 5:
+            for offset in (-30, 30, -50, 50):
+                for _, _, params in ranked:
+                    _, _, nd, ch, kh, *_ = params
+                    if (max(main+150, door+650 if divider else 1250) <= kh+offset <=
+                            min(nd+t+ch-divider-50, ih-2500-divider)):
+                        yield params[:4]+(kh+offset,)+params[5:]
+        return
     # At most 32 distinct solves. Alternate assignments before refining room
     # dimensions and skip close neighbours within one family on the first pass.
     options = []
@@ -161,15 +235,6 @@ def alternatives(rows, private, iw, ih, t, door):
         for score, args in sorted(family, key=lambda p: p[0])[:8]:
             if args not in selected:
                 options.append((6, score, args))
-    # Keep a budget for both direct and through-living-room approaches.
-    direct_options = []
-    for family in direct.values():
-        for index, (cost, params) in enumerate(sorted(family, key=lambda p: p[0])[:4]):
-            direct_options.append((index, cost, params))
-    direct_options.sort(key=lambda p: p[:2])
     options.sort(key=lambda p: p[:2])
-    budget = min(12, len(direct_options))
-    for _, _, params in direct_options[:budget]:
-        yield params
-    for _, _, params in options[:32-budget]:
+    for _, _, params in options[:32]:
         yield params

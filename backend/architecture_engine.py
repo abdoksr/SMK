@@ -20,8 +20,8 @@ import architecture_brief
 import side_entry
 from furnishing import improve
 from plan_geometry import apartment, reflect
-from plan_quality import audit
-from plan_solver import expand, layouts, rejection
+from plan_quality import audit, private_route
+from plan_solver import expand, layouts, living_possible, rejection
 import studio_plan
 
 _WORKERS = BoundedSemaphore(1)
@@ -116,12 +116,12 @@ def _check(rule, plan):
     return True
 
 
-def _candidates(rows, rooms, env, size, south, lang):
+def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral=False):
     if studio_plan.eligible(rooms, env):
         for mirror in (False, True):
             yield reflect(studio_plan.generate(rooms, env, lang, detailed=True), mirror, south)
         return
-    for sol in layouts(rows, size):
+    for sol in layouts(rows, size, allow_living=allow_living, lateral=lateral):
         try:
             drawing = apartment(rows, env, size, sol)
         except ValueError:
@@ -134,34 +134,36 @@ def _rank(plan, tr):
     return quality(plan, tr)
 
 
-def _explore(rows, rooms, env, size, south, lang, balanced):
+def _explore(rows, rooms, env, size, south, lang, balanced, allow_living):
     """Bound alternatives while preserving the old 2.8 family for API clients."""
     if not balanced:
-        yield from _candidates(rows, rooms, env, size, south, lang)
+        yield from _candidates(rows, rooms, env, size, south, lang, allow_living)
         return
     if studio_plan.eligible(rooms, env):
-        yield from _candidates(rows, rooms, env, size, south, lang)
+        yield from _candidates(rows, rooms, env, size, south, lang, allow_living)
         for mirror in (False, True):
             yield reflect(studio_plan.generate(rooms, env, lang, detailed=True, alternative=True), mirror, south)
     else:
-        for j, plan in enumerate(_candidates(rows, rooms, env, size, south, lang)):
+        for j, plan in enumerate(_candidates(rows, rooms, env, size, south, lang, allow_living)):
             yield plan
             if j in (0, 2):
                 yield reflect(deepcopy(plan), True, False)
 
 
-def _oriented(rows, rooms, env, size, south, lang, balanced, lateral):
+def _oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living):
     if not lateral or studio_plan.eligible(rooms, env):
-        yield from _explore(rows, rooms, env, size, south, lang, balanced)
+        yield from _explore(rows, rooms, env, size, south, lang, balanced, allow_living)
         return
     east = lateral == "east"
     # First preserve the daylight exposures, then examine a perpendicular layout.
-    base = _candidates(rows, rooms, env, size, False, lang)
+    base = _candidates(rows, rooms, env, size, False, lang, allow_living, lateral=True)
     yield from side_entry.transverse(islice(base, MAX_TRIALS), east, south)
     rotated = dict(env, width=env["depth"], depth=env["width"])
     dims = [size[1], size[0], *size[2:]]
-    for drawing in _explore(rows, rooms, rotated, dims, not east, lang, balanced):
-        yield side_entry.transpose(drawing)
+    for drawing in _explore(rows, rooms, rotated, dims, not east, lang, balanced, allow_living):
+        # The balanced generator may still mirror this candidate on resume.
+        # Transpose a copy so reflection remains in the original coordinates.
+        yield side_entry.transpose(deepcopy(drawing))
 
 
 def _resize_options(size, net):
@@ -181,7 +183,7 @@ def _resize_options(size, net):
             yield x/1000,y/1000
 
 
-def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True):
+def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True, allow_living=False):
     """Return the public, drawing-free assessment and internal verified models."""
     def tr(fr, en):
         return fr if lang == "fr" else en
@@ -313,6 +315,9 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True)
         ("entry", "south"), ("living", "north"), ("large_window", "north")} for r in required or orientations)
     lateral = next((r["direction"] for r in required or orientations if r["subject"] == "entry"
                     and r["direction"] in ("east","west")), None)
+    if lateral and any(r["kind"] == "open_to" and {r["subject"], r["target"]} == {"kitchen", "living"}
+                       for r in rules):
+        kitchen["open_kitchen"] = True
     failed, seen = [], set()
     default = issue("LAYOUT", tr("Aucune distribution vérifiée dans les familles explorées.",
                                   "No verified layout within the explored families."),
@@ -320,7 +325,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True)
                        "Review dimensions, corridor shape and room areas."))
     with _WORKERS:
         try:
-            for plan in islice(_oriented(rows, rooms, env, size, south, lang, balanced, lateral), MAX_TRIALS):
+            for plan in islice(_oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living), MAX_TRIALS):
                 signature = digest([(c["number"], c["polygon"]) for c in plan["cells"]])
                 if signature in seen:
                     break
@@ -333,6 +338,21 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True)
                 if any(i["severity"] == "critical" for i in errors):
                     failed.append(errors)
                     continue
+                if supported and not private_route(plan, via_living=allow_living):
+                    failed.append([issue("PRIVATE_ROUTE",
+                                         tr("Pas de passage libre vérifié entre entrée, dégagement et chambres.",
+                                            "No verified clear route between entrance, hall and bedrooms."),
+                                         tr("Revoir les circulations.", "Review the circulation."))])
+                    continue
+                if allow_living:
+                    if not supported or private_route(plan):
+                        continue
+                    plan["via_living"] = True
+                    errors.append(issue("VIA_LIVING",
+                                        tr("Exception acceptée. Accès au dégagement par le séjour.",
+                                           "Accepted exception. Hall accessed through the living room."),
+                                        tr("À conserver uniquement avec votre accord.", "Retain only with your consent."),
+                                        warning=True))
                 score, reasons = _rank(plan, tr)
                 plan.update(issues=errors, requirements=checks, score=score, reasons=reasons, id=signature[:16])
                 plans.append(plan)
@@ -347,6 +367,17 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True)
             default["message"],default["suggestion"] = rejection(rows,size,lang)
             if lateral:
                 default["message"] += tr(" Aucun accès latéral vérifié.", " No verified side entrance.")
+        if (supported and not allow_living and _suggest
+                and (not failed or any(any(i["id"] == "PRIVATE_ROUTE" for i in e) for e in failed))
+                and living_possible(rows, size)):
+            # A dimensional lead is not a drawing. Never materialise an indirect
+            # layout, even for a resize hint, until the caller explicitly agrees.
+            report["requires_living_consent"] = True
+            return reject([issue("LIVING_CONSENT",
+                tr("Aucune liaison directe entrée–dégagement vérifiée dans les dispositions explorées.",
+                   "No direct entrance-to-hall route verified within the explored layouts."),
+                tr("Modifier l’enveloppe ou autoriser un essai par le séjour. La cuisine reste exclue.",
+                   "Change the footprint or allow a trial through the living room. The kitchen remains excluded."))])
         if failed:
             return reject(min(failed, key=len))
         return layout_refusal([default])
@@ -356,7 +387,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True)
         # Maintain the area-based order for 2.8 integrations.
         plans.sort(key=lambda p: (len(p["issues"]), -p["metrics"]["area"]))
     report.update(feasible=True, requirements=plans[0]["requirements"],
-                  token=digest([text, lang, rows, env, plans]))
+                  via_living=allow_living, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
         summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]

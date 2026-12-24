@@ -230,6 +230,49 @@ class Studies(unittest.TestCase):
         self.assertEqual(self.c.get("second/design/history/"+one).status_code, 404)
         self.assertEqual(self.c.post("private/design/feasibility", json=body).status_code, 404)
 
+    def test_deep_landing_is_solved_without_living_consent(self):
+        from test_apartment_search import TWO
+        text = TWO.format(width=6.8, depth=9.65)
+        parsed = self.c.post("p/design/analyse", json={"text": text}).json()
+        body = dict(engine="2.8", text=text, rooms=parsed["rooms"], **parsed["envelope"])
+        engine = design.architecture_engine
+        with patch.object(engine, "layouts", wraps=engine.layouts) as search:
+            report = self.c.post("p/design/feasibility", json=body).json()
+        self.assertTrue(search.called)
+        self.assertTrue(all(not c.kwargs["allow_living"] for c in search.call_args_list))
+        self.assertTrue(report["feasible"])
+        self.assertEqual(len(report["variants"]), 3)
+        self.assertFalse(report.get("living_consent"))
+        self.assertFalse(report.get("via_living"))
+
+    def test_living_opt_in_is_separate_scoped_and_never_automatic(self):
+        from test_apartment_search import TWO
+        text = TWO.format(width=6.65, depth=9.85)
+        parsed = self.c.post("p/design/analyse", json={"text": text}).json()
+        body = dict(engine="2.8", text=text, rooms=parsed["rooms"], **parsed["envelope"])
+        with patch.object(design.architecture_engine, "apartment",
+                          side_effect=AssertionError("No indirect sketch before agreement")):
+            refusal = self.c.post("p/design/feasibility", json=body).json()
+        self.assertFalse(refusal["feasible"])
+        self.assertFalse(refusal["variants"])
+        self.assertIsNone(refusal["token"])
+        self.assertEqual(refusal["issues"][0]["id"], "LIVING_CONSENT")
+        challenge = refusal["living_consent"]
+        self.assertRegex(challenge, "^[a-f0-9]{64}$")
+        fields = ["width", "depth", "min_door", "partition", "wall"]
+        mutations = [{key: value} for key, value in zip(fields, [7, 9, .85, .12, .25], strict=True)]
+        for changes in [*mutations, {"balanced": True}, {"text": text+"\n- Séjour au sud."}, {"lang": "en"},
+                        {"rooms": list(reversed(body["rooms"]))}]:
+            changed = dict(body, living_consent=challenge, **changes)
+            self.assertEqual(self.c.post("p/design/feasibility", json=changed).status_code, 409)
+        echoed = dict(body, living_consent=challenge)
+        self.assertEqual(self.c.post("second/design/feasibility", json=echoed).status_code, 409)
+        self.assertEqual(self.c.post("private/design/feasibility", json=echoed).status_code, 404)
+        # Permission to explore does not grant permission to draw or persist.
+        for endpoint in ("preview", "save", "export/pdf", "export/dxf", "export/ifc"):
+            self.assertEqual(self.c.post("p/design/"+endpoint, json=echoed).status_code, 422)
+        self.assertFalse(self.c.get("p/design/history").json()["items"])
+
     def test_area_proposal_is_read_only_and_unambiguous(self):
         edit = dict(rooms=[room("Séjour")], text="Passe le séjour à 20,5 m²")
         self.assertEqual(self.c.post("p/design/edit", json=edit).json(), dict(index=0, name="Séjour", area=20.5))

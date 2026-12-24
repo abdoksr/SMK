@@ -1,11 +1,14 @@
 """Handle motions on actual generated, serialised plans and the project API."""
 from copy import deepcopy
 from io import StringIO
+import json
 import unittest
 
 import ezdxf
-from shapely import Polygon
+from shapely import LineString, Polygon
 
+from architecture_brief import interpret
+from architecture_engine import evaluate
 from architecture_files import dxf
 from plan_quality import audit
 from test_plan_revision import brief, source
@@ -18,14 +21,39 @@ def opening(plan, n):
     return [o for o in plan["openings"] if o["kind"] != "open"][n-1]
 
 
+def common_height(plan):
+    """Measure the common wall from the floors, with room 6 west of room 5."""
+    floors = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
+    left, right = floors[6].bounds, floors[5].bounds
+    low, high = max(left[1], right[1]), min(left[3], right[3])
+    if high <= low or right[0]-left[2] != 1000*plan["envelope"]["partition"]:
+        return 0
+    for number, x in ((6, left[2]), (5, right[0])):
+        if not floors[number].boundary.covers(LineString([(x, low), (x, high)])):
+            return 0
+    return high-low
+
+
 class HandleMoves(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.text, cls.plans = studies("appartement_b")
 
     def test_real_offsets_recalculated_dimensions_and_exported_areas(self):
-        original = self.plans[0]
+        parsed = interpret(self.text)
+        _, plans = evaluate(self.text, parsed["rooms"], parsed["envelope"], balanced=False)
+        standard = next((p for p in json.loads(json.dumps(plans)) if common_height(p)), None)
+        self.assertIsNotNone(standard, "No standard variant with a common 6/5 partition")
+        for balanced, original in ((False, standard), (True, self.plans[0])):
+            with self.subTest(balanced=balanced):
+                self.check_offsets(original)
+
+    def check_offsets(self, original):
         prior = deepcopy(original)
+        # A 20 mm eastward shift transfers the strip along the common 6/5 wall.
+        floors = {c["number"]: Polygon(c["polygon"]) for c in prior["cells"]}
+        transferred = 20 * common_height(prior)
+        self.assertGreater(transferred, 0)
         report, choices = edit(self.text, original, COMMAND, lock_envelope=False)
         self.assertTrue(report["feasible"], report)
         plan, = choices
@@ -52,7 +80,10 @@ class HandleMoves(unittest.TestCase):
             shape = Polygon(c["polygon"])
             self.assertTrue(shape.equals(contours[c["name"]]))
             self.assertEqual(shape.area, c["area_mm2"])
-            self.assertEqual(shape.area - before["area_mm2"], {5: -64000, 6: 64000}.get(c["number"], 0))
+            number = c["number"]
+            self.assertEqual(number, before["number"])
+            self.assertEqual(floors[number].area, before["area_mm2"])
+            self.assertEqual(shape.area - floors[number].area, {5: -transferred, 6: transferred}.get(number, 0))
 
     def test_direction_survives_reflection_and_alternative_programme(self):
         other, choices = studies("appartement_76")

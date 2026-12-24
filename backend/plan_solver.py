@@ -101,7 +101,7 @@ def _options(rows, iw, ih, t, door):
                 yield rank, (sides, sd, nd, ch, day, scale, data, len(bands[0]))
 
 
-def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
+def _solve(params, rows, iw, ih, t, door, *, adaptive=False, lateral=False):
     from ortools.sat.python import cp_model
     _, sd, nd, ch, day, scale, data, cut, *landing = params
     eh = landing[0] if landing else day
@@ -118,6 +118,19 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
         x = model.new_int_var(low, high, "width_"+str(room["number"]))
         widths.append(x)
         aim(x, ideal, 12)
+        if landing and room["role"] == "bath" and not room.get("toilet") and depth >= door+1550:
+            # Prefer enough frontage to retain a bathroom window when moving
+            # the hall. Tray + dry pier + minimum bay + end return (mm).
+            frontage = 850 + 300 + 350 + 100
+            deficit = model.new_int_var(0, frontage, "bath_frontage_shortfall")
+            model.add(deficit >= frontage-x)
+            costs.append(5*depth*deficit)
+        if landing and room["role"] == "bedroom":
+            # Keep headroom for later private partition movements. A room
+            # right on the lower bound cannot donate any of its footprint.
+            shortfall = model.new_int_var(0, iw*ih, "bedroom_reserve")
+            model.add(shortfall >= round(room["target"]*min(scale, .975))-x*depth)
+            costs.append(2*shortfall)
         closed.append(x*depth)
         walls.append(t*(depth+x+t) + (t*(x+t) if room["role"] == "wc" and depth < (sd if len(widths) <= cut else nd) else 0))
     sw = sum(widths[:cut])+cut*t
@@ -137,8 +150,8 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
             costs.append(25*loss)
         model.add(sw <= iw-2450)
         if landing:
-            if eh == nd+t:
-                model.add(cw >= nw+800)
+            if lateral or eh == nd+t:
+                model.add(cw >= nw+door)
             else:
                 model.add(cw == nw)
         elif day > nd+t:
@@ -149,8 +162,11 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
         model.add(sw <= iw-2750)
         model.add(day <= nd+t)
     model.add(day >= max(900, door)+150)
-    ew = model.new_int_var(max(900, door)+200, iw, "entry_width")
-    kw = iw-nw-ew-kitchen_wall
+    if lateral:
+        ew = kw = iw-nw
+    else:
+        ew = model.new_int_var(max(900, door)+200, iw, "entry_width")
+        kw = iw-nw-ew-kitchen_wall
     min_kw = max(1800, door+950) if kitchen_wall else 1800
     model.add(kw >= min_kw)
     if landing:
@@ -185,18 +201,60 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False):
                   ew=solver.value(ew), kw=solver.value(kw), day=day)
     if landing:
         result['entry_depth'] = eh
+    if lateral:
+        result["lateral"] = True
     return result
 
 
-def layouts(rows, size):
+def _basic(rows, private):
+    return (len(private) <= 6 and sum(r["role"] == "bath" for r in private) == 1 and
+            not any(r.get("closed") or r.get("toilet") or r["role"] == "office" for r in rows))
+
+
+def living_possible(rows, size):
+    """Preflight only. A surviving parameter family is not a verified plan.
+
+    Stop at coarse feasibility bounds, before CP-SAT or drawing. This allows
+    the caller to ask before even attempting a route through the day room.
+    """
+    from apartment_search import alternatives
+
     w, h, a, t, door = size
     iw, ih = w-2*a, h-2*a
     private = [r for r in rows if r["role"] in ("bedroom", "office", "bath", "wc")]
-    basic = (len(private) <= 6 and sum(r["role"] == "bath" for r in private) == 1 and
-             not any(r.get("closed") or r.get("toilet") or r["role"] == "office" for r in rows))
+    if _basic(rows, private) and next(_options(rows, iw, ih, t, door), None) is not None:
+        return True
+    options = alternatives(rows, private, iw, ih, t, door, through_living=True)
+    return next(options, None) is not None
+
+
+def layouts(rows, size, *, allow_living=False, lateral=False):
+    """Search a single family per call. The default requires a private landing.
+
+    A separate, explicitly authorised pass may use the historic day-room
+    layouts. Never spend the initial candidate budget on those alternatives.
+    """
+    w, h, a, t, door = size
+    iw, ih = w-2*a, h-2*a
+    private = [r for r in rows if r["role"] in ("bedroom", "office", "bath", "wc")]
+    if not allow_living:
+        if lateral:
+            from side_entry import axial
+            # Prefer a straight hall with the kitchen beside the lounge.
+            # If the two day rooms need not touch, also try a side landing
+            # between them. That layout still keeps the night route private.
+            yield from axial(rows, private, iw, ih, t, door)
+            kitchen = next(r for r in rows if r["role"] == "kitchen")
+            if not kitchen.get("open_kitchen") and not re.search(
+                    r"\b(?:ouverte|open)\b", folded(kitchen["name"])):
+                yield from _adaptive(rows, private, iw, ih, t, door, lateral=True)
+        else:
+            yield from _adaptive(rows, private, iw, ih, t, door)
+        return
+    basic = _basic(rows, private)
     compact = sum(r["role"] == "bedroom" for r in private) == 1
     if compact or not basic:
-        yield from _adaptive(rows, private, iw, ih, t, door)
+        yield from _adaptive(rows, private, iw, ih, t, door, through_living=True)
         if not basic:
             return
     options = sorted(_options(rows, iw, ih, t, door), key=lambda item: item[0])
@@ -215,25 +273,14 @@ def layouts(rows, size):
             yielded += 1
             yield solution
     if yielded < 3 and not compact:
-        yield from _adaptive(rows, private, iw, ih, t, door)
+        yield from _adaptive(rows, private, iw, ih, t, door, through_living=True)
 
 
-def _adaptive(rows, private, iw, ih, t, door):
+def _adaptive(rows, private, iw, ih, t, door, *, through_living=False, lateral=False):
     from apartment_search import alternatives
-    # Reserve a trial for a different façade assignment and a rectangular
-    # day zone, useful for the optional lateral entrance.
-    proposals = list(alternatives(rows, private, iw, ih, t, door))
-    deferred, delivered = [], 0
-    for params in proposals:
-        if len(params) > 8 and delivered >= 2:
-            deferred.append(params)
-            continue
-        solution = _solve(params, rows, iw, ih, t, door, adaptive=True)
-        if solution is not None:
-            delivered += 1
-            yield solution
-    for params in deferred:
-        solution = _solve(params, rows, iw, ih, t, door, adaptive=True)
+    for params in alternatives(rows, private, iw, ih, t, door,
+                               through_living=through_living, lateral=lateral):
+        solution = _solve(params, rows, iw, ih, t, door, adaptive=True, lateral=lateral)
         if solution is not None:
             yield solution
 

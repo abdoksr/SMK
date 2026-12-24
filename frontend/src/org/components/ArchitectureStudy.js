@@ -38,6 +38,21 @@ export function validVariant(report, index) {
     !report.requirements?.some(r => r.status === "blocked");
 }
 
+// An invitation to explore an exception is never an approval to draw.
+export function livingOffer(report) {
+  const code = report?.living_consent;
+  return report?.feasible === false && !report.token && !report.variants?.length &&
+    report.issues?.length && typeof code === "string" && /^[0-9a-f]{64}$/i.test(code) ? code : null;
+}
+
+export function LivingException({ fr }) {
+  return <p className="border-l-2 pl-3 font-medium" style={{borderColor:"var(--org-accent)"}}
+    data-testid="design-living-exception">
+    {fr ? "Exception · Depuis l’entrée, il faut traverser le séjour pour rejoindre le dégagement."
+      : "Exception · You must cross the living room to reach the hall from the entrance."}
+  </p>;
+}
+
 // Reject stale previews, including a previous variant returned after a new check.
 export function matchesPreview(plan, study, variant) {
   return plan.kind === "architecture" && !blocked(plan.issues) && !!plan.geometry &&
@@ -201,13 +216,21 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
       </label>)}
     </div>
     {reason && <p className="text-xs" style={{color:"var(--org-accent)"}}>{reason}</p>}
-    <PrimaryBtn testId="design-feasibility" disabled={busy || !!reason} onClick={check}>
+    <PrimaryBtn testId="design-feasibility" disabled={busy || !!reason} onClick={() => check()}>
       {tr("Vérifier la faisabilité", "Check feasibility")}
     </PrimaryBtn>
     {report && <div className="space-y-3 rounded-xl border p-3 sm:p-4" style={border}>
       <h3 className="font-semibold" role="status">{ready ? tr("À valider avant le dessin", "Review before drawing") :
         tr("Dessin bloqué · vérifiez le programme", "Drawing blocked · check the brief")}</h3>
       <Issues items={report.issues} fr={fr}/>
+      {livingOffer(report) && <div className="space-y-2">
+        <p>{tr("Vous pouvez modifier le programme ou autoriser une recherche avec passage par le séjour. Cet accord vaut uniquement pour ce projet et ce programme.",
+          "Edit the brief or allow a search through the living room. Permission applies only to this project and brief.")}</p>
+        <GhostBtn testId="design-allow-living" disabled={busy || !!reason} onClick={() => check(true)}>
+          {tr("J’autorise l’étude d’un accès par le séjour", "Allow a route through the living room for this study")}
+        </GhostBtn>
+      </div>}
+      {ready && report.via_living && <LivingException fr={fr}/>}
       {!ready && report.issues?.[0]?.adjustment && <GhostBtn testId="design-try-size" disabled={busy}
         onClick={()=>{const {width,depth}=report.issues[0].adjustment;update({width,depth});}}>
         {tr("Reporter ces dimensions dans le formulaire","Use these dimensions in the form")}
