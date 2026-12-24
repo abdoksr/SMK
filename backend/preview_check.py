@@ -129,6 +129,9 @@ def _architecture_dxf(data, plan):
     if (audit.errors or audit.fixes or doc.header.get("$INSUNITS") != 4
             or any(not layers.get("SMK-" + layer) for layer in needed)):
         raise RuntimeError("Architecture DXF structure")
+    if ("SMK-A3" not in doc.layouts or not layers.get("SMK-AXES") or not layers.get("SMK-HACHURES")
+            or not doc.layouts.get("SMK-A3").query('INSERT[layer=="SMK-CARTOUCHE"]')):
+        raise RuntimeError("Architecture DXF layout")
     dimensions = [round(d.get_measurement(), 3) for d in model.query('DIMENSION[layer=="SMK-COTES"]')]
     if len(dimensions) < 3 or not {width, depth}.issubset(dimensions):
         raise RuntimeError("Architecture DXF dimensions")
@@ -161,6 +164,45 @@ def _architecture_pdf(data):
             or not data.startswith(b"xref", int(trailer[1]))
             or any(abs(float(size)*25.4/72 - mm) > .01 for size, mm in zip(page.groups(), (420, 297)))):
         raise RuntimeError("Architecture PDF structure")
+
+
+async def verify_revisions(plan, text):
+    """Use the revision service in memory. Run after authentication without saving a drawing."""
+    from architecture_engine import digest
+    from space_program import Revision, RevisionChoice, revision_candidates, chosen_revision, render_plan
+
+    study = {"text": text}
+    original = digest(plan)
+    bedroom = next(c for c in plan["cells"] if c["role"] == "bedroom" and "2" in c["name"])
+    others = [c["number"] for c in plan["cells"] if c["role"] == "bedroom" and c != bedroom]
+    blocked = Revision(source_id=original, instruction="Ajoute une fenêtre dans la chambre 2.",
+                       locked_rooms=others, lock_envelope=True)
+    rejected, options = await asyncio.to_thread(revision_candidates, study, plan, blocked)
+    if options or rejected["issues"][0]["id"] != "SHELL":
+        raise RuntimeError("Architecture revision lock")
+
+    async def first(parent, request):
+        report, _ = await asyncio.to_thread(revision_candidates, study, parent, request)
+        if not report["feasible"]:
+            raise RuntimeError("Architecture revision unavailable")
+        choice = RevisionChoice(**request.model_dump(), variant=report["variants"][0]["id"],
+                                token=report["token"], confirmed=True)
+        return await asyncio.to_thread(chosen_revision, study, parent, choice)
+
+    window = await first(plan, blocked.model_copy(update={"lock_envelope": False}))
+    count = lambda p: sum(o["kind"] == "window" and o["a"] == bedroom["number"] for o in p["openings"])
+    if count(window) != count(plan)+1:
+        raise RuntimeError("Architecture window")
+    child = await first(window, Revision(source_id=digest(window), locked_rooms=others+[bedroom["number"]],
+                        lock_envelope=True, instruction="Agrandis le salon de 2 m² sans modifier la surface totale."))
+    living = lambda p: next(c["area_mm2"] for c in p["cells"] if c["role"] == "living")
+    if (digest(plan) != original or child["revision"]["number"] != 2 or child["area"] != plan["area"]
+            or abs(living(child)-living(plan)-2000000) > 5000 or count(child) != count(window)
+            or window["geometry"]["walls"] != child["geometry"]["walls"]):
+        raise RuntimeError("Architecture revision mismatch")
+    await asyncio.to_thread(_architecture_dxf, (await render_plan(child, {}, "dxf", "fr")).body, child)
+    _architecture_pdf((await render_plan(child, {}, "pdf", "fr")).body)
+    log.info("SMK28 revisions=ok lock=ok window=ok lounge=+2m2 original=intact layout=A3 dxf=mm pdf=A3 write=none")
 
 
 async def verify_architecture(post, get, path, history):
@@ -210,6 +252,8 @@ async def verify_architecture(post, get, path, history):
             raise RuntimeError("Architecture history changed")
         log.info("SMK28 brief=%gm2 rooms=%d analysis=ok feasibility=ok geometry=ok dxf=mm pdf=A3 write=none png=ok variants=%d",
                  net, count, len(result["variants"]))
+        if filename == "appartement_b.txt":
+            await verify_revisions(plan, text)
     for change, reason in (({"depth": 3}, "CAPACITY"), ({"wall": None}, "MISSING")):
         rejected = (await post("/feasibility", {**request, **change})).json()
         if (rejected["feasible"] or rejected["token"] or rejected["variants"]
@@ -243,7 +287,8 @@ async def design(api, auth, other, get, project):
             (root + "/archicad/kit", "SMK-Archicad.py", b"127.0.0.1")]:
         downloaded = (await api.get(url, headers=auth)).raise_for_status().content
         with ZipFile(BytesIO(downloaded)) as data:
-            if data.testzip() or expected not in data.read(entry):
+            if (data.testzip() or expected not in data.read(entry)
+                    or entry.endswith(".py") and b"--check" not in data.read(entry)):
                 raise RuntimeError("Invalid kit")
     history = await get(path + "/history")
     await get(root + "/archicad")

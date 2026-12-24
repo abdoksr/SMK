@@ -97,8 +97,18 @@ def _area(port, zones):
     return areas
 
 
-def collect(port):
+def product_info(port):
+    """Check only the local API identity before requesting any elements."""
     info = read(port, "GetProductInfo")
+    version = info["version"]
+    build = info["buildNumber"]
+    if not _count(version, 99) or version < 24 or not _count(build) or not build:
+        raise ValueError("Version Archicad incompatible.")
+    return version, build
+
+
+def collect(port):
+    version, build = product_info(port)
     counts, zones = {}, []
     for kind in TYPES:
         rows = read(port, "GetElementsByType", elementType=kind)["elements"]
@@ -111,7 +121,7 @@ def collect(port):
         if kind == "Zone":
             zones = [{"elementId": {"guid": value}} for value in ids]
     areas = []
-    if zones and info["version"] >= 25:
+    if zones and version >= 25:
         try:
             areas = _area(port, zones)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
@@ -120,7 +130,7 @@ def collect(port):
     return validate({
         "format": FORMAT,
         "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "version": info["version"], "build": info["buildNumber"], "counts": counts,
+        "version": version, "build": build, "counts": counts,
         "measured_zones": len(areas), "area_m2": round(math.fsum(areas), 4) if areas else None,
     })
 
@@ -128,9 +138,15 @@ def collect(port):
 def main():
     parser = argparse.ArgumentParser(description="Lecture locale de la maquette ouverte dans Archicad")
     parser.add_argument("--port", type=int, default=19723, choices=range(19723, 19744))
-    port = parser.parse_args().port
+    parser.add_argument("--check", action="store_true", help="Tester la connexion sans lire les éléments.")
+    args = parser.parse_args()
     try:
-        report = collect(port)
+        if args.check:
+            version, build = product_info(args.port)
+            print(f"Archicad {version} / build {build} / port {args.port}")
+            print("Connexion locale OK. Aucun element lu. Aucun rapport cree.")
+            return 0
+        report = collect(args.port)
         filename = "SMK-Archicad-" + report["created_at"].replace(":", "") + ".json"
         with Path(__file__).resolve().with_name(filename).open("x", encoding="utf-8") as out:
             json.dump(report, out, indent=2, allow_nan=False)

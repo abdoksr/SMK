@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { Download } from "lucide-react";
+import { PrimaryBtn } from "./kit";
+import { checkDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
+
+const muted = { color:"var(--ink-muted)" };
+const border = { borderColor:"var(--org-border)" };
+const input = "min-w-0 w-full rounded-lg border px-2 py-2 text-sm";
+const field = { ...border, backgroundColor:"var(--surface)", color:"var(--ink)" };
+
+function Workstation({ plan, fr }) {
+  const tr = (a,b) => fr ? a : b;
+  const [status, setStatus] = useState("pending");
+  const [width, setWidth] = useState("");
+  const [depth, setDepth] = useState("");
+  const [version, setVersion] = useState("");
+  const [checks, setChecks] = useState({});
+  const expected = [plan.width, plan.depth].map(n => Math.round(1000*n));
+  const measured = [width, depth];
+  const scale = scaleCheck(expected, measured);
+  const validVersion = /^[1-9]\d$/.test(version);
+  const dimensions = expected.join(" × ")+" mm";
+  const reference = /^[a-f0-9]{16}$/.test(plan.id) ? plan.id : "";
+  const checklist = [
+    ["layers", tr("J’ai vérifié les calques et les contours des pièces sur SMK-SURFACES.",
+      "I checked the layers and room outlines on SMK-SURFACES.")],
+    ["annotations", tr("Les noms, accents, cotes et l’orientation nord correspondent au PDF.",
+      "Names, accents, dimensions and north orientation match the PDF.")],
+    ["openings", tr("J’ai comparé les ouvertures, les battements des portes et le mobilier au PDF.",
+      "I compared openings, door swings and furnishings to the PDF.")],
+  ];
+  const reviewed = checklist.every(([key]) => checks[key]);
+  const match = scale === "ok" && status === "ok";
+  const finished = match && reviewed && validVersion;
+  const dxfLabels = {
+    pending: tr("Choisissez le DXF original de l’esquisse affichée.", "Select the original DXF of the displayed sketch."),
+    reading: tr("Vérification locale…", "Checking locally…"),
+    ok: tr("Millimètres, murs, cloisons et contours identiques à l’esquisse.",
+      "Millimetres, walls, partitions and outlines match the sketch."),
+    mismatch: tr("La géométrie diffère de cette variante. Reprenez le DXF correspondant.",
+      "The geometry differs from this option. Select its matching DXF."),
+    invalid: tr("Sélectionnez un export DXF SMK non modifié de 2 Mo maximum.",
+      "Choose an unmodified SMK DXF export up to 2 MB."),
+    units: tr("Le DXF ne déclare pas correctement le millimètre. Exportez-le à nouveau.",
+      "The DXF does not declare millimetres correctly. Export again."),
+  };
+  const scaleLabels = {
+    pending: tr("Mesurez les deux dimensions dans Archicad.", "Measure both dimensions in Archicad."),
+    invalid: tr("Entrez des longueurs positives en mm sans texte.", "Enter positive values in mm without text."),
+    ok: tr("Les deux mesures saisies correspondent.", "Both entered measurements match."),
+    mismatch: tr("Écart de mesure. Vérifiez le millimètre, la largeur et la profondeur sur une nouvelle copie.",
+      "Measurement mismatch. Check units, width and depth on a fresh copy."),
+  };
+  async function select(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = "";
+    setStatus("reading");
+    setChecks({}); setWidth(""); setDepth(""); setVersion("");
+    try {
+      const eligible = /\.dxf$/i.test(file.name) && file.size > 0 && file.size <= 2000000;
+      setStatus(eligible ? checkDrawing(await file.text(), plan) : "invalid");
+    } catch {
+      setStatus("invalid");
+    }
+  }
+  function receipt() {
+    if (!finished) return;
+    const lines = [
+      tr("SMK • Essai Archicad déclaré sur le poste", "SMK • Self-reported Archicad workstation check"),
+      new Date().toISOString(), "Archicad " + version,
+      ...(reference ? [tr("Variante", "Option")+" · "+reference] : []),
+      tr("Référence SMK", "SMK reference")+" · "+dimensions,
+      tr("Contrôle local du DXF", "Local DXF check")+" · "+dxfLabels.ok,
+      tr("Mesures déclarées", "Entered measurements")+" · "+measured.map(measuredMm).join(" × ")+" mm",
+      ...checklist.map(([, label]) => "✓ "+label),
+      tr("Essai manuel. Aucune validation BIM, réglementaire ou de conception.",
+        "Manual check only. No BIM, regulatory or design approval."),
+    ];
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob(["\ufeff"+lines.join("\r\n")], {type:"text/plain;charset=utf-8"}));
+    link.href = url;
+    link.download = "SMK-Archicad-"+expected.join("x")+(reference ? "-"+reference : "")+".txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  return <details className="min-w-0 rounded-lg border p-3" style={border}>
+    <summary className="cursor-pointer font-medium" data-testid="archicad-test">
+      {tr("Tester le DXF sur le poste", "Check the DXF on your workstation")} · {dimensions}
+    </summary>
+    <div className="mt-3 min-w-0 space-y-3">
+      {reference && <p className="break-all text-xs" style={muted}>{tr("Variante", "Option")} · {reference}</p>}
+      <p style={muted}>{tr(
+        "Cet essai reste dans le navigateur. Aucun DXF ni résultat n’est envoyé. Il ne lance pas Archicad.",
+        "This test stays in your browser. It sends no DXF or results and does not launch Archicad.")}</p>
+      <h5 className="font-medium">{tr("1. Contrôler l’export SMK", "1. Check the SMK export")}</h5>
+      <p>{tr("Téléchargez le PDF et le DXF de cette variante. Choisissez le DXF pour comparer ses contours avant import.",
+        "Download this option’s PDF and DXF. Select the DXF to compare its outlines before importing.")}</p>
+      <label className="inline-flex cursor-pointer rounded-lg border px-3 py-2 font-medium focus-within:ring" style={border}>
+        {tr("Sélectionner le DXF", "Choose DXF")}
+        <input type="file" className="sr-only" accept=".dxf" disabled={status==="reading"}
+          data-testid="archicad-dxf" onChange={select}/>
+      </label>
+      <p data-testid="archicad-dxf-result" data-state={status} role="status"
+        style={["pending","reading","ok"].includes(status) ? muted : {color:"var(--danger)"}}>{dxfLabels[status]}</p>
+      {status==="ok" && <>
+        <h5 className="font-medium">{tr("2. Mesurer dans Archicad", "2. Measure in Archicad")}</h5>
+        <p>{tr("Ouvrez le DXF dans un document vierge, en millimètres. Mesurez les faces extérieures des murs, sans reprendre les cotes écrites ou le format de présentation.",
+          "Open the DXF in a blank document in millimetres. Measure the outer wall faces independently of the printed dimensions and paper size.")}</p>
+        <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
+          {[[tr("Largeur", "Width"), width, setWidth, "width"], [tr("Profondeur", "Depth"), depth, setDepth, "depth"]]
+            .map(([title,value,set,key],i) => <label key={key} className="min-w-0">{title} · mm
+              <input data-testid={"archicad-"+key} className={input} style={field} value={value} inputMode="decimal"
+                maxLength={15} autoComplete="off" aria-invalid={!!value && measuredMm(value)!==expected[i]}
+                onChange={event => {set(event.target.value); setChecks({});}}/>
+            </label>)}
+          <label className="min-w-0">{tr("Version Archicad", "Archicad version")}
+            <input data-testid="archicad-version" className={input} style={field} value={version} inputMode="numeric"
+              maxLength={2} autoComplete="off" placeholder={tr("Deux chiffres", "Two digits")}
+              aria-invalid={!!version && !validVersion} onChange={e => {if (validVersion) setChecks({}); setVersion(e.target.value);}}/>
+          </label>
+        </div>
+        <p data-testid="archicad-scale" data-state={scale} role="status" style={["ok","pending"].includes(scale) ? muted : {color:"var(--danger)"}}>
+          {scaleLabels[scale]}</p>
+        {match && <>
+          <h5 className="font-medium">{tr("3. Comparer au PDF", "3. Compare with the PDF")}</h5>
+          {checklist.map(([key,label]) => <label className="flex items-start gap-2" key={key}>
+            <input type="checkbox" className="mt-1" data-testid={"archicad-review-"+key} checked={!!checks[key]}
+              onChange={e => setChecks({...checks,[key]:e.target.checked})}/>
+            {label}
+          </label>)}
+          {!validVersion && <p style={muted}>{tr("Indiquez aussi le numéro de version Archicad.",
+            "Enter the Archicad version number as well.")}</p>}
+          <PrimaryBtn testId="archicad-receipt" disabled={!finished} onClick={receipt}>
+            <Download size={15}/>{tr("Fiche d’essai locale", "Local check record")}
+          </PrimaryBtn>
+          <p style={muted}>{tr("Mesures et vérifications déclaratives. Téléchargez la fiche avant de quitter la variante.",
+            "Measurements and checks are self-reported. Save the record before leaving this option.")}</p>
+        </>}
+      </>}
+    </div>
+  </details>;
+}
+
+export default function ArchicadTest({ plan, fr }) {
+  if (plan?.kind !== "architecture" || !plan.geometry || !plan.cells?.length ||
+      ![plan.width,plan.depth].every(n => Number.isFinite(n) && n>0) || plan.issues?.some(i => i.severity==="critical")) {
+    return <p style={muted}>{fr ? "Tracez une esquisse contrôlée pour tester l’import DXF sur le poste." :
+      "Draw a checked sketch to test the DXF import on your workstation."}</p>;
+  }
+  // Opening any new geometry or revision clears the prior user's assertions.
+  return <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.geometry,plan.cells.map(c=>c.polygon)])}
+    plan={plan} fr={fr}/>;
+}

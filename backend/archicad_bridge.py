@@ -29,14 +29,42 @@ python -I "%~dp0SMK-Archicad.py"
 if errorlevel 1 echo Echec de lecture. Consultez Guide.txt et verifiez Python 3.
 pause
 """
-GUIDE = """SMK · Lire une maquette Archicad sous Windows
+GUIDE = """SMK 2.8 · Essai Archicad sur le poste du studio
+
+A. Vérifier l’échelle de l’esquisse 2D
+
+1. Depuis Assistant plans, choisir une variante et télécharger son PDF et son DXF.
+   Dans le volet Archicad, sélectionner ce DXF pour le contrôle local du dessin.
+   Il reste dans le navigateur. Ce contrôle ne lance pas Archicad.
+2. Dans Archicad, ouvrir le DXF dans un document vierge et choisir le millimètre
+   dans les réglages de traduction. Ne pas importer dans la maquette originale.
+3. Mesurer la largeur et la profondeur entre les faces extérieures opposées des murs.
+   Utiliser l’outil de mesure, indépendamment des cotes écrites, et afficher les mm.
+   Ignorer le cadre papier, les axes et les traits de cote pour ces deux mesures.
+4. Saisir les mesures et la version Archicad dans le volet d’essai de SMK.
+   Les mesures doivent correspondre aux dimensions proposées au millimètre près.
+   Si elles diffèrent, contrôler les unités, le sens des axes et la variante exportée.
+5. Comparer avec le PDF. Activer le calque SMK-SURFACES, masqué par défaut.
+   Vérifier les contours, les accents, le nord, les blocs et le sens des portes.
+   Télécharger la fiche de contrôle locale avant de quitter la variante.
+   Les résultats sont déclaratifs et ne constituent pas une validation de conception.
+
+L’import 2D ne crée pas automatiquement de zones BIM. Pour lire les éléments
+natifs d’une maquette Archicad, utiliser la procédure suivante, séparément.
+
+B. Tester la lecture seule de la maquette sous Windows
 
 1. Extraire tous les fichiers du ZIP dans un dossier privé et accessible en écriture.
 2. Vérifier que Python 3.10 ou ultérieur est installé sur le poste. Aucune extension Python n'est nécessaire.
 3. Ouvrir uniquement la maquette souhaitée dans Archicad 24 ou ultérieur. Vérifier les zones avant la lecture.
-4. Lancer Lire-la-maquette.cmd dans le dossier extrait. Ne pas modifier ni fermer la maquette pendant la lecture.
+4. Dans le dossier extrait, ouvrir un terminal et tester uniquement la connexion.
+   py -3 -I SMK-Archicad.py --check
+   Si le lanceur py est absent, utiliser python -I SMK-Archicad.py --check
+   Le diagnostic lit la version et le numéro de compilation, sans créer de fichier.
+   Si la réponse est absente ou inattendue, vérifier la version, l’instance et le port.
+   Lancer ensuite Lire-la-maquette.cmd pour produire le résumé. Garder la maquette ouverte.
 5. Contrôler le nouveau fichier SMK-Archicad-…json. Dans le projet concerné, ouvrir l'onglet des plans,
-   sélectionner le fichier, comparer le récapitulatif puis confirmer le rattachement au bon projet.
+   sélectionner le fichier et comparer le récapitulatif sans le rattacher lors de cet essai.
 
 Le lecteur effectue uniquement des demandes de lecture sur 127.0.0.1, port 19723 par défaut.
 Pour une instance sur un autre port Archicad connu (19723 à 19743), utiliser la commande suivante
@@ -47,7 +75,24 @@ Le fichier contient la date UTC, la version, les décomptes de huit types et le 
 Les surfaces sont celles de Zone_CalculatedArea, lorsque cette propriété est disponible à partir de la version 25.
 La somme peut être partielle. Vérifier les zones dans Archicad et ne pas l'utiliser automatiquement dans les contrats.
 Le lecteur ne transmet aucun fichier à SMK. Seul l'import confirmé depuis le navigateur enregistre le rapport.
-Pour tester le DXF, utiliser une copie de travail et vérifier l'échelle en millimètres avant toute utilisation.
+Ne pas transmettre le JSON lors d’un simple essai local. Fermer la copie de travail sans enregistrer.
+
+SMK 2.8 · Archicad workstation test
+
+1. Download the PDF and DXF of the same option. In SMK, select the DXF for a local check.
+2. Open the DXF in a blank Archicad document with the translator set to millimetres.
+3. Measure exterior wall faces along both axes. Do not read the dimension labels.
+4. Enter the dimensions in mm and your Archicad version in the SMK test panel.
+5. Compare layers, contours, accents, north and openings to the PDF. Save the local
+   checklist before leaving this option. The results are self-reported.
+6. The separate Windows reader requires Python 3.10 or later and a native model.
+   Open only the intended model in Archicad. In the extracted folder, run
+   py -3 -I SMK-Archicad.py --check
+   The check reads the version and build only. For another known local port, append
+   --port 19724 with the correct port. No file is created by this check.
+7. To read quantities, run Lire-la-maquette.cmd. The JSON summary stays local
+   unless you explicitly attach it in SMK. Partial or unavailable areas must be
+   checked in Archicad. No model is modified. Close the test copy without saving.
 """
 
 
@@ -67,7 +112,8 @@ async def kit(pid: str, user=Depends(director)):
         bundle.writestr("Lire-la-maquette.cmd", LAUNCHER.replace("\n", "\r\n").encode("ascii"))
         bundle.writestr("Guide.txt", GUIDE.replace("\n", "\r\n").encode("utf-8-sig"))
     return Response(content.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="SMK-Archicad.zip"'})
+                    headers={"Content-Disposition": 'attachment; filename="SMK-Archicad.zip"',
+                             "Cache-Control": "private, no-store"})
 
 
 @router.get(BASE)

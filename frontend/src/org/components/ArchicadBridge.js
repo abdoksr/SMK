@@ -5,6 +5,7 @@ import { useLang } from "@/org/context/LangContext";
 import { useAuth } from "@/org/context/AuthContext";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
+import ArchicadTest from "./ArchicadTest";
 
 const types = {
   Wall: ["Murs", "Walls"], Door: ["Portes", "Doors"], Window: ["Fenêtres", "Windows"],
@@ -51,7 +52,7 @@ function Summary({ row, fr }) {
   </div>;
 }
 
-export default function ArchicadBridge({ id }) {
+export default function ArchicadBridge({ id, plan }) {
   const { user } = useAuth();
   const { lang } = useLang();
   const [open, toggle] = useState(false);
@@ -62,11 +63,11 @@ export default function ArchicadBridge({ id }) {
     <summary data-testid="archicad-open" className="cursor-pointer font-medium">
       {lang === "fr" ? "Archicad · Lire une maquette" : "Archicad · Read a model"}
     </summary>
-    {open && <Reader key={id} id={id} fr={lang === "fr"} />}
+    {open && <Reader key={id} id={id} plan={plan} fr={lang === "fr"} />}
   </details>;
 }
 
-function Reader({ id, fr }) {
+function Reader({ id, fr, plan }) {
   const [selected, select] = useState(null);
   const [busy, working] = useState(false);
   const [notice, notify] = useState("");
@@ -123,10 +124,15 @@ function Reader({ id, fr }) {
   }
 
   return <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3">
-    <p>{tr("Sur Windows avec Python 3.10 ou ultérieur, extrayez le kit. Ouvrez uniquement la maquette voulue dans Archicad, puis lancez Lire-la-maquette.cmd.",
-      "On Windows with Python 3.10 or later, extract the kit. Open only the intended model in Archicad and run Lire-la-maquette.cmd.")}</p>
-    <p style={muted}>{tr("Lecture locale seule. Pour tester l’esquisse, importez séparément le DXF en millimètres dans une copie de travail.",
-      "Local read-only access. To try the sketch, import the DXF separately in millimetres into a working copy.")}</p>
+    <ArchicadTest fr={fr} plan={plan}/>
+    <h4 className="font-semibold">{tr("Lire les éléments BIM sur Windows", "Read BIM elements on Windows")}</h4>
+    <p>{tr("Les traits d’un DXF ne constituent pas des zones BIM. Pour une maquette native, extrayez le kit et ouvrez uniquement la copie à lire dans Archicad.",
+      "DXF linework does not define BIM zones. For a native model, extract the kit and open only the intended copy in Archicad.")}</p>
+    <p style={muted}>{tr("Avec Python 3.10 ou plus récent, testez la connexion depuis le dossier extrait. Cette commande vérifie la version sans lire les éléments ni écrire de fichier.",
+      "With Python 3.10 or later, test the connection in the extracted folder. This command checks the version without reading elements or creating a file.")}</p>
+    <code className="block break-words text-xs">py -3 -I SMK-Archicad.py --check</code>
+    <p>{tr("Pour créer le résumé JSON en lecture seule, lancez Lire-la-maquette.cmd. Le fichier reste sur votre poste jusqu’au rattachement explicite.",
+      "For a read-only JSON summary, run Lire-la-maquette.cmd. The report stays on the workstation until you explicitly attach it.")}</p>
     <div className="flex flex-wrap items-center gap-2">
       <GhostBtn testId="archicad-kit" onClick={kit}><Download size={15} />{tr("Kit Windows", "Windows kit")}</GhostBtn>
       <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 font-medium focus-within:ring" style={border}>

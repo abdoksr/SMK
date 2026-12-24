@@ -5,6 +5,7 @@ import { useAuth } from "@/org/context/AuthContext";
 import { LangProvider } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge, { validReport } from "./ArchicadBridge";
+import { checkDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
 
 jest.mock("@/org/context/AuthContext", () => ({ useAuth: jest.fn() }));
 jest.mock("@/org/lib/api", () => ({
@@ -21,10 +22,10 @@ let root, qc, host;
 const find = name => host.querySelector('[data-testid="archicad-' + name + '"]');
 const tick = async () => act(async () => { await new Promise(resolve => setTimeout(resolve, 18)); });
 
-async function mount(role) {
+async function mount(role, plan) {
   useAuth.mockReturnValue({ user: { role } });
   await act(async () => root.render(
-    <QueryClientProvider client={qc}><LangProvider><ArchicadBridge id="p" /></LangProvider></QueryClientProvider>
+    <QueryClientProvider client={qc}><LangProvider><ArchicadBridge id="p" plan={plan} /></LangProvider></QueryClientProvider>
   ));
 }
 
@@ -86,4 +87,88 @@ test("invalid file stays local, valid report requires confirmation, failed impor
   expect(api.post).toHaveBeenLastCalledWith("/projects/p/archicad", report);
   expect(find("preview")).toBeNull();
   expect(find("status")).toBeTruthy();
+});
+
+const wall = [[0,0],[7000,0],[7000,200],[0,200]];
+const partition = [[2500,200],[2600,200],[2600,4800],[2500,4800]];
+const surface = [[200,200],[2500,200],[2500,4800],[200,4800]];
+const drawn = {
+  kind:"architecture", width:7, depth:5, geometry:{ walls:[wall], partitions:[partition] },
+  id:"1245", cells:[{polygon:surface}],
+};
+const entity = (layer,pts) => [0,"LWPOLYLINE",8,layer,70,1,90,pts.length,...pts.flatMap(([x,y]) => [10,x,20,y])];
+const sample = [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+  ...entity("SMK-MURS",wall),...entity("SMK-CLOISONS",partition),...entity("SMK-SURFACES",surface),
+  0,"ENDSEC",0,"EOF"].join("\n");
+
+test("local DXF reader requires millimetres, closure and exact model contours", () => {
+  expect(checkDrawing(sample,drawn)).toBe("ok");
+  expect(checkDrawing(sample.replace(/\n/g,"\r\n"),drawn)).toBe("ok");
+  expect(checkDrawing(sample.replace("70\n4","70\n6"),drawn)).toBe("units");
+  expect(checkDrawing(sample.replace("LWPOLYLINE","LINE"),drawn)).toBe("invalid");
+  expect(checkDrawing(sample.replace("70\n1","70\n0"),drawn)).toBe("invalid");
+  expect(checkDrawing(sample.replace("7000","7001"),drawn)).toBe("mismatch");
+  expect(checkDrawing(sample.replace("ENTITIES","BLOCKS"),drawn)).toBe("mismatch");
+  expect(checkDrawing(sample.replace("EOF",""),drawn)).toBe("invalid");
+  expect(checkDrawing(sample.replace("7000","NaN"),drawn)).toBe("invalid");
+  expect(checkDrawing(sample,{ ...drawn,cells:[{polygon:partition}] })).toBe("mismatch");
+});
+
+test("millimetres are never implicitly multiplied, swapped or rounded", () => {
+  expect(scaleCheck([7000,5000],["7 000,0","5 000"])).toBe("ok");
+  expect(scaleCheck([7000,5000],["7","5"])).toBe("mismatch");
+  expect(scaleCheck([7000,5000],["5000","7000"])).toBe("mismatch");
+  expect(scaleCheck([7000,5000],["7000.1","5000"])).toBe("mismatch");
+  expect(scaleCheck([7000,5000],["","5000"])).toBe("pending");
+  for (const v of ["7mm","0","-3","00 2","5e3","x","7.000,0"]) expect(measuredMm(v)).toBeNull();
+});
+
+async function input(which,value) {
+  await act(async () => {
+    const el = find(which);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el,value);
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+}
+
+async function selectDrawing(text) {
+  await act(async () => {
+    Object.defineProperty(find("dxf"), "files", { configurable:true, value:[
+      {name:"local.dxf",size:text.length,text:async () => text},
+    ] });
+    find("dxf").dispatchEvent(new Event("change",{bubbles:true}));
+  });
+}
+
+test("workstation check stays local and cannot follow a different sketch", async () => {
+  await mount("direction",drawn);
+  await act(async () => find("open").click());
+  for (let i=0;i<30&&!find("test");i++) await tick();
+  await act(async () => find("test").click());
+  await selectDrawing(sample.replace("7000","4000"));
+  expect(find("dxf-result").dataset.state).toBe("mismatch");
+  expect(find("width")).toBeNull();
+  await selectDrawing(sample);
+  expect(find("dxf-result").dataset.state).toBe("ok");
+  await input("width","7");
+  await input("depth","5000");
+  expect(find("scale").dataset.state).toBe("mismatch");
+  expect(find("receipt")).toBeNull();
+  await input("width","7000");
+  expect(find("scale").dataset.state).toBe("ok");
+  for (const name of ["layers","annotations","openings"]) await act(async () => find("review-"+name).click());
+  expect(find("receipt").disabled).toBe(true);
+  await input("version","28");
+  expect(find("receipt").disabled).toBe(false);
+  await input("depth","4000");
+  expect(find("receipt")).toBeNull();
+  await input("depth","5000");
+  expect(find("receipt").disabled).toBe(true);
+  await mount("direction",{...drawn,id:"2456"});
+  expect(find("dxf-result").dataset.state).toBe("pending");
+  expect(find("receipt")).toBeNull();
+  await mount("direction",{...drawn,issues:[{severity:"critical"}]});
+  expect(find("test")).toBeNull();
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.post).not.toHaveBeenCalled();
 });

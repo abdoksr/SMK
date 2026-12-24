@@ -127,6 +127,30 @@ class Bridge(unittest.TestCase):
             self.assertEqual(response.json(), {"created": True})
             self.assertEqual(self.c.get(self.path).json()["items"][0]["report"], report)
 
+    def test_windows_diagnostic_only_requests_version_and_writes_nothing(self):
+        http, port = self.start_fixture()
+        kit = self.c.get(self.path + "/kit")
+        self.assertEqual(kit.headers["cache-control"], "private, no-store")
+        with ZipFile(BytesIO(kit.content)) as bundle, TemporaryDirectory() as tmp:
+            guide = bundle.read("Guide.txt").decode("utf-8-sig")
+            for part in ("--check", "SMK-SURFACES", "blank Archicad", "mesure"):
+                self.assertIn(part, guide)
+            bundle.extractall(tmp)
+            before = {f.name: f.read_bytes() for f in Path(tmp).iterdir()}
+            command = [sys.executable, "-I", "SMK-Archicad.py", "--check", "--port", str(port)]
+            result = subprocess.run(command, cwd=tmp, check=True, timeout=15, capture_output=True)
+            self.assertIn(b"Archicad 28 / build 3000", result.stdout)
+            self.assertEqual(http.calls, [{"command": "API.GetProductInfo"}])
+            self.assertEqual(before, {f.name: f.read_bytes() for f in Path(tmp).iterdir()})
+            self.assertEqual(self.c.get(self.path).json(), {"items": []})
+
+    def test_incompatible_version_stops_before_reading_elements(self):
+        http, port = self.start_fixture()
+        http.version = 23
+        with self.assertRaises(ValueError):
+            reader.collect(port)
+        self.assertEqual(http.calls, [{"command": "API.GetProductInfo"}])
+
     def test_unavailable_or_missing_surface_never_assumed_zero(self):
         http, port = self.start_fixture()
         http.version = 24

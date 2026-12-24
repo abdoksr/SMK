@@ -70,6 +70,7 @@ class Preview(unittest.TestCase):
         self.assertIn("portals=ok roles=ok", logs)
         self.assertIn("design=5-rooms-70m2 variants=2 pdf=ok dxf=mm kit=ok write=none", logs)
         self.assertIn("studio=4 area=29.95 walls=7000x5000 units=mm polygons=4 audit=ok pdf=ok write=none", logs)
+        self.assertIn("SMK28 revisions=ok lock=ok window=ok lounge=+2m2 original=intact layout=A3", logs)
         self.assertIn("SMK28 impossible=blocked missing=blocked write=none", logs)
         for area, count in [(30, 4), (76, 8), (100, 9), (32.7, 4), (80.5, 8)]:
             self.assertIn(f"SMK28 brief={area}m2 rooms={count} analysis=ok feasibility=ok geometry=ok "

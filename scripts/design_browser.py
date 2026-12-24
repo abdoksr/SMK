@@ -12,11 +12,11 @@ FIXTURES = Path(__file__).resolve().parents[1] / "backend/tests"
 LOCAL_API = "http://127.0.0.1:8121/api/org/projects/"
 
 
-def _post(page, button, action):
+def _post(page, button, action, prefix="design-"):
     """Observe the real request. Do not stub the parser, the solver or the exporter."""
     with page.expect_response(lambda r: r.url.startswith(LOCAL_API) and r.url.endswith("/design/" + action)
                               and r.request.method == "POST", timeout=45000) as event:
-        page.get_by_test_id("design-" + button).click()
+        page.get_by_test_id(prefix + button).click()
     response = event.value
     assert response.ok, (action, response.status, response.text()[:400])
     return response
@@ -148,8 +148,9 @@ def exercise_design(page, download, screenshot):
     _architecture(page, download, screenshot)
 
 
-def _verify_exports(find, download, room_count):
-    records = [line.strip() for line in download(find("design-dxf")).decode("utf-8").splitlines()]
+def _verify_exports(find, download, room_count, prefix="design-"):
+    dxf = download(find(prefix + "dxf"))
+    records = [line.strip() for line in dxf.decode("utf-8").splitlines()]
     units = records.index("$INSUNITS")
     assert records[units + 1:units + 3] == ["70", "4"] and records[-1] == "EOF"
     assert all(name in records for name in ("SMK-MURS", "SMK-SURFACES", "SMK-COTES", "DIMENSION", "Entrée"))
@@ -165,13 +166,14 @@ def _verify_exports(find, download, room_count):
             assert int(tags["70"]) & 1
             areas.append(tags)
     assert len(areas) == room_count
-    pdf = download(find("design-pdf"))
+    pdf = download(find(prefix + "pdf"))
     assert pdf.startswith(b"%PDF-")
     body = subprocess.check_output(["pdftotext", "-", "-"], input=pdf).decode()
     assert "Entrée" in body and "Séjour" in body
-    with Image.open(BytesIO(download(find("design-png")))) as image:
+    with Image.open(BytesIO(download(find(prefix + "png")))) as image:
         assert image.format == "PNG" and min(image.size) > 200
         image.verify()
+    return dxf
 
 
 def _architecture(page, download, screenshot):
@@ -221,8 +223,9 @@ def _architecture(page, download, screenshot):
             expect(svg.locator(f'[data-layer="{key}"] polyline').first).to_be_attached()
         svg.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
         screenshot("design28-" + name)
-        _verify_exports(find, download, count)
+        dxf = _verify_exports(find, download, count)
         if name == "studio":
+            _workstation(page, download, dxf)
             item = _post(page, "save", "save").json()
             expect(find("design-status")).to_contain_text("enregistrée", timeout=20000)
             page.reload()
@@ -245,6 +248,10 @@ def _architecture(page, download, screenshot):
             expect(find("design-draw")).to_be_disabled()
         print(f"OK · V2.8 {area} m², envelope, ±5%, consent, SVG, DXF, PDF and PNG", flush=True)
 
+    _revision(page, download, screenshot, plan, dxf)
+    # Reopening the saved parent returns the trimmed text validated by the API.
+    text = text.strip()
+    expect(find("design-text")).to_have_value(text)
     find("design-edit-open").click()
     find("design-edit-text").fill("Passe le séjour à 20 m²")
     proposal = _post(page, "edit-propose", "edit").json()
@@ -273,3 +280,104 @@ def _architecture(page, download, screenshot):
     expect(find("design-feasibility")).to_be_disabled()
     expect(find("design-dxf")).to_have_count(0)
     print("OK · V2.8 impossible and incomplete studies blocked before drawing or export", flush=True)
+
+
+def _select_dxf(find, dxf, state):
+    find("archicad-dxf").set_input_files({"name": "essai.dxf", "mimeType": "application/dxf", "buffer": dxf})
+    expect(find("archicad-dxf-result")).to_have_attribute("data-state", state)
+
+
+def _workstation(page, download, dxf):
+    """Exercise the local review form with synthetic measurements, without running Archicad."""
+    find = page.get_by_test_id
+    find("archicad-open").click()
+    find("archicad-test").click()
+    _select_dxf(find, dxf, "ok")
+    find("archicad-width").fill("7")
+    find("archicad-depth").fill("5000")
+    expect(find("archicad-scale")).to_have_attribute("data-state", "mismatch")
+    expect(find("archicad-receipt")).to_have_count(0)
+    find("archicad-width").fill("7000")
+    expect(find("archicad-scale")).to_have_attribute("data-state", "ok")
+    find("archicad-version").fill("28")
+    expect(find("archicad-receipt")).to_be_disabled()
+    for key in ("layers", "annotations", "openings"):
+        find("archicad-review-" + key).check()
+    record = download(find("archicad-receipt")).decode("utf-8-sig")
+    assert "7000 × 5000 mm" in record and "Archicad 28" in record
+    find("archicad-open").click()
+    print("OK · local Archicad form, studio DXF, synthetic dimensions, review and receipt", flush=True)
+
+
+def _revision(page, download, screenshot, plan, source_dxf):
+    """From a confirmed unsaved apartment to a separate, exportable revised version."""
+    find = page.get_by_test_id
+
+    def post(button, action=None):
+        return _post(page, button, action or "revision/" + button, prefix="revision-")
+
+    source = post("start", "save").json()["id"]
+    expect(find("revision-lock-envelope")).to_be_checked()
+    entry = next(c for c in plan["cells"] if c["role"] == "entry")
+    target = next(c for c in plan["cells"] if c["name"] == "Chambre 2")
+    lock = find(f"revision-lock-{entry['number']}")
+    lock.check()
+    instruction = "Ajoute une fenêtre dans la chambre 2"
+    find("revision-instruction").fill(instruction)
+    blocked = post("propose").json()
+    assert not blocked["feasible"] and blocked["issues"][0]["id"] == "SHELL"
+    expect(find("revision-report")).to_contain_text("verrouillées")
+    expect(find("revision-confirm")).to_have_count(0)
+    expect(find("revision-save")).to_have_count(0)
+    find("revision-lock-envelope").uncheck()
+    expect(find("revision-report")).to_have_count(0)
+    report = post("propose").json()
+    assert report["feasible"] and report["variants"], report["issues"]
+    expect(find("revision-comparison").locator("tbody tr")).to_have_count(len(plan["cells"]))
+    expect(find("revision-confirm")).not_to_be_checked()
+    expect(find("revision-preview")).to_be_disabled()
+    find("revision-confirm").check()
+    preview = post("preview")
+    sent = preview.request.post_data_json
+    assert sent["source_id"] == source and sent["confirmed"] and sent["token"] == report["token"]
+    assert sent["locked_rooms"] == [entry["number"]] and not sent["lock_envelope"]
+    child = preview.json()
+    assert child["revision"]["parent_id"] == source and child["id"] == report["variants"][0]["id"]
+    assert entry == next(c for c in child["cells"] if c["number"] == entry["number"])
+    old_windows = [o for o in plan["openings"] if o["kind"] == "window"]
+    new_windows = [o for o in child["openings"] if o["kind"] == "window" and o not in old_windows]
+    assert len(new_windows) == 1 and target["number"] in (new_windows[0]["a"], new_windows[0]["b"])
+    expect(find("revision-result").get_by_test_id("architecture-svg")).to_be_visible()
+    find("revision-compare").click()
+    expect(find("revision-result")).to_contain_text("Avant")
+    expect(find("revision-save")).to_have_count(0)
+    find("revision-compare").click()
+    find("architecture-svg").scroll_into_view_if_needed()
+    screenshot("design28-revision")
+    revised_dxf = _verify_exports(find, download, len(plan["cells"]), prefix="revision-")
+    find("archicad-open").click()
+    find("archicad-test").click()
+    _select_dxf(find, source_dxf, "mismatch")
+    _select_dxf(find, revised_dxf, "ok")
+    find("archicad-open").click()
+    saved = post("save").json()
+    assert saved["id"] != source
+    find("revision-open-saved").click()
+    expect(find("design-saved-version")).to_contain_text(instruction)
+    expect(find("design-feasibility")).to_have_count(0)
+    expect(find("saved-dxf")).to_be_disabled()
+    find("saved-confirm").check()
+    _verify_exports(find, download, len(plan["cells"]), prefix="saved-")
+    find("revision-start").click()
+    expect(lock).to_be_checked()
+    expect(find("revision-lock-envelope")).not_to_be_checked()
+    find("revision-cancel").click()
+    expect(find("saved-confirm")).not_to_be_checked()
+    with page.expect_response(lambda r: r.url.startswith(LOCAL_API) and r.url.endswith("/design/history/" + source)
+                              and r.request.method == "GET") as event:
+        find("revision-parent").click()
+    parent = event.value.json()["plan"]
+    assert parent["id"] == plan["id"] and parent["openings"] == plan["openings"]
+    expect(find("design-saved-version")).to_have_count(0)
+    expect(find("design-dxf")).to_be_disabled()
+    print("OK · locked façade, added window, revised DXF vs parent, linked history, consent and exports", flush=True)
