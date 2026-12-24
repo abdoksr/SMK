@@ -79,9 +79,9 @@ def _rows(rooms):
     return rows
 
 
-def _generate(kind, rows, rooms, env, size, profile, lang):
+def _generate(kind, rows, rooms, env, size, profile, lang, seats=4):
     if kind == "patio":
-        yield from courtyards(rows, env, size)
+        yield from courtyards(rows, env, size, seats=seats)
     elif profile or kind == "office":
         yield from bands(rows, env, size, kind, profile)
     elif studio_plan.eligible(rooms, env):
@@ -99,8 +99,9 @@ def _generate(kind, rows, rooms, env, size, profile, lang):
 
 def _proposals(kind, rows, rooms, env, size, profile, lang, south, rules):
     from architecture_engine import _check
-    side = [r for r in rules if r["kind"] == "orientation" and r["direction"] in ("east", "west")]
-    for plan in _generate(kind, rows, rooms, env, size, profile, lang):
+    side = [r for r in rules if r["kind"] in ("orientation", "no_opening") and r["direction"] in ("east", "west")]
+    seats = next((r["seats"] for r in rules if r["kind"] == "dining"), 4)
+    for plan in _generate(kind, rows, rooms, env, size, profile, lang, seats):
         plan.update(kind="architecture", version="2.8", engine_version="2.9", extended=kind)
         plan.setdefault("indoor_area", plan["area"])
         plan.setdefault("outdoor", 0)
@@ -203,7 +204,11 @@ def evaluate_extended(text, rooms, env, size, program, lang):
                 continue
             seen.add(signature)
             report["attempts"] += 1
-            errors, checks = checked_requirements(plan, rules, lang)
+            if patio:
+                from coordination_checks import inspect_plan
+                errors, checks = inspect_plan(plan, rules, lang)
+            else:
+                errors, checks = checked_requirements(plan, rules, lang)
             if any(i["severity"] == "critical" for i in errors):
                 failed.append(errors)
                 continue

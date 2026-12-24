@@ -184,15 +184,21 @@ class Coordinator(unittest.TestCase):
         text += "Contraintes :\n- Entrée au nord.\n- Séjour au sud.\n"
         for mode in (False, True):
             report, plans = run_apartment(text, mode)
-            self.assertFalse(plans)
+            self.assertEqual(len(plans), 3)
             self.assertFalse(report.get("requires_living_consent"))
             j = report["coordination"]
-            self.assertEqual(j["outcome"], "MODEL_LIMIT")
-            self.assertEqual(j["balance_mm2"]["required"], 4500000)
-            self.assertEqual(j["balance_mm2"]["closed_max"], 3913700)
-            self.assertEqual(len(j["alternatives"]), 2)
+            self.assertEqual(j["distribution"], "service_gallery")
+            self.assertEqual(j["two_band_bound"]["required"], 4500000)
+            self.assertEqual(j["two_band_bound"]["closed_max"], 3913700)
+            # The same model limitation still applies to an explicitly open kitchen.
+            open_text = text.replace("Cuisine", "Cuisine ouverte")
+            refusal, impossible = run_apartment(open_text, mode)
+            self.assertFalse(impossible)
+            self.assertEqual(refusal["coordination"]["outcome"], "MODEL_LIMIT")
+            self.assertFalse(refusal.get("requires_living_consent"))
+            self.assertEqual(len(refusal["coordination"]["alternatives"]), 2)
             data = analyse(text, "fr")
-            for change in j["alternatives"]:
+            for change in ({"depth": 7.8}, {"partition": 0.16}):
                 _, trial = evaluate(text, data["rooms"], {**data["envelope"], **change}, balanced=mode)
                 self.assertEqual(len(trial), 3)
                 self.assertTrue(all(len(p["cells"]) == 9 and p["requested_area"] == 85 for p in trial))

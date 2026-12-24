@@ -135,6 +135,8 @@ _INLINE = re.compile(r"\b(?:au nord|au sud|a l['’](?:est|ouest)|(?:to the |fac
                      rf"{_MEAL}|"
                      r"accessible depuis|ouverte? sur|open to|desservies? par|wc separe|chaque chambre|"
                      r"sans acces|no direct access|sans vue|aucune?|obligatoire|must|interdit|proscrire|"
+                     r"mitoyen(?:ne)?s?|aveugles?|sans ouvertures?|"
+                     r"pas d['’]ouvertures?|party walls?|(?:no|without) openings?|"
                      r"acces (?:depuis|par|via|au (?:degagement|couloir))|access (?:from|via|to)|accessed from|accessibles? par|"
                      r"si possible|de preference|idealement|if possible|preferably|ideally|"
                      r"fenetres?|windows?|portes?|doors?|passage libre|clear opening)\b")
@@ -333,7 +335,10 @@ def _candidates(line, declared):
                 # "House with a patio" followed by an explicit, measured Patio
                 # row describes one space. An unmatched mention is still shown.
                 mention = re.sub(r"^(?:un |une |a |an )", "", _fold(part[cursor:]).strip())
-                if mention in declared or re.sub(r" central$", "", mention) in declared:
+                # A storey qualifier belongs to the building. Only merge an
+                # already measured label, never a second quantity or modifier.
+                label = re.sub(r" de plain[- ]pied$", "", mention)
+                if mention in declared or label in declared or re.sub(r" central$", "", label) in declared:
                     continue
             if separate_areas or context:
                 yield part[start:match.start()].strip()

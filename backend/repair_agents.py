@@ -29,43 +29,63 @@ _NAMES = {**NAMES, "sofa": ("Canapé", "Sofa"), "table": ("Table basse", "Coffee
           "desk": ("Bureau", "Desk")}
 
 
-def translated_fixture(plan, object_index, dx, dy):
-    """Return a working copy with exactly one fixture translated, 1-based like audit().
-
-    The outline identifies the associated CAD strokes. Ambiguous or missing
-    symbols must not be guessed. This low-level operation is deliberately
-    separate from feasibility testing so conflicts can be replayed.
-    """
-    if (not all(type(v) is int for v in (object_index, dx, dy))
-            or not 1 <= object_index <= len(plan["objects"])):
-        raise ValueError("Invalid fixture displacement")
-    q = deepcopy(plan)
-    item = q["objects"][object_index - 1]
-    if item["kind"] not in _MOVABLE:
-        raise ValueError("Not a movable item")
+def _fixture_paths(plan, item):
+    """Resolve CAD ownership on the untouched model. Never guess a shared symbol."""
     layer = "sanitary" if item["kind"] in ("basin", "shower") else "fixtures"
-    paths = q["geometry"][layer]
+    paths = plan["geometry"][layer]
     old = Polygon(item["polygon"])
     matched = [i for i, line in enumerate(paths) if old.covers(LineString(line))]
     if sum(old.boundary.equals(LineString(paths[i])) for i in matched) != 1:
         raise ValueError("Missing or ambiguous CAD footprint")
-    others = [Polygon(o["polygon"]) for o in q["objects"] if o is not item]
+    others = [Polygon(o["polygon"]) for o in plan["objects"] if o is not item]
     if any(other.covers(LineString(paths[i])) for i in matched for other in others):
         raise ValueError("Shared CAD symbol")
+    return layer, matched
 
-    def moved(path):
-        return [(x+dx, y+dy) for x, y in path]
 
-    for i in matched:
-        paths[i] = moved(paths[i])
-    item["polygon"] = moved(item["polygon"])
-    if item.get("approach"):
-        item["approach"] = moved(item["approach"])
-    room = next((c for c in q["cells"] if c["number"] == item["cell"]), None)
-    if room is None:
-        raise ValueError("Missing fixture room")
-    _label(q, room)
+def turn(x, y, quarters):
+    """Counterclockwise quarter turns around the drawing origin, without rounding."""
+    return ((x, y), (-y, x), (-x, -y), (y, -x))[quarters]
+
+
+def repositioned(plan, moves):
+    """Apply rigid (object index, quarter turns, x/y translation) transforms to a copy.
+
+    All ownership is resolved against the source. This also permits a swap
+    where either individual move would temporarily cover the other symbol.
+    """
+    q = deepcopy(plan)
+    rooms, seen = set(), set()
+    for index, quarters, dx, dy in moves:
+        if (not all(type(v) is int for v in (index, quarters, dx, dy))
+                or not 1 <= index <= len(plan["objects"]) or index in seen or not 0 <= quarters < 4):
+            raise ValueError("Invalid fixture displacement")
+        seen.add(index)
+        item = q["objects"][index-1]
+        if item["kind"] not in _MOVABLE:
+            raise ValueError("Not a movable item")
+        layer, matched = _fixture_paths(plan, plan["objects"][index-1])
+
+        def moved(path):
+            return [(u+dx, v+dy) for u, v in (turn(x, y, quarters) for x, y in path)]
+
+        for i in matched:
+            q["geometry"][layer][i] = moved(plan["geometry"][layer][i])
+        item["polygon"] = moved(item["polygon"])
+        if item.get("approach"):
+            item["approach"] = moved(item["approach"])
+        rooms.add(item["cell"])
+    for number in sorted(rooms):
+        room = next((c for c in q["cells"] if c["number"] == number), None)
+        if room is None:
+            raise ValueError("Missing fixture room")
+        _label(q, room)
     return q
+
+
+def translated_fixture(plan, object_index, dx, dy):
+    """Translate one object and its CAD strokes on an isolated drawing, 1-based."""
+    return repositioned(plan, [(object_index, 0, dx, dy)])
 
 
 def _targets(plan, ticket):

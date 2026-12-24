@@ -31,9 +31,8 @@ class Circulation(unittest.TestCase):
         with self.assertLogs("smk.check", level="INFO") as logs:
             verify_circulation()
         for mode in ("standard", "balanced"):
-            self.assertRegex("\n".join(logs.output),
-                             f"SMK217 mode={mode} cases=16 (trios=12 distinct=12 expected_refusals=3 missing=1"
-                             "|trios=13 distinct=13 expected_refusals=3 missing=0) write=none")
+            self.assertIn(f"SMK217 mode={mode} cases=16 trios=13 distinct=13 expected_refusals=3 missing=0 write=none",
+                          "\n".join(logs.output))
 
     def test_furniture_can_block_an_apparent_800_mm_door(self):
         plan = dict(cells=[dict(number=1, role="entry", polygon=rect(0, 0, 2000, 2400)),

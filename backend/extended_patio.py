@@ -10,6 +10,8 @@ from math import sqrt
 from shapely import box, union_all
 
 from extended_geometry import Drawing
+from furnishing import improve, wall_fridge
+from wc_clearance import PAN_DEPTH
 
 
 def _runs(rows, length, gap):
@@ -86,7 +88,7 @@ def _options(rows, size):
             break
 
 
-def _build(rows, env, size, option):
+def _build(rows, env, size, option, seats):
     d = Drawing(rows, env, size, "patio")
     W, H, a, t, door = size
     spans, service, west, y, foot, arm, width, left, bottom, kitchen_y = option
@@ -126,7 +128,7 @@ def _build(rows, env, size, option):
             d.hinged(i, hall, lft+60, top, 1)
             # Leave the basin clear without forcing the user into its edge.
             centre = max(lft+400, min((lft+r)//2, r-750))
-            d.item(i, "toilet", centre-200, north-650, 400, 650)
+            d.item(i, "toilet", centre-195, north-PAN_DEPTH, 390, PAN_DEPTH)
             d.item(i, "basin", r-350, top+t+240, 350, 410)
         else:
             d.hinged(i, hall, lft+110, top, 1)
@@ -157,12 +159,19 @@ def _build(rows, env, size, option):
     d.item(lounge, "sofa", x-2850, a+150, 2300, 810)
     d.item(lounge, "table", x-2180, a+1400, 920, 560)
     d.window(lounge, [a+600, 0, min(x-3200, a+3600), a])
-    return d.finish()
+    # The courtyard wall and its windows must be cut before checking where
+    # a full-height cabinet can stand. Use the regular dining and WC fitters.
+    plan = d.finish()
+    plan["dining_seats"] = seats
+    improve(plan)
+    if not any(o["kind"] == "fridge" for o in plan["objects"]):
+        wall_fridge(plan, d.cells[k])
+    return plan
 
 
-def courtyards(rows, env, size):
+def courtyards(rows, env, size, *, seats=4):
     for option in _options(rows, size):
         try:
-            yield _build(rows, env, size, option)
+            yield _build(rows, env, size, option, seats)
         except ValueError:
             continue

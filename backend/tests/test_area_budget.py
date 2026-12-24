@@ -30,7 +30,7 @@ class AreaBudget(unittest.TestCase):
         ):
             for balanced in (False, True):
                 for consent in (False, True):
-                    for width in (13, 13.1):
+                    for width in (13.1, 13.2):
                         report, plans = evaluate(
                             BRIEF,
                             data["rooms"],
@@ -43,7 +43,7 @@ class AreaBudget(unittest.TestCase):
                         (issue,) = report["issues"]
                         self.assertEqual(issue["id"], "PARTITION_EXCESS")
                         budget = issue["balance_mm2"]
-                        extra = 0 if width == 13 else 750_000
+                        extra = 750_000 if width == 13.1 else 1_500_000
                         self.assertEqual(budget["inside"], 93_750_000 + extra)
                         self.assertEqual(budget["required"], 4_500_000 + extra)
                         self.assertEqual(budget["unassigned_min"], 586_300 + extra)
@@ -54,9 +54,14 @@ class AreaBudget(unittest.TestCase):
         data = interpret(BRIEF)
         for balanced in (False, True):
             report, _ = evaluate(BRIEF, data["rooms"], data["envelope"], balanced=balanced)
-            trials = report["issues"][0]["trials"]
+            from partition_bounds import trial_changes, two_band_excess
+            from plan_solver import expand
+            rows, size = expand(data["rooms"]), (13000, 8000, 250, 100, 800)
+            trials = list(trial_changes(rows, size, two_band_excess(rows, size)))
             self.assertEqual(trials, [{"partition": 0.16}, {"depth": 7.8}])
-            for trial in trials:
+            self.assertTrue(report["feasible"])
+            self.assertEqual(report["coordination"]["two_band_bound"]["unassigned_min"], 586_300)
+            for trial in [{}, *trials]:
                 dims = dict(data["envelope"], **trial)
                 report, plans = evaluate(BRIEF, data["rooms"], dims, balanced=balanced)
                 self.assertEqual(len(plans), 3, report["issues"])

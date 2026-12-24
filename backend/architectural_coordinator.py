@@ -14,6 +14,7 @@ from shapely.errors import GEOSException
 
 from coordination_checks import advice, contract, inspect_plan, owner
 from repair_agents import proposals
+from joint_repairs import simultaneous
 
 # Address the cause before its downstream symptoms. Structural failures
 # require a new layout from the outer solver, never a cosmetic local repair.
@@ -153,6 +154,9 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
     critical one. A locally admissible step is provisional until its remaining
     conflicts have solutions. The optional observer only receives private
     copies for offline proof generation, never an editable shared reference.
+    Try the normal search first. When it has no complete path, revisit
+    stalled states with atomic two-object proposals under the same budget.
+    A custom proposal provider remains the only provider when supplied.
     """
     budget = budget or Budget.configured()
     deadline = monotonic() + budget.seconds
@@ -196,7 +200,11 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
             return True
         return False
 
-    def search(parent, revision, blocking, path):
+    # Keep the immutable working snapshots only until this drawing finishes.
+    # The stack is bounded by the original trial count plus the root.
+    stalled = []
+
+    def search(parent, revision, blocking, path, *, joint=False, followup=False):
         nonlocal best
         if len(path) >= budget.depth:
             report["budget_exhausted"] = True
@@ -208,7 +216,7 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                 break
             ticket = by_key[_key(target)]
             request = dict(ticket, lang=lang, status="REPAIRING", attempt=report["attempts"]+1)
-            stream = iter(propose(deepcopy(parent), request))
+            stream = iter((simultaneous if joint else propose)(deepcopy(parent), request))
             for _ in range(6):
                 if stop():
                     return any_solution
@@ -217,10 +225,16 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                 except StopIteration:
                     break
                 except _ERRORS:
+                    # A failed CAD transformation also consumes one trial.
+                    report["attempts"] += 1
                     emit("ROLLBACK", tr("Proposition invalide.", "Invalid proposal."), reason="INVALID",
                          issue_id=ticket["issue_id"], restored=revision)
                     report["rollbacks"] += 1
                     break
+                # Generating joint poses is itself a bounded atomic operation.
+                # Do not start an audit if the clock ran out while proposing.
+                if joint and stop():
+                    return any_solution
                 report["attempts"] += 1
                 attempt = report["attempts"]
                 ticket.update(status="REPAIRING", attempt=attempt)
@@ -247,9 +261,14 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                 except _ERRORS:
                     failed = "INVALID"
                 meta = dict(issue_id=ticket["issue_id"], parent=revision, revision=child, depth=len(path)+1)
+                change = {}
+                if joint and failed != "INVALID":
+                    change = dict(method="JOINT", object_indices=[
+                        i for i, (a, b) in enumerate(zip(parent["objects"], candidate["objects"]), 1) if a != b])
+                    meta.update(change)
                 if not failed:
                     resolved = tuple(sorted(pending-keys))
-                    step = (description, attempt, resolved, child)
+                    step = (description, attempt, resolved, child, change)
                     branch = path+[step]
                     if not remaining:
                         # A complete solution is retained while later alternatives
@@ -263,7 +282,7 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                         any_solution = True
                         continue
                     emit("TRIAL", description, **meta)
-                    if search(candidate, child, remaining, branch):
+                    if search(candidate, child, remaining, branch, followup=joint or followup):
                         any_solution = True
                         continue
                     failed = "DEAD_END"
@@ -280,6 +299,11 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
             # complete continuation. Multiple symptoms may share one cause.
             if any_solution:
                 break
+        if not joint and not any_solution and propose is proposals:
+            if followup:
+                # In the second pass complete both rooms before backtracking.
+                return not stop() and search(parent, revision, blocking, path, joint=True)
+            stalled.append((parent, revision, blocking, path))
         return any_solution
 
     if not critical:
@@ -290,6 +314,14 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
         try:
             protected = contract(initial, locks, fixed_openings)
             search(initial, origin, critical, [])
+            while stalled and not best and not stop():
+                # A fresh parent copy avoids legitimising either of the two
+                # invalid intermediate states. All global gates still apply.
+                state = stalled.pop()
+                if state[3]:
+                    emit("TRIAL", tr("Reprise d’une branche avec des déplacements simultanés.",
+                                     "Retrying a branch with joint moves."), revision=state[1])
+                search(*state, joint=True)
         except _ERRORS:
             problem = "INVALID_MODEL"
 
@@ -302,13 +334,13 @@ def coordinate(source, rules=(), lang="fr", *, locked_rooms=(), fixed_openings=(
                 best = None
                 problem = "RECHECK_FAILED"
         if best:
-            for description, attempt, resolved, revision in path:
+            for description, attempt, resolved, revision, change in path:
                 for key in resolved:
                     if by_key[key]["history"][-1] != "REPAIRING":
                         by_key[key]["history"].append("REPAIRING")
                     by_key[key]["history"].append("RESOLVED")
                     by_key[key].update(status="RESOLVED", resolution=description, attempt=attempt)
-                emit("COMMIT", description, revision=revision, accepted_attempt=attempt)
+                emit("COMMIT", description, revision=revision, accepted_attempt=attempt, **change)
             if path:
                 report["selection"] = dict(
                     use_warnings=best[0][0], findings=best[0][1], actions=best[0][2],

@@ -90,6 +90,15 @@ def checked_requirements(plan, rules, lang):
 def _check(rule, plan):
     """Check semantics against built openings, not inferred solver intentions."""
     kind = rule["kind"]
+    if kind == "no_opening":
+        # This side must remain continuous on the lot line. Openings into a
+        # courtyard are interior. For stepped outlines the relevant boundary
+        # may differ from the bounding rectangle and needs a site survey.
+        if plan.get("footprint"):
+            return False
+        index, edge = {"north": (3, round(plan["depth"]*1000)), "south": (1, 0),
+                       "east": (2, round(plan["width"]*1000)), "west": (0, 0)}[rule["direction"]]
+        return all(op["box"][index] != edge for op in plan["openings"])
     if kind == "dining":
         return plan.get("dining_seats") == rule["seats"] and dining_valid(plan)
     if kind == "review":
@@ -171,6 +180,12 @@ def _candidates(rows, rooms, env, size, south, lang, allow_living=False, lateral
 
 def _rank(plan, tr):
     score, reasons = quality(plan, tr)
+    if plan.get("distribution") == "service_gallery":
+        taken = plan["internal_area"] - sum(c["area_mm2"] for c in plan["cells"])/1e6
+        reasons.append(tr(
+            "Dégagement transversal, cuisine fermée et écrans de rangement. "
+            + f"Cloisons et seuils intérieurs · {taken:.3f} m².".replace(".", ",", 1),
+            f"Transverse hall, enclosed kitchen and screened storage. Partitions and thresholds · {taken:.3f} m²."))
     if seats := plan.get("dining_seats"):
         reasons.append(tr(f"Table de {seats} places · recul des chaises de 45 cm minimum",
                           f"Table for {seats} · at least 45 cm of chair pull-back"))
@@ -384,7 +399,18 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
             unassigned_min=min(proof.excess, enclosed.excess) if enclosed else proof.excess)
         if _suggest:
             error["trials"] = list(trial_changes(rows, size, proof, lateral=bool(lateral)))
-        return reject([error])
+
+    def proposals():
+        # The proof is specific to the two-band model. The transverse hall
+        # has an independent area equation and direct access in every case.
+        if proof:
+            if not lateral:
+                from service_gallery import candidates
+                for alternative in candidates(rows, env, size, MAX_TRIALS):
+                    yield reflect(alternative, south=south)
+            return
+        yield from _oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living)
+
     capacity = next((r["seats"] for r in rules if r["kind"] == "dining"), None)
     failed, seen = [], set()
     default = issue("LAYOUT", tr("Aucune distribution vérifiée dans les familles explorées.",
@@ -393,7 +419,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                        "Review dimensions, corridor shape and room areas."))
     with _WORKERS, spatial_work() as work:
         try:
-            for plan in islice(_oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living), MAX_TRIALS):
+            for plan in islice(proposals(), MAX_TRIALS):
                 signature = digest([(c["number"], c["polygon"]) for c in plan["cells"]])
                 if signature in seen:
                     break
@@ -401,7 +427,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                 report["attempts"] += 1
                 plan.update(kind="architecture", version="2.8", engine_version="2.9")
                 result = coordinator.assemble(plan, rules, lang, capacity, apartment=supported,
-                                              via_living=allow_living, budget=repair_budget, observer=observer)
+                                              via_living=allow_living and not proof, budget=repair_budget, observer=observer)
                 if result.plan is None:
                     failed.append(result.issues)
                     rejected.append(result.analysis)
@@ -411,7 +437,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                 # the coordinated analysis, separately from brief preferences.
                 errors = [e for e in result.issues if e["id"] in {r["id"] for r in rules}
                           or e["id"] == "SHOWER_WINDOW"]
-                if allow_living:
+                if allow_living and not proof:
                     if not supported or private_route(plan):
                         continue
                     plan["via_living"] = True
@@ -433,6 +459,10 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
         if any(r["budget_exhausted"] for r in rejected):
             return reject([issue("BUDGET", tr("Limite de calcul atteinte.", "Work budget exhausted."),
                                  tr("Relancer la recherche.", "Run the search again."))])
+        if proof and not failed:
+            error["suggestion"] += tr(" Aucune variante à dégagement transversal vérifiée.",
+                                      " No verified transverse-hall option.")
+            return reject([error])
         if supported and not failed and work["interrupted"] and not work["solved"]:
             refusal = reject([issue("BUDGET",
                 tr("Recherche spatiale interrompue. Faisabilité indéterminée.",
@@ -444,7 +474,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
             default["message"],default["suggestion"] = rejection(rows,size,lang)
             if lateral:
                 default["message"] += tr(" Aucun accès latéral vérifié.", " No verified side entrance.")
-        if (supported and not allow_living and _suggest
+        if (supported and not proof and not allow_living and _suggest
                 and (not failed or any(any(i["id"] == "PRIVATE_ROUTE" for i in e) for e in failed))
                 and living_possible(rows, size)):
             # A dimensional lead is not a drawing. Never materialise an indirect
@@ -459,10 +489,12 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
             return reject(min(failed, key=len))
         return layout_refusal([default])
     plans, report["coordination"] = coordinator.selection(plans, balanced, supported, rejected, lang)
+    if proof:
+        report["coordination"].update(distribution="service_gallery", two_band_bound=error["balance_mm2"])
     report["coordination"]["solver"] = work
     report["auto_corrections"] = report["coordination"]["auto_corrections"]
     report.update(feasible=True, requirements=plans[0]["requirements"],
-                  via_living=allow_living, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
+                  via_living=allow_living and not proof, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
         summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "coordination")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]

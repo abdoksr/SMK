@@ -22,7 +22,7 @@ const border = { borderColor: "var(--org-border)" };
 const field = { ...border, background: "var(--surface)", color: "var(--ink)" };
 const muted = { color: "var(--ink-muted)" };
 const box = "min-w-0 w-full rounded-lg border px-2 py-2 text-sm";
-const initial = { text: "", width: "", rooms: [], grouped: true, layout: "horizontal" };
+const initial = { text: "", width: "", rooms: [], grouped: true, layout: "horizontal", balanced: true };
 
 // Axios returns the error as a Blob when an export was requested.
 async function validationDetail(data) {
@@ -188,7 +188,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   // Only send the current study, never stale controls or an approval from history.
   const base = { text, lang, layout, grouped, width, rooms:rooms.map(({name,area,group,count}) =>
     ({name,area,group,count:Number(count)})) };
-  const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8", balanced:true } : { ...base, studio };
+  const study = architecture ? { ...base, ...dimensions(draft), engine:"2.8", balanced:draft.balanced !== false } : { ...base, studio };
   const payload = architecture && approved ? { ...study, token:current.report.token,
     ...(current.livingConsent ? {living_consent:current.livingConsent} : {}),
     variant:current.report.variants[current.index].id, confirmed:true } : study;

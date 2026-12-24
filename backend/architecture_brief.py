@@ -43,7 +43,7 @@ class _RuleFields(Record):
 
 class Requirement(_RuleFields):
     kind: Literal["orientation", "open_to", "access", "window", "separate", "no_access", "min_door",
-                  "style", "site", "patio", "review"]
+                  "style", "site", "patio", "no_opening", "review"]
     subject: str | None
 
 
@@ -94,6 +94,14 @@ _DIRECTIONS = {"nord": "north", "sud": "south", "est": "east", "ouest": "west",
                "north": "north", "south": "south", "east": "east", "west": "west"}
 _FACING = re.compile(r"(.+?) (?:oriente[es]* |orient[es]* |donne |faces? |facing )?"
                      r"(?:au |a l'|vers le |vers l'|cote |sur le |sur l'|to the |on the )?(" + "|".join(_DIRECTIONS) + r")(?: side)?")
+# Party-wall status by itself never implies an opening prohibition. Only
+# explicit blind sides can be verified against the outside of the footprint.
+_SIDE = r"((?:nord|sud|est|ouest)(?: et (?:nord|sud|est|ouest))?)"
+_BLIND = re.compile(
+    rf"(?:facades?|murs?) (?:mitoyen(?:ne)?s? )?{_SIDE} (?:mitoyen(?:ne)?s? )?(?:sans ouvertures?|aveugles?)|"
+    rf"(?:aucune ouverture|pas d'ouverture) sur (?:la facade|le mur) (?:mitoyen(?:ne)? )?{_SIDE}|"
+    r"(?:no openings? (?:on|in) (?:the )?(north|south|east|west) (?:party wall|wall|facade|elevation)|"
+    r"(north|south|east|west) (?:party wall|wall|facade|elevation) without openings?)")
 _BEDROOMS = r"(?:(?:les |toutes les |chaque )?chambres?|(?:the |all |each |every )?bedrooms?)"
 _CORRIDOR = r"(?:(?:le )?(?:degagement|couloir)|(?:the )?(?:corridor|hallway))"
 _HAS_FR = r"(?:(?:a|ont|avec|possede(?:nt)?|doi(?:t|vent) avoir) (?:chacune )?|dispose(?:nt)? d')"
@@ -165,6 +173,9 @@ def _match(clause, context, bedroom_count):
     value = re.sub(r"^(?:(?:le|la|les|un|une|the|a|an) |l')", "", value)
     value = re.sub(r"\b(?:doit|devrait) (?:etre |se trouver |donner )", "", value)
     value = re.sub(r"\b(?:donne|donnant) (?:sur |vers )(?=(?:l'|le )(?:nord|sud|est|ouest)$)", "sur ", value)
+    if match := _BLIND.fullmatch(value):
+        sides = next(part for part in match.groups() if part is not None)
+        return [_rule("no_opening", "facade", direction=_DIRECTIONS[side]) for side in _AND.split(sides)]
     if match := _DINING.fullmatch(value):
         capacity = next(word for word in match.groups() if word is not None)
         return [dict(_rule("dining", "living"), seats=_SEATS[capacity])]

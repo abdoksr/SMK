@@ -245,17 +245,19 @@ Contraintes :
         if (len(targets) != 9 or sum(targets.values()) != 85 or
                 (request["width"], request["depth"], request["wall"], request["partition"]) != (13, 8, .25, .1)):
             raise RuntimeError("Two-bathroom brief")
-        blocked = (await post("/feasibility", request)).json()
-        if (blocked["feasible"] or blocked["variants"] or blocked.get("token") or blocked.get("via_living")
-                or blocked.get("requires_living_consent") or blocked.get("living_consent")
-                or any(k in blocked for k in ("plan", "geometry", "drawings"))):
-            raise RuntimeError("Unverified floor area")
-        issue = blocked["issues"][0]
-        if (issue["id"] != "PARTITION_EXCESS" or any(issue["balance_mm2"].get(k) != v for k, v in expected.items())
-                or len(issue["trials"]) != 2 or not all(t in issue["trials"] for t in trials)):
+        from partition_bounds import two_band_excess, trial_changes
+        from plan_solver import expand
+        rows, size = expand(parsed["rooms"]), (13000, 8000, 250, 100, 800)
+        proof = two_band_excess(rows, size)
+        if not proof or list(trial_changes(rows, size, proof)) != trials:
             raise RuntimeError("Partition bound or alternatives")
-        for change in trials:
+        for change in [{}, *trials]:
             report = (await post("/feasibility", dict(request, **change))).json()
+            if not change:
+                result = report["coordination"]
+                if (result.get("distribution") != "service_gallery" or
+                        any(result["two_band_bound"].get(k) != v for k, v in expected.items())):
+                    raise RuntimeError("Unsupported distribution or inconsistent bound")
             ids = [v["id"] for v in report["variants"]]
             if (not report["feasible"] or not report["token"] or report["via_living"] or report.get("living_consent")
                     or len(ids) != 3 or len(set(ids)) != 3 or not all(ids)):
@@ -361,6 +363,34 @@ def _checked_passages(plan):
     return expected
 
 
+def joint_obstacle(plan, role):
+    """Synthetic single-bedroom T2. Place a pair so that neither move alone suffices."""
+    from shapely import Polygon, box
+    from repair_agents import translated_fixture
+
+    room, = (c for c in plan["cells"] if c["role"] == role)
+    floor = Polygon(room["polygon"])
+    window, = (box(*o["box"]) for o in plan["openings"]
+               if o["kind"] == "window" and o["a"] == room["number"])
+
+    def shift(p, kind, delta):
+        index, item = next((i, o) for i, o in enumerate(p["objects"], 1)
+                           if o["kind"] == kind and o["cell"] == room["number"])
+        dx, dy = delta(Polygon(item["polygon"]))
+        return translated_fixture(p, index, round(dx), round(dy))
+
+    if role == "bath":
+        draft = shift(plan, "shower", lambda s: (window.centroid.x-s.centroid.x, 0))
+        draft = shift(draft, "basin", lambda s: (floor.bounds[2]-s.bounds[2], floor.centroid.y-s.centroid.y))
+    elif role == "bedroom":
+        draft = shift(plan, "wardrobe", lambda s: (window.centroid.x-s.centroid.x, floor.bounds[3]-s.bounds[3]))
+        draft = shift(draft, "bed", lambda s: (0, floor.bounds[1]-s.bounds[1]))
+    else:
+        raise ValueError("Unexpected fixture room")
+    draft.pop("coordination", None)
+    return draft
+
+
 def replay_coordination(plan, rules):
     """Synthetic T2 fixture only. Not an API or a generator input.
 
@@ -403,7 +433,7 @@ def verify_circulation(*, coordination=False):
     cases = json.loads(Path(__file__).with_name("tests").joinpath("circulation.json").read_text(encoding="utf-8"))
     for mode in ("standard", "balanced"):
         trios = distinct = refusals = missing = 0
-        repaired = tested = limited = 0
+        repaired = tested = limited = galleries = 0
         for expected, text, width, depth in cases:
             parsed = analyse(text, "fr")
             env = dict(width=width, depth=depth, wall=.25, partition=.1, min_door=.8)
@@ -427,6 +457,14 @@ def verify_circulation(*, coordination=False):
                 _, proof = replay_coordination(plans[0], interpret(text)["program"]["requirements"])
                 log.info("SMK218 mode=%s fixture=rollback attempts=%d rollbacks=%d solutions=%d checked=yes write=none",
                          mode, proof.analysis["attempts"], proof.analysis["rollbacks"], proof.analysis["solutions"])
+                from architectural_coordinator import coordinate
+                for role in ("bath", "bedroom"):
+                    result = coordinate(joint_obstacle(plans[0], role), interpret(text)["program"]["requirements"])
+                    if not result.plan or not result.analysis["checked"] or not any(
+                            e["action"] == "COMMIT" and e.get("method") == "JOINT"
+                            and len(e["object_indices"]) == 2 for e in result.analysis["events"]):
+                        raise RuntimeError("Missing simultaneous correction")
+                log.info("SMK219 mode=%s joint=2 checked=yes write=none", mode)
             networks = set()
             for plan in plans:
                 if audit(plan) or not private_route(plan) or not dining_valid(plan):
@@ -441,13 +479,21 @@ def verify_circulation(*, coordination=False):
                                                     for t in journal["tickets"]):
                         raise RuntimeError("Unchecked repair")
                     repaired += sum(t["status"] == "RESOLVED" for t in journal["tickets"])
-                    # Round trip the first complete trio per mode. All trios
-                    # undergo the independent geometry checks above.
-                    if not trios:
+                    # Exercise the first trio and every new gallery variant in both formats.
+                    gallery = plan.get("distribution") == "service_gallery"
+                    if not trios or gallery:
                         import architecture_files
-                        if not architecture_files.pdf(plan) or not architecture_files.dxf(plan):
-                            raise RuntimeError("Missing coordinated export")
+                        _architecture_pdf(architecture_files.pdf(plan))
+                        _architecture_dxf(architecture_files.dxf(plan), plan)
                         tested += 2
+                    if gallery:
+                        if (len(plan["cells"]) != len(parsed["rooms"]) or
+                                sum(c["role"] == "bath" for c in plan["cells"]) != 2 or
+                                sum(o["kind"] == "shower" for o in plan["objects"]) != 2 or
+                                sum(o["kind"] == "basin" for o in plan["objects"]) != 2 or
+                                any(plan["envelope"][k] != v for k, v in env.items())):
+                            raise RuntimeError("Modified gallery programme")
+                        galleries += 1
             if min(a.distance(b) for a, b in combinations(map(Allocation, plans), 2)) < .10:
                 raise RuntimeError("Insufficient layout variation")
             trios += 1
@@ -455,11 +501,11 @@ def verify_circulation(*, coordination=False):
         log.info("SMK217 mode=%s cases=%d trios=%d distinct=%d expected_refusals=%d missing=%d write=none",
                  mode, len(cases), trios, distinct, refusals, missing)
         if coordination:
-            if limited != missing or not repaired or tested != 6:
+            if missing or not repaired or galleries != 3 or tested != 12 or refusals != 3:
                 raise RuntimeError("Missing diagnosis or trace")
-            log.info("SMK218 mode=%s cases=%d trios=%d distinct=%d refusals=%d limited=%d resolved=%d exports=%d write=none",
-                     mode, len(cases), trios, distinct, refusals, limited, repaired, tested)
-        if not trios or distinct != trios or missing > 1:
+            log.info("SMK219 mode=%s gallery=%d cases=%d trios=%d distinct=%d refusals=%d limited=%d resolved=%d exports=%d write=none",
+                     mode, galleries, len(cases), trios, distinct, refusals, limited, repaired, tested)
+        if not trios or distinct != trios or missing:
             raise RuntimeError("Circulation regression")
 
 
@@ -1025,7 +1071,7 @@ async def run(app):
         if os.getenv("SMK_PREVIEW_SUITE") == "coordination":
             # Pure synthetic inputs. No accounts, project reads or writes.
             await asyncio.to_thread(verify_circulation, coordination=True)
-            log.info("SMK218 complete=both write=none")
+            log.info("SMK219 complete=both write=none")
             return
         await verify(app)
     except Exception as error:

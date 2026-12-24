@@ -687,3 +687,25 @@ test("an archived plan can display its historical coordination without triggerin
   expect(find("design-confirm")).toBeNull();
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test.each(["fr", "en"])("changing search mode requires a new review and consent (%s)", async lang => {
+  await analyse(lang);
+  expect(find("design-search-mode").value).toBe("balanced");
+  await check();
+  await click("design-confirm");
+  expect(find("design-draw").disabled).toBe(false);
+  await setField("design-search-mode", "standard");
+  expect(find("design-confirm")).toBeNull();
+  expect(find("design-draw").disabled).toBe(true);
+  await check();
+  expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility", {...form, lang, balanced:false});
+  expect(find("design-confirm").checked).toBe(false);
+  await click("design-confirm");
+  api.post.mockResolvedValueOnce({data:plan});
+  await click("design-draw");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/preview",
+    {...approved, variant:"first", lang, balanced:false});
+  await setField("design-search-mode","balanced");
+  expect(find("design-plan")).toBeNull();
+  expect(find("design-draw").disabled).toBe(true);
+});

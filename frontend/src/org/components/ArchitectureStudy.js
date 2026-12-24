@@ -242,6 +242,16 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
           onChange={e => update({[key]:e.target.value})}
           onBlur={() => {if (dims[key] && String(dims[key])!==String(draft[key])) update({[key]:dims[key]});}}/>
       </label>)}
+      <label className="min-w-0">{tr("Mode de recherche","Search mode")}
+        <select data-testid="design-search-mode" disabled={busy}
+          className="min-w-0 w-full rounded-lg border px-2 py-2 text-sm"
+          style={{...border, background:"var(--surface)", color:"var(--ink)"}}
+          value={draft.balanced === false ? "standard" : "balanced"}
+          onChange={e => update({balanced:e.target.value === "balanced"})}>
+          <option value="balanced">{tr("Équilibré","Balanced")}</option>
+          <option value="standard">Standard</option>
+        </select>
+      </label>
     </div>
     {reason && <p className="text-xs" style={{color:"var(--org-accent)"}}>{reason}</p>}
     <PrimaryBtn testId="design-feasibility" disabled={busy || !!reason} onClick={() => check()}>
