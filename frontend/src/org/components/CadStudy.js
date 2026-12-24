@@ -15,7 +15,7 @@ const points = path => path.map(([x,y])=>x+","+y).join(" ");
 const names = {
   walls:["Murs","Walls"], partitions:["Cloisons","Partitions"], doors:["Portes","Doors"],
   windows:["Fenêtres","Windows"], surfaces:["Surfaces","Areas"], labels:["Textes","Text"],
-  other:["Autre","Other"],
+  fixtures:["Équipements","Fixtures"], dimensions:["Cotes","Dimensions"], other:["Autre","Other"],
 };
 
 function encode(file) {
@@ -61,7 +61,7 @@ function CadDrawing({report,fr,active}) {
   const [x,y,right,top] = report.bounds;
   const width = right-x, height = top-y, u = Math.max(width,height,1)/42;
   const layers = [
-    ["walls","#403432",2],["partitions","#786553",1.5],["doors","#451119",1.2],["windows","#226862",1.2],
+    ["fixtures","#8E795F",1],["walls","#403432",2],["partitions","#786553",1.5],["doors","#451119",1.2],["windows","#226862",1.2],
   ];
   return <svg data-testid="cad-svg" role="img" aria-label={fr ? "Lecture des contours DXF" : "DXF contour view"}
     className="w-full max-h-[32rem] rounded-lg bg-[#FDFBF7]"
@@ -88,7 +88,7 @@ function CadDrawing({report,fr,active}) {
 function Summary({report, fr, active}) {
   const tr = (a,b)=>fr?a:b;
   const symbols = report.geometry || {};
-  const paths = ["walls","partitions","doors","windows"];
+  const paths = ["walls","partitions","doors","windows","fixtures"];
   return <section className="min-w-0 space-y-2" data-testid="cad-result">
     <p>{tr("Unité déclarée","Declared unit")} · {report.units} · {report.cells.length} {tr("espaces","spaces")}</p>
     <details className="min-w-0 rounded-lg border p-2" style={border}>
@@ -170,9 +170,13 @@ function CadRow({cell,fr,item,change,focus,invalid}) {
   </div>;
 }
 
-export default function CadStudy({path,lang,run,busy}) {
+export default function CadStudy({path,lang,run,busy,snapshot,saved}) {
   const fr = lang==="fr";
   const tr = (a,b)=>fr?a:b;
+  const [dimension,recote]=useState(false);
+  const [stored,note]=useState(false);
+  const [past,remember]=useState([]);
+  const [future,redo]=useState([]);
   const [file,choose] = useState(null);
   const [original,source] = useState(null);
   const [report,review] = useState(null);
@@ -185,15 +189,25 @@ export default function CadStudy({path,lang,run,busy}) {
   useEffect(()=>{
     currentLang.current=lang; review(null); accept(false); compare(false); warn("");
   },[lang]);
+  useEffect(()=>{
+    if (!snapshot) return;
+    const {drawing,study}=snapshot;
+    const bytes=Uint8Array.from(atob(drawing),char=>char.charCodeAt(0));
+    recote(false);
+    choose(new File([bytes],"SMK-COPIE-mm.dxf",{type:"application/dxf"}));
+    warn(""); accept(false); compare(false); review(null); note(false); remember([]); redo([]); focus(null);
+    edit(Object.fromEntries(study.locked_rooms.map(n=>[n,{locked:true}])));
+    source(snapshot.plan);
+  },[snapshot]);
   const {locked_rooms,changes,invalid} = cadEdits(original?.cells || [],draft);
   const ready = approvedReport(report) && !!original && report.source_id===original.source_id && !invalid.length;
   const shown = before || !ready ? original : report;
   const confirmation = tr("Remplacer ce DXF et ses modifications en cours ?","Replace this DXF and its pending edits?");
   function clear() {
-    warn(""); accept(false); compare(false); review(null);
+    warn(""); accept(false); compare(false); review(null); note(false);
   }
   function changeFile(next) {
-    clear(); source(null); edit({}); focus(null); choose(next);
+    clear(); recote(false); remember([]); redo([]); source(null); edit({}); focus(null); choose(next);
   }
   function selectFile(e) {
     const next = e.target.files?.[0];
@@ -218,8 +232,13 @@ export default function CadStudy({path,lang,run,busy}) {
     run(async()=>{
       if (!exporting) clear();
       const request = {lang, file_b64:await encode(file), changes, locked_rooms};
+      if (dimension && changes.some(c=>c.edge)) request.dimension_rooms=true;
       try {
         if (exporting) {
+          if (exporting==="save") {
+            await api.post(path+"/cad/save",{...request,token:report.token,confirmed:true});
+            note(true); await saved(); return;
+          }
           const {data} = await api.post(path+"/cad/export",{...request,token:report.token,confirmed:true},{responseType:"blob"});
           downloadLocal(data,"SMK-COPIE-mm.dxf");
           return;
@@ -278,13 +297,22 @@ export default function CadStudy({path,lang,run,busy}) {
           <p style={muted}>{tr(
             "Renommez les espaces ou déplacez un bord commun simple sans ouverture. Un décalage positif agrandit la pièce, un décalage négatif la réduit. Écart maximal de 5 % par pièce.",
             "Rename spaces or move a simple shared edge without openings. Positive offsets increase the room area, negative offsets reduce it. Limit of 5% per room.")}</p>
+          <div className="flex gap-2">
+            <GhostBtn testId="cad-undo" disabled={!past.length} onClick={()=>{if(!past.length)return;clear();redo([draft,...future]);edit(past[past.length-1]);remember(past.slice(0,-1));}}>{tr("Annuler","Undo")}</GhostBtn>
+            <GhostBtn testId="cad-redo" disabled={!future.length} onClick={()=>{if(!future.length)return;clear();remember([...past,draft]);edit(future[0]);redo(future.slice(1));}}>{tr("Rétablir","Redo")}</GhostBtn>
+          </div>
           <div className="max-h-[30rem] space-y-2 overflow-y-auto">
             {original.cells.map(cell=><CadRow key={cell.number} cell={cell} fr={fr} item={draft[cell.number]}
               invalid={invalid.includes(cell.number)} focus={()=>focus(cell.number)}
-              change={patch=>{clear();edit({...draft,[cell.number]:patch});}}/>)}
+              change={patch=>{clear();remember([...past.slice(-49),draft]);redo([]);edit({...draft,[cell.number]:patch});}}/>)}
           </div>
         </div>
       </div>}
+      {changes.some(c=>c.edge) && <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" data-testid="cad-dimension" checked={dimension} onChange={e=>{clear();recote(e.target.checked);}}/>
+        {tr("Remplacer les anciennes cotes par la largeur et la profondeur des seules pièces modifiées (mm).",
+          "Replace existing dimensions with the width and depth of edited rooms only (mm).")}
+      </label>}
       <PrimaryBtn testId="cad-review" disabled={busy || !!invalid.length} onClick={()=>submit(false)}>
         {original ? tr("Vérifier la copie","Check copy") : tr("Analyser le DXF","Analyse DXF")}
       </PrimaryBtn>
@@ -295,16 +323,20 @@ export default function CadStudy({path,lang,run,busy}) {
           {report.checks.map((s,i)=><li key={i}>{s}</li>)}
         </ul>}
         {ready && !before && <>
-          <p>{tr("La copie DXF 2D en mm reprend les contours, noms, surfaces et les tracés reconnus des murs, cloisons et ouvertures. Les blocs inconnus, meubles, cotes et mises en page sont exclus. Conservez l’original.",
-            "The 2D DXF copy in mm contains contours, names, areas and supported wall, partition and opening lines. Unknown blocks, furniture, dimensions and layouts are excluded. Keep the original.")}</p>
+          <p>{tr("La copie en mm reprend les éléments 2D reconnus. Vérifiez les exclusions et les cotes après déplacement. Conservez toujours l’original.",
+            "The copy in mm retains supported 2D elements. Review exclusions and dimensions after edits. Always keep the original.")}</p>
           <label className="flex items-start gap-2">
             <input type="checkbox" className="mt-1" data-testid="cad-confirm" checked={approved} onChange={e=>accept(e.target.checked)}/>
-            {tr("J’accepte les surfaces et les exclusions pour exporter la copie.",
-              "I accept the areas and exclusions for the exported copy.")}
+            {tr("J’accepte les surfaces et les exclusions pour enregistrer ou exporter la copie.",
+              "I accept the areas and exclusions for saving or exporting this copy.")}
           </label>
+          <div className="flex flex-wrap gap-2">
+          <GhostBtn testId="cad-save" disabled={busy||!approved||stored} onClick={()=>submit("save")}>
+            {stored?tr("Copie enregistrée","Copy saved"):tr("Enregistrer la copie dans le projet","Save copy to project")}</GhostBtn>
           <PrimaryBtn testId="cad-export" disabled={busy || !approved} onClick={()=>submit(true)}>
             <Download size={14}/>{tr("Exporter la copie DXF","Export DXF copy")}
           </PrimaryBtn>
+          </div>
         </>}
       </div>}
     </>}

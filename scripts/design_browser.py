@@ -263,6 +263,7 @@ def _architecture(page, download, screenshot):
         print(f"OK · V2.8 {area} m², envelope, ±5%, consent, SVG, DXF, PDF and PNG", flush=True)
 
     _revision(page, download, screenshot, plan, dxf)
+    _graphical(page, download, screenshot, plan)
     # Reopening the saved parent returns the trimmed text validated by the API.
     text = text.strip()
     expect(find("design-text")).to_have_value(text)
@@ -474,6 +475,45 @@ def _stack_and_import(page, download, screenshot):
         model = download(find("levels-ifc"))
         assert model.count(b"=IFCBUILDINGSTOREY(") == top+1 and b"IFCSPACE(" in model
         screenshot("design210-levels-"+str(top))
+        if top==2:
+            assert model.count(b"=IFCSTAIRFLIGHT(")==4 and b"=IFCWINDOW(" in model
+            find("stair-check").locator("summary").click()
+            expect(find("stair-result")).to_contain_text("non vérifiée")
+            for field,value in (("target",2100),("slab",200),("landing",250),("flight",300),("ceiling",1900)):
+                find("stair-"+field).fill(str(value))
+            expect(find("stair-result")).to_contain_text("2700")
+            find("stair-route-1").click()
+            expect(find("stair-result")).to_contain_text("manque 200")
+            assert b"1900" in download(find("stair-svg"))
+            find("stair-ceiling").fill("2600")
+            expect(find("stair-result")).to_contain_text("objectif atteint")
+            find("stair-result").scroll_into_view_if_needed()
+            screenshot("design211-section")
+            find("stair-check").locator("summary").click()
+            find("levels-bim").locator("summary").click()
+            canvas=find("levels-bim-canvas")
+            expect(canvas).to_be_visible()
+            canvas.evaluate("el=>el.scrollIntoView({block:'center'})")
+            start=canvas.screenshot()
+            canvas.press("ArrowLeft")
+            find("levels-bim-spread").check()
+            assert start!=canvas.screenshot()
+            screenshot("design211-building")
+            find("levels-bim-level").select_option("1")
+            find("levels-bim-cut").check()
+            assert start!=canvas.screenshot()
+            screenshot("design211-cut")
+            key=_post(page, "save","levels/save","levels-").json()["id"]
+            page.reload()
+            find("design-history").select_option(value=key)
+            expect(find("levels-reprint")).not_to_be_checked()
+            expect(find("levels-ifc")).to_be_disabled()
+            find("levels-reprint").check()
+            assert b"IFCSTAIRFLIGHT" in download(find("levels-ifc"))
+            find("stair-check").locator("summary").click()
+            expect(find("stair-ceiling")).to_have_value("2600")
+            find("stair-check").locator("summary").click()
+            print("OK · V2.11 3D orbit, section, headroom, persisted floors and IFC reprint",flush=True)
     print("OK · V2.10 R+1 and R+2, five storeys, DXF, PDF, PNG and IFC", flush=True)
     find("design-mode-dxf").click()
     find("cad-example").click()
@@ -487,7 +527,9 @@ def _stack_and_import(page, download, screenshot):
     find("cad-name-1").fill("Atelier modifié")
     find("cad-edge-1").select_option("east")
     find("cad-offset-1").fill("100")
+    find("cad-dimension").check()
     updated = _post(page, "review", "cad/review", "cad-").json()
+    assert len(updated["extras"]["dimensions"]) == 4
     assert [c["area"] for c in updated["cells"]] == [16, 15.2]
     assert updated["source_id"] == original["source_id"] and updated["token"] != original["token"]
     expect(find("cad-export")).to_be_disabled()
@@ -495,9 +537,20 @@ def _stack_and_import(page, download, screenshot):
     new = download(find("cad-export"))
     assert "Atelier modifié" in new.decode() and new != raw and download(find("cad-original")) == raw
     screenshot("design210-cad")
+    cad_key=_post(page, "save","cad/save","cad-").json()["id"]
+    find("cad-undo").click()
+    expect(find("cad-offset-1")).to_have_value("")
+    find("cad-redo").click()
+    expect(find("cad-offset-1")).to_have_value("100")
     find("cad-file").set_input_files({"name":"copie.dxf","mimeType":"application/dxf","buffer":new})
     imported = _post(page, "review", "cad/review", "cad-").json()
     assert imported["cells"][0]["name"] == "Atelier modifié"
+    page.reload()
+    find("design-history").select_option(value=cad_key)
+    expect(find("cad-name-1")).to_have_value("Atelier modifié")
+    again = _post(page, "review", "cad/review", "cad-").json()
+    assert [v["area"] for v in again["cells"]]==[16,15.2]
+    print("OK · V2.11 DXF history, undo, redo, reopen, exact areas",flush=True)
     for mode in ("levels", "dxf"):
         find("design-mode-"+mode).click()
         viewport = page.viewport_size
@@ -506,3 +559,38 @@ def _stack_and_import(page, download, screenshot):
         page.set_viewport_size(viewport)
     find("design-mode-study").click()
     print("OK · V2.10 DXF file, cell lock, offset, confirmed copy, immutable original, mobile", flush=True)
+
+
+def _graphical(page, download, screenshot, plan):
+    find=page.get_by_test_id
+    expect(find("comfort")).to_be_visible()
+    find("revision-start").click()
+    find("direct-toggle").click()
+    find("revision-lock-envelope").uncheck()
+    for target,offset in (("partition-6-5",20),("door-1",100),("window-2",-100)):
+        find("direct-select").select_option(target)
+        find("direct-offset").fill(str(offset))
+        find("direct-add").click()
+    find("direct-undo").click()
+    expect(find("direct-moves")).not_to_contain_text("Fenêtre")
+    find("direct-redo").click()
+    expect(find("direct-moves")).to_contain_text("Fenêtre")
+    proposal=_post(page,"propose","revision/propose","revision-")
+    origin=proposal.request.post_data_json["source_id"]
+    assert proposal.json()["feasible"]
+    find("revision-confirm").check()
+    edited=_post(page,"preview","revision/preview","revision-").json()
+    assert edited["area"]==plan["area"] and edited["cells"][4]["area"]!=plan["cells"][4]["area"]
+    find("direct-overlay").check()
+    expect(find("direct-before")).to_be_visible()
+    screenshot("design211-edit")
+    assert b"IFCWALL(" in download(find("revision-ifc"))
+    key=_post(page,"save","revision/save","revision-").json()["id"]
+    find("revision-cancel").click()
+    find("history-compare").locator("summary").click()
+    find("history-version-0").select_option(value=origin)
+    find("history-version-1").select_option(value=key)
+    find("compare-show").click()
+    expect(find("history-overlay")).to_be_visible()
+    find("history-compare").locator("summary").click()
+    print("OK · V2.11 partition, door, window, undo/redo, preview, IFC and overlay",flush=True)

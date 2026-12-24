@@ -6,6 +6,7 @@ import { PlanMetrics, CourtyardAreas } from "./PlanMetrics";
 import { RevisionAreas, Tradeoffs, minimaPolicy } from "./RevisionAreas";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
+import DirectEdit, { CompareRevision } from "./DirectEdit";
 
 const border = {borderColor:"var(--org-border)"};
 const field = {...border,background:"var(--surface)",color:"var(--ink)"};
@@ -67,6 +68,9 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
   const fr = lang==="fr";
   const tr = (a,b) => fr ? a : b;
   const [command, setCommand] = useState("");
+  const [direct, setDirect] = useState(false);
+  const [offsets, setOffsets] = useState("");
+  const graphical = !source.extended && !source.level && !!source.openings?.length;
   const [locked, setLocked] = useState(source.revision?.locked_rooms || []);
   const [envelope, setEnvelope] = useState(source.revision?.lock_envelope ?? true);
   // Legacy unversioned studies have no revision area policy.
@@ -90,7 +94,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     variant.cells.every(c => c.name?.trim() && source.cells.some(row=>row.number===c.number &&
       row.name===(c.previous_name ?? c.name) && (row.name===c.name || !locked.includes(row.number))) &&
       Number.isFinite(c.requested) && Number.isFinite(c.area));
-  const request = {source_id:sourceId, instruction:command.trim(), locked_rooms:locked,
+  const request = {source_id:sourceId, instruction:direct ? offsets : command.trim(), locked_rooms:locked,
     lock_envelope:envelope, lang,
     ...(supportsPolicy ? {protect_initial:protect,protected_minima} : {})};
   const needsTradeoffs = !!variant?.tradeoffs?.length;
@@ -183,6 +187,15 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     <p style={muted} className="text-xs">{version ? tr("Révision ","Revision ")+version : tr("Étude initiale","Original study")}
       {" · "}{formatArea(source.area,fr)} m². {tr("Chaque modification enregistrée crée une nouvelle version. La source reste intacte.",
         "Each saved change creates a new version. The source stays intact.")}</p>
+    {graphical && <>
+      <GhostBtn testId="direct-toggle" onClick={()=>{ reset(); setDirect(!direct); }}>
+        {direct ? tr("Revenir aux consignes","Return to instructions") : tr("Déplacer sur le plan","Move on plan")}
+      </GhostBtn>
+      <div hidden={!direct}>
+        <DirectEdit {...{source,locked,envelope,fr,busy}} onDraft={value=>change(()=>setOffsets(value))}/>
+      </div>
+    </>}
+    {!direct && <>
     <label className="block space-y-1">
       <span>{tr("Quelle modification souhaitez-vous ?","What would you like to change?")}</span>
       <textarea ref={input} className="w-full min-w-0 rounded-lg border px-3 py-2" rows={2}
@@ -207,6 +220,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
       {examples.map((s,i)=><GhostBtn key={i} testId={"revision-example-"+i}
         onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
     </div>
+    </>}
     <fieldset className="min-w-0 space-y-2 rounded-lg border p-3" style={border}>
       <legend className="px-1 font-semibold">{tr("Éléments à verrouiller","Lock in place")}</legend>
       <label className="flex items-start gap-2">
@@ -277,6 +291,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
         {preview && <GhostBtn testId="revision-compare" onClick={swap}>{before ?
           tr("Voir la modification","Show the revision") : tr("Revoir la source","Show the source")}</GhostBtn>}
       </div>
+      {preview && !before && <CompareRevision source={source} plan={preview} fr={fr}/>}
       <StudioPlan key={displayed===source ? "source":"result"} plan={displayed} fr={fr}/>
       {accepted && preview && !before && <>
         <Issues items={preview.issues} fr={fr}/>
@@ -289,7 +304,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
           {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"revision-"+fmt}
             onClick={()=>download(fmt,accepted)}><Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </div>
-        <p className="text-xs" style={muted}>{tr("IFC conceptuel · volumes sur 3 m de hauteur supposée, sans murs BIM natifs.", "Conceptual IFC · spaces with an assumed height of 3 m, no native BIM walls.")}</p>
+        <p className="text-xs" style={muted}>{tr("IFC4 d’étude · hauteur d’étage supposée de 3 m.", "Conceptual IFC4 · assumed storey height of 3 m.")}</p>
         {child && <p role="status" data-testid="revision-saved">{tr("Version enregistrée. Ouvrez-la pour poursuivre les modifications.",
           "Version saved. Open it to make further changes.")}</p>}
       </>}

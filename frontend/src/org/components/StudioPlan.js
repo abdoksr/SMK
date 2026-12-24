@@ -1,4 +1,5 @@
 import { useState } from "react";
+import BuildingView from "./BuildingView";
 import { families } from "./ZoneDiagram";
 
 const border = { borderColor: "var(--org-border)" };
@@ -26,7 +27,7 @@ export function Envelope({ envelope, fr }) {
 }
 
 // The preview and the exports share the same mm coordinates. Only the SVG Y axis is inverted.
-function StudioDrawing({ plan, fr, active, measured, prefix }) {
+export function StudioDrawing({ plan, fr, active, measured, prefix, overlay }) {
   const { geometry, cells } = plan;
   const architecture = plan.kind === "architecture";
   const title = architecture ? (fr ? "Esquisse, nord en haut" : "Sketch, north up") :
@@ -85,6 +86,7 @@ function StudioDrawing({ plan, fr, active, measured, prefix }) {
         <polygon points={points([[0,u*.4],[u*.65,u*2.7],[0,u*2.2],[-u*.65,u*2.7]])}/>
       </g>
     </g>
+    {overlay}
   </svg>;
 }
 
@@ -143,6 +145,20 @@ export default function StudioPlan({ plan, fr, prefix="" }) {
         </tr></tfoot>
       </table>
     </div>
+    {plan.workspace && <>
+      <details data-testid={prefix+"comfort"} className="rounded-lg border p-3 text-sm" style={border}>
+        <summary className="cursor-pointer font-semibold">{tr("Contrôle d’usage","Use review")} · {plan.workspace.comfort.length} {tr("points à examiner","items to review")}</summary>
+        <p className="mt-2 text-xs" style={muted}>{tr(
+          "Hypothèse de travail de 80 × 80 cm devant les équipements. Éclairage, ventilation et intimité à vérifier sur site. Hors contrôle réglementaire.",
+          "Assumed working clearance of 80 × 80 cm at fixtures. Review daylight, ventilation and privacy on site. No code certification.")}</p>
+        {plan.workspace.comfort.map((c,i)=><div className="mt-2 border-l-2 pl-2 text-xs" key={i}
+          style={{borderColor:c.severity==="critical"?"var(--danger)":"var(--org-accent)"}}>
+          <strong>{c.location}</strong> · {c.message} {c.suggestion}
+        </div>)}
+      </details>
+      {plan.workspace.scene && <BuildingView scene={plan.workspace.scene} fr={fr} prefix={prefix}/>}
+      {!plan.level && !plan.workspace.scene && <p role="alert">{tr("Maquette 3D indisponible. Vérifier les ouvertures.","3D model unavailable. Check openings.")}</p>}
+    </>}
     {plan.cells.some(c=>c.automatic) && <p className="text-xs" style={muted}>
       {tr("— · surface calculée automatiquement ou total avec des surfaces calculées.",
         "— · automatically sized or total includes automatically sized spaces.")}

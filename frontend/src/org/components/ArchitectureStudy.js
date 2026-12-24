@@ -217,6 +217,22 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
           {tr("Variante ", "Option ")}{i+1} · {formatArea(v.area,fr)} m²
         </label>)}
       </fieldset>}
+      {Array.isArray(variant?.usage) && <details className="rounded-lg border p-3 text-xs" data-testid="usage-compare" style={border}>
+        <summary className="cursor-pointer font-medium">{tr("Comparer les points d’usage avant de tracer","Compare use checks before drawing")} · {variant.usage.length} {tr("à examiner","to review")}</summary>
+        <p className="my-2" style={muted}>{tr("Les nombres indiquent les points à examiner. Une valeur nulle ne garantit pas la conformité.",
+          "Counts refer to findings. Zero findings do not certify compliance.")}</p>
+        <table className="mb-3 w-full text-right tabular-nums">
+          <thead><tr><th className="text-left">{tr("Variante","Option")}</th><th>{tr("Accès","Access")}</th>
+            <th>{tr("Intimité","Privacy")}</th><th>{tr("Air et lumière","Air and light")}</th></tr></thead>
+          <tbody>{report.variants.map((v,i)=><tr key={v.id} className="border-t" style={border}>
+            <td className="text-left"><button className="py-2 underline" type="button" aria-pressed={i===index}
+              onClick={()=>{if(i!==index)choose(i,false);}}>{tr("Variante ","Option ")}{i+1}</button></td>
+            {[[ "FITTING_ACCESS","SWING_COLLISION","APPROACH_SWING"],["ENTRANCE_VIEW","NIGHT_ROUTE"],["DAYLIGHT","AIR_LIGHT"]]
+              .map(k=><td key={k[0]}>{v.usage?.filter(w=>k.includes(w.id)).length??"—"}</td>)}
+          </tr>)}</tbody>
+        </table>
+        <Issues items={variant.usage} fr={fr}/>
+      </details>}
       <Issues items={variant?.issues} fr={fr}/>
       {ready && <>
         <PlanMetrics variants={report.variants} {...{index,fr}}/>

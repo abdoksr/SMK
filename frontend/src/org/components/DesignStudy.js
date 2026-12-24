@@ -4,6 +4,7 @@ import { Download, Plus, X } from "lucide-react";
 import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
+import StudyCompare from "./StudyCompare";
 import LevelStudy from "./LevelStudy";
 import CadStudy from "./CadStudy";
 import { downloadLocal } from "./studyFiles";
@@ -57,6 +58,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const path = "/projects/" + id + "/design";
   const [mode, switchMode] = useState("study");
   const [floorPlan, displayFloor] = useState(null);
+  const [snapshot,loadSnapshot]=useState({});
   const [levelText, setLevelText] = useState("");
   function selectMode(next) {
     switchMode(next);
@@ -235,6 +237,15 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (!key || (dirty && !confirmReplace())) return;
     run(async () => {
       const {data} = await api.get(path + "/history/" + key);
+      const kind=data.plan.kind;
+      if (kind==="levels" || kind==="dxf") {
+        if (kind==="levels") setLevelText(data.study.text);
+        loadSnapshot(old=>({...old,[kind]:{...data,key}}));
+        selectMode(kind);
+        notify(tr("Copie enregistrée rechargée.","Saved copy loaded."));
+        return;
+      }
+      selectMode("study");
       clearSaved();
       const form = { ...initial, ...data.study };
       delete form.accepted_area;
@@ -291,13 +302,14 @@ export default function DesignStudy({ id, tasks = [] }) {
     <fieldset disabled={busy} className="min-w-0 space-y-4 rounded-[10px] border p-4" style={field}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">{tr("Assistant plans", "Plan assistant")}</h2>
-        {mode==="study" && !!history.data?.length && <select data-testid="design-history" className="max-w-full rounded-lg border p-2" style={field}
+        {!!history.data?.length && <select data-testid="design-history" className="max-w-full rounded-lg border p-2" style={field}
           value="" onChange={e => reopen(e.target.value)}>
           <option value="">{tr("Études enregistrées", "Saved studies")} ({history.data.length})</option>
-          {history.data.map((r,i) => <option key={r.id} value={r.id}>{history.data.length-i}{r.revision>0 && tr(" · Rév. "," · Rev. ")+r.revision} · {new Date(r.created).toLocaleDateString(fr ? "fr-MA" : "en-GB")} · {r.area} m² · {r.count} {tr("espaces", "rooms")}</option>)}
+          {history.data.map((r,i) => <option key={r.id} value={r.id}>{history.data.length-i} {r.layout==="dxf"?"· DXF":r.layout==="levels"?tr("· Niveaux","· Storeys"):""}{r.revision>0 && tr(" · Rév. "," · Rev. ")+r.revision} · {new Date(r.created).toLocaleDateString(fr ? "fr-MA" : "en-GB")} · {r.area} m² · {r.count} {tr("espaces", "rooms")}</option>)}
         </select>}
-        {mode==="study" && history.isError && <GhostBtn onClick={() => history.refetch()}>{tr("Recharger les études", "Reload studies")}</GhostBtn>}
+        {history.isError && <GhostBtn onClick={() => history.refetch()}>{tr("Recharger les études", "Reload studies")}</GhostBtn>}
       </div>
+      {history.data?.length>1 && <StudyCompare items={history.data} {...{path,fr,run,busy}}/>}
       <div role="group" aria-label={tr("Type d’étude","Study type")} className="flex flex-wrap gap-2">
         {[
           ["study",tr("Programme et esquisse","Brief and sketch")],
@@ -311,10 +323,10 @@ export default function DesignStudy({ id, tasks = [] }) {
         </button>)}
       </div>
       <div hidden={mode!=="levels"} className="min-w-0">
-        <LevelStudy {...{path,lang,run,busy}} text={levelText} write={setLevelText} onDisplay={displayFloor}/>
+        <LevelStudy {...{path,lang,run,busy}} snapshot={snapshot.levels} saved={()=>history.refetch()} text={levelText} write={setLevelText} onDisplay={displayFloor}/>
       </div>
       <div hidden={mode!=="dxf"} className="min-w-0">
-        <CadStudy {...{path,lang,run,busy}}/>
+        <CadStudy {...{path,lang,run,busy}} snapshot={snapshot.dxf} saved={()=>history.refetch()}/>
       </div>
       <div hidden={mode!=="study"} className="min-w-0 space-y-4">
       {editing && saved ? <PlanRevision key={saved.id+lang} path={path} lang={lang} sourceId={saved.id} source={plan}
@@ -494,8 +506,8 @@ export default function DesignStudy({ id, tasks = [] }) {
         <p className="text-xs" style={muted}>{tr("Dans Archicad ou AutoCAD, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",
           "Import the DXF into a copy in Archicad or AutoCAD. Set 1 unit to 1 mm and check a known dimension.")}</p>
         {architecture && <p className="text-xs" style={muted}>{tr(
-          "IFC conceptuel · volumes sur 3 m de hauteur supposée, sans murs BIM natifs.",
-          "Conceptual IFC · spaces with an assumed height of 3 m, no native BIM walls.")}</p>}
+          "IFC4 d’étude · hauteur d’étage supposée de 3 m.",
+          "Concept IFC4 · assumed storey height 3 m.")}</p>}
       </>}
       </>}
       </div>

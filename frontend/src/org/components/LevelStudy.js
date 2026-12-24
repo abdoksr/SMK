@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import api from "@/org/lib/api";
 import { Issues } from "./ArchitectureStudy";
+import BuildingView from "./BuildingView";
+import StairSection from "./StairSection";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { approvedReport, downloadLocal } from "./studyFiles";
@@ -95,9 +97,12 @@ function Schedule({floors,fr}) {
   </div>;
 }
 
-export default function LevelStudy({path,lang,run,busy,onDisplay,text,write}) {
+export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snapshot,saved}) {
   const fr = lang==="fr";
   const tr = (a,b)=>fr?a:b;
+  const [values,change]=useState({});
+  const [key,restored]=useState(null);
+  const [stored,note]=useState(false);
   const [report,review] = useState(null);
   const [approved,accept] = useState(false);
   const [result,display] = useState(null);
@@ -106,7 +111,14 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write}) {
   const currentLang = useRef(lang);
   useEffect(()=>{
     currentLang.current=lang; review(null); accept(false); display(null); select(0); warn("");
+    change({});restored(null);note(false);
   },[lang,text]);
+  useEffect(()=>{
+    if (!snapshot) return;
+    const {key,study,plan}=snapshot;
+    restored(key); note(false); review(null); accept(false); warn(""); select(0);
+    change(study.section||{}); display(plan);
+  },[snapshot]);
   const floor = result?.floors?.[index];
   useEffect(()=>onDisplay(floor || null),[onDisplay,floor]);
   const ready = approvedReport(report) && [2,3].includes(report.floors?.length) && report.floors.every(validFloor);
@@ -114,7 +126,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write}) {
   const confirmed = {...payload, confirmed:true, token:report?.token};
   const stairs = floor?.level?.stairs;
   function clear() {
-    review(null); accept(false); display(null); select(0); warn("");
+    review(null); accept(false); display(null); select(0); warn(""); restored(null); note(false); change({});
   }
   function example(n) {
     if (text.trim() && !window.confirm(tr("Remplacer ce programme par l’exemple ?","Replace this brief with the example?"))) return;
@@ -141,9 +153,9 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write}) {
     });
   }
   function download(fmt) {
-    if (busy || !floor || !ready || !approved) return;
+    if (busy || !floor || (!ready && !key) || !approved) return;
     run(async()=>{
-      const {data}=await api.post(path+"/levels/export/"+fmt,{...confirmed,index},{responseType:"blob"});
+      const {data}=await api.post(path+"/levels/"+(key?"history/"+key+"/":"")+"export/"+fmt,key?{lang,confirmed:true,index}:{...confirmed,index},{responseType:"blob"});
       downloadLocal(data,"SMK-"+(fmt==="ifc" ? "NIVEAUX" : "NIVEAU-"+index)+"."+fmt);
     });
   }
@@ -182,24 +194,35 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write}) {
       </> : !report.issues?.length && <p role="alert">{tr("Aucun plan vérifiable. Précisez le programme.",
         "No verifiable floor plan. Clarify the brief.")}</p>}
     </div>}
-    {floor && ready && approved && <>
+    {floor && key && <label className="flex items-start gap-2">
+      <input type="checkbox" data-testid="levels-reprint" checked={approved} onChange={e=>accept(e.target.checked)}/>
+      {tr("J’autorise l’export de cette version enregistrée. Vérifier le programme pour créer une nouvelle version.",
+          "Allow export of this saved version. Check the brief to create another version.")}
+    </label>}
+    {floor && (key || (ready && approved)) && <>
       <div className="flex flex-wrap gap-2">
         {result.floors.map(({level},i)=><button key={level.index} type="button" data-testid={"levels-floor-"+i}
           className="rounded-lg border px-3 py-2 font-medium" style={index===i ? {color:"var(--org-accent)",borderColor:"var(--org-accent)"}:border}
           aria-pressed={index===i} onClick={()=>select(i)}>{level.label} · {level.elevation_mm} mm</button>)}
       </div>
       <StudioPlan plan={floor} fr={fr} key={index} prefix="levels-"/>
+      {stairs.run_mm>0 && <StairSection key={key||result.token} {...{fr,values}} floors={result.floors} change={next=>{change(next);note(false);}}/>}
+      {result.scene && <BuildingView scene={result.scene} fr={fr} prefix="levels-"/>}
       <p className="text-xs" data-testid="levels-stair">{tr("Escalier","Staircase")} · {stairs.risers} {tr(
         "hauteurs","risers")} · {tr("hauteur de marche","rise")} {stairs.rise_mm} mm · {tr("giron","going")} {stairs.going_mm} mm · {tr(
         "largeur de volée","flight width")} {stairs.flight_width_mm} mm</p>
       <div className="flex flex-wrap items-center gap-2">
-        {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"levels-"+fmt} onClick={()=>download(fmt)}>
+        <PrimaryBtn testId="levels-save" disabled={!approved || busy || stored} onClick={()=>run(async()=>{
+          await api.post(path+"/levels/"+(key?"history/"+key+"/save":"save"),key?{section:values,confirmed:true}:{...confirmed,section:values});
+          note(true);await saved();
+        })}>{stored?tr("Étude enregistrée","Study saved"):tr("Enregistrer les niveaux et la coupe","Save storeys and section")}</PrimaryBtn>
+        {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"levels-"+fmt} disabled={!approved || busy} onClick={()=>download(fmt)}>
           <Download size={14}/>{fmt.toUpperCase()} · {fmt==="ifc" ? tr("tous les niveaux","all floors") : floor.level.label}
         </GhostBtn>)}
       </div>
       <p className="text-xs" style={muted}>{tr(
-        "Téléchargez les plans avant de quitter. L’IFC contient des volumes conceptuels. Les escaliers, trémies, réseaux et structures nécessitent une étude technique.",
-        "Download the plans before leaving. IFC contains conceptual spaces. Stairs, floor openings, services and structure require technical review.")}</p>
+        "Enregistrez les niveaux avant de quitter. L’IFC est une maquette d’étude. Les escaliers, trémies, réseaux et structures nécessitent une étude technique.",
+        "Save the storeys before leaving. The IFC is a concept model. Stairs, floor openings, services and structure require technical review.")}</p>
     </>}
   </section>;
 }

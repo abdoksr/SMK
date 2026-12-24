@@ -63,10 +63,10 @@ export function PrimaryBtn({ children, testId, onClick, disabled, type = "button
   );
 }
 
-export function GhostBtn({ children, testId, onClick }) {
+export function GhostBtn({ children, testId, onClick, disabled=false }) {
   return (
-    <button data-testid={testId} onClick={onClick}
-      className="inline-flex items-center gap-1.5 rounded-[8px] border px-3 py-2 text-sm font-medium transition-colors hover:bg-[var(--bg)]"
+    <button type="button" disabled={disabled} data-testid={testId} onClick={onClick}
+      className="disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5 rounded-[8px] border px-3 py-2 text-sm font-medium transition-colors hover:bg-[var(--bg)]"
       style={{ borderColor: "var(--org-border)", color: "var(--ink)" }}>
       {children}
     </button>
