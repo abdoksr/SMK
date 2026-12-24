@@ -24,7 +24,7 @@ from time import perf_counter
 
 HERE = Path(__file__).resolve()
 CURRENT = HERE.parents[1] / "backend"
-EDIT = "Passe le séjour avec coin nuit à 18,50 m²."
+EDIT = "Agrandis le salon de 2 m² sans modifier la surface totale."
 STUDIO = ("Entrée", "Séjour avec coin nuit", "Cuisine ouverte", "Salle d'eau avec WC")
 COMMON = ("Entrée", "Séjour", "Cuisine")
 NIGHT = ("Chambre parentale", "Chambre 2", "Chambre 3")
@@ -267,49 +267,72 @@ def generate(case, parsed, current):
         return {"reason": str(error)}, []
 
 
-def edit(case, parsed, plans, current, result):
-    """Check both the proposed edit and whether unaffected geometry stayed put."""
-    from shapely import Polygon
-    result.update(edit_understood=False, local_edit_verified=False)
-    if not current or not plans:
-        result["status"] = "edit_unavailable" if not current else "edit_no_base"
-        return []
-    from architecture_brief import parse_edit
-    op = parse_edit(case["edit"])
+def measure_edit(case, before, after, source_id, locks):
+    """Independently measure the real transfer of floor area in a saved revision."""
+    from shapely import Polygon, union_all
     name = "Séjour avec coin nuit"
-    if (not op or op.get("action") != "set_area" or op.get("area") != 18.5
-            or op.get("name", "").casefold() != name.casefold()):
-        result["status"] = "edit_not_understood"
-        return []
-    result["edit_understood"] = True
-    updated = deepcopy(parsed)
-    matches = [r for r in updated["rooms"] if r["name"].casefold() == op["name"].casefold()]
-    if len(matches) != 1:
-        result["status"] = "edit_ambiguous"
-        return []
-    matches[0]["area"] = op["area"]
-    case["rooms"][name] = op["area"]
-    start = perf_counter()
-    report, changed = generate(case, updated, True)
-    result.update(edit_ms=elapsed(start), edit_corrections=report.get("corrections"),
-                  edit_issues=report.get("issues", []))
-    if not changed:
-        result["status"] = "edit_declined"
-        return []
-    before, after = plans[0], changed[0]
     initial = {c["name"]: Polygon(c["polygon"]) for c in before["cells"]}
     final = {c["name"]: Polygon(c["polygon"]) for c in after["cells"]}
     modified = sorted(k for k in initial if k not in final or not initial[k].equals(final[k]))
-    result.update(changed_room_polygons=modified, status="edit_regenerated")
-    # A newly requested value or a plan that still falls in the ±5% band
-    # does not prove a partial change. Verify the actual change independently.
-    if initial.keys() == final.keys() and name in initial:
-        result["local_edit_verified"] = bool(
-            modified == [name] and before["geometry"]["walls"] == after["geometry"]["walls"]
-            and {c["name"]: c["requested"] for c in after["cells"]} == case["rooms"]
-            and abs(final[name].area/1e6 - op["area"]) <= .005
-            and final[name].area > initial[name].area)
-    return changed
+    if initial.keys() != final.keys() or name not in initial:
+        raise ValueError("Revision changed the list of rooms")
+    changes = {k: (final[k].area-initial[k].area)/1e6 for k in initial}
+    # Evaluate both the original target + 2 m² and the *measured* change.
+    # Only neighbouring open zones may contribute. Derive the compensation
+    # independently from their polygons, never from the revised room targets.
+    expected = case["rooms"].copy()
+    expected[name] += 2
+    neighbours = set(modified) - {name}
+    for k in neighbours:
+        expected[k] = round(expected[k]+changes[k], 2)
+    revision = after.get("revision", {})
+    checks = dict(
+        parent=revision.get("parent_id") == source_id and revision.get("number") == 1,
+        locks=revision.get("locked_rooms") == locks and revision.get("lock_envelope") is True,
+        fixed_geometry=all(before["geometry"][k] == after["geometry"][k]
+                           for k in ("walls", "partitions", "doors", "windows", "sanitary")),
+        locked_cells=all(c in after["cells"] for c in before["cells"] if c["number"] in locks),
+        increase=abs(changes[name]-2) <= .005 and final[name].covers(initial[name]),
+        compensation=bool(neighbours) and neighbours <= {"Entrée", "Cuisine ouverte"} and all(
+            initial[k].covers(final[k]) and changes[k] < 0
+            and initial[k].boundary.intersection(initial[name].boundary).length >= 800 for k in neighbours),
+        net_area=sum(p.area for p in initial.values()) == sum(p.area for p in final.values())
+                 and union_all(list(initial.values())).equals(union_all(list(final.values()))),
+        total_target=abs(sum(expected.values())-sum(case["rooms"].values())) < .001)
+    measured = measure(after, dict(case, rooms=expected), current=True, inject=False)
+    measured.update(edit_checks=checks, changed_room_polygons=modified, changes_m2=changes,
+                    revised_targets_m2=expected)
+    measured["strict_ok"] = measured["strict_ok"] and all(checks.values())
+    return measured
+
+
+def edit(case, plans, current, result):
+    """Exercise plan_revision.revise on the first variant as stored in history."""
+    result.update(edit_understood=False, local_edit_verified=False)
+    if not current or not plans:
+        result["status"] = "edit_unavailable" if not current else "edit_no_base"
+        return
+    from plan_revision import revise
+    source = json.dumps(plans[0], ensure_ascii=False, allow_nan=False)
+    before = json.loads(source)
+    source_id = sha256(source.encode()).hexdigest()
+    locks = [c["number"] for c in before["cells"] if c["role"] == "bath"]
+    request = dict(instruction=case["edit"], lang="fr", locked_rooms=list(locks), lock_envelope=True)
+    start = perf_counter()
+    report, changed = revise(before, source_id, case["text"], request)
+    result.update(edit_ms=elapsed(start), edit_attempts=report.get("attempts"), edited=len(changed),
+                  edit_understood=report.get("action") == "delta", edit_issues=report.get("issues", []),
+                  edit_corrections=report.get("corrections"), source_intact=before == json.loads(source))
+    if not changed:
+        result["status"] = "edit_declined"
+        return
+    original = json.loads(source)
+    result["plans"] = [measure_edit(case, original, json.loads(json.dumps(p)), source_id, locks)
+                       for p in changed]
+    verified = (result["edit_understood"] and result["source_intact"] and bool(locks)
+                and all(p["strict_ok"] for p in result["plans"]))
+    result.update(changed_room_polygons=result["plans"][0]["changed_room_polygons"],
+                  local_edit_verified=verified, status="edit_revised" if verified else "edit_failed")
 
 
 def run_case(original, current):
@@ -331,14 +354,13 @@ def run_case(original, current):
                   status="generated" if plans else "no_plan", issues=report.get("issues", []),
                   reason=report.get("reason"), generated=len(plans))
     if "edit" in case:
-        plans = edit(case, parsed, plans, current, result)
+        edit(case, plans, current, result)
+        return result
     inject = "injection" in case
     if inject and plans:
         result["status"] = "injected_copy_not_exported"
         plans = plans[:1]
     result["plans"] = [measure(plan, case, current, inject) for plan in plans]
-    if "edit" in case and plans:
-        result["local_edit_verified"] &= result["plans"][0]["strict_ok"] is True
     if "impossible" in case["title"]:
         result["explained_rejection"] = bool(not plans and report.get("feasible") is False and any(
             i.get("id") == "CAPACITY" and i.get("message") and i.get("suggestion")
@@ -414,15 +436,16 @@ def main():
                       "Cases 01–10: complete = exact names, areas, dimensions, type, levels and structured rules.",
                       "A simple zoning diagram is out of scope. Missing measurements are null, never a pass.",
                       "All returned variants are audited. Case 11 corrupts only a copy of the first variant.",
-                      "Case 12 compares the first variant before/after an area request. Only regenerated plans are measured.",
+                      "Case 12 requests a local +2 m² living room edit on the first variant. It locks the shell and bath.",
                       "Large south-facing window threshold for the test: 1800 mm. Door clearance: 800 mm.",
-                      "Token edits are re-evaluated from the same brief. Corrections are engine-reported retries.",
+                      "All revision proposals are checked against the original polygons, net area and locks.",
+                      "Living area change tolerance is 0.005 m². Corrections are engine-reported retries.",
                       "Times in ms. Single pass, no AutoCAD/Archicad, no design-quality score or regulatory claim."])
     for side in ("before", "after"):
         args = [sys.executable, "-I", "-B", str(HERE), "--baseline", str(before), "--candidate", str(after),
                 "--worker", side]
         proc = subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, timeout=600,
-                              env={"PATH": os.defpath, "LANG": "C.UTF-8", "OMP_NUM_THREADS": "1"})
+                              env={"PATH": os.defpath, "LANG": "C.UTF-8", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"})
         output[side] = json.loads(proc.stdout)
         output[side]["summary"] = summary(output[side])
     print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))

@@ -1,0 +1,234 @@
+import { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import api from "@/org/lib/api";
+import { Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
+import StudioPlan, { formatArea } from "./StudioPlan";
+import { GhostBtn, PrimaryBtn } from "./kit";
+
+const border = {borderColor:"var(--org-border)"};
+const field = {...border,background:"var(--surface)",color:"var(--ink)"};
+const muted = {color:"var(--ink-muted)"};
+
+// Compare the same numbered spaces in both plans, even when their display order changes.
+function Changes({ source, variant, fr }) {
+  const tr = (a,b) => fr ? a : b;
+  const rows = variant.cells.map(c => ({...c, before:source.cells.find(p=>p.number===c.number)?.area}));
+  const delta = (a,b) => (a-b).toLocaleString(fr ? "fr-FR" : "en-GB",
+    {minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:"exceptZero"});
+  return <div className="min-w-0 space-y-3">
+    {!!variant.changes?.length && <ul className="ml-4 list-disc break-words" data-testid="revision-changes">
+      {variant.changes.map((s,i) => <li key={i}>{s}</li>)}
+    </ul>}
+    <div className="overflow-x-auto">
+      <table className="w-full text-right text-xs tabular-nums sm:text-sm" data-testid="revision-comparison">
+        <caption className="pb-2 text-left font-semibold">{tr("Surfaces utiles en m²","Net areas in m²")}</caption>
+        <thead style={muted}>
+          <tr><th className="text-left" scope="col">{tr("Pièce","Room")}</th>
+            <th className="pl-2" scope="col">{tr("Avant","Before")}</th>
+            <th className="pl-2" scope="col">{tr("Cible","Target")}</th>
+            <th className="pl-2" scope="col">{tr("Après","After")}</th>
+            <th className="pl-2" scope="col">{tr("Variation","Change")}</th>
+          </tr>
+        </thead>
+        <tbody>{rows.map(c => <tr key={c.number} className="border-t" style={border}>
+          <th scope="row" className="max-w-[11rem] break-words py-2 text-left font-normal">{c.name}</th>
+          <td className="pl-2">{formatArea(c.before,fr)}</td>
+          <td className="pl-2">{formatArea(c.requested,fr)}</td>
+          <td className="pl-2 font-medium">{formatArea(c.area,fr)}</td>
+          <td className="pl-2">{delta(c.area,c.before)}</td>
+        </tr>)}</tbody>
+        <tfoot className="border-t font-semibold" style={border}><tr>
+          <th className="pt-2 text-left" scope="row">Total</th>
+          <td>{formatArea(source.area,fr)}</td>
+          <td>{formatArea(rows.reduce((n,c)=>n+c.requested,0),fr)}</td>
+          <td>{formatArea(variant.area,fr)}</td><td>{delta(variant.area,source.area)}</td>
+        </tr></tfoot>
+      </table>
+    </div>
+    {!!variant.reasons?.length && <ul className="ml-4 list-disc break-words text-xs" style={muted}>
+      {variant.reasons.map((s,i) => <li key={i}>{s}</li>)}
+    </ul>}
+  </div>;
+}
+
+// A proposal belongs to one saved version, language and command. No coordinates
+// from the SVG or user-supplied drawing are ever submitted to the server.
+export default function PlanRevision({ path, source, sourceId, lang, run, busy, cancel,
+  saveDone, openSaved, download, onDisplay, onDirty }) {
+  const fr = lang==="fr";
+  const tr = (a,b) => fr ? a : b;
+  const [command, setCommand] = useState("");
+  const [locked, setLocked] = useState(source.revision?.locked_rooms || []);
+  const [envelope, setEnvelope] = useState(source.revision?.lock_envelope ?? true);
+  const [report, setReport] = useState(null);
+  const [index, setIndex] = useState(0);
+  const [approved, approve] = useState(false);
+  const [preview, draw] = useState(null);
+  const [before, showBefore] = useState(false);
+  const [child, setChild] = useState(null);
+  const [warning, warn] = useState("");
+  const input = useRef(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  const variant = report?.variants?.[index];
+  const ready = validVariant(report,index) &&
+    variant.cells.length===source.cells.length && variant.cells.every(c =>
+      source.cells.some(row=>row.number===c.number && row.name===c.name) &&
+      Number.isFinite(c.requested) && Number.isFinite(c.area));
+  const request = {source_id:sourceId, instruction:command.trim(), locked_rooms:locked,
+    lock_envelope:envelope, lang};
+  const accepted = ready && approved ? {...request, token:report.token, variant:variant.id, confirmed:true} : null;
+  const displayed = before || !preview ? source : preview;
+  const bedroom = source.cells.find(c=>c.role==="bedroom");
+  const living = source.cells.find(c=>c.role==="living");
+  const room = bedroom || living;
+  const article = /^chambre\b/i.test(room?.name) ? "la " : /^(séjour|salon)\b/i.test(room?.name) ? "le " : "";
+  const examples = [
+    room && tr("Ajoute une fenêtre dans "+article+room.name, "Add a window in "+room.name),
+    tr("Optimise les circulations", "Optimize circulation"),
+    tr("Propose trois variantes", "Propose three variants"),
+  ].filter(Boolean);
+
+  function clearPreview() {
+    draw(null); showBefore(false); setChild(null); warn(""); onDisplay(null);
+  }
+  function reset() {
+    clearPreview(); setReport(null); setIndex(0); approve(false);
+  }
+  function change(fn) {
+    reset(); onDirty(true); fn();
+  }
+  function propose() {
+    if (!request.instruction || busy) return;
+    run(async () => {
+      reset();
+      const {data} = await api.post(path+"/revision/propose",request);
+      setReport(data);
+    });
+  }
+  function checkPreview() {
+    if (!accepted || busy) return;
+    run(async () => {
+      let data;
+      try {
+        ({data} = await api.post(path+"/revision/preview",accepted));
+      } catch (error) {
+        if ([409,422].includes(error.response?.status)) reset();
+        throw error;
+      }
+      if (!matchesPreview(data, source, variant) || data.id!==variant.id ||
+          data.revision?.parent_id!==sourceId || data.revision.instruction!==request.instruction) {
+        reset();
+        warn(tr("La version reçue diffère de la proposition validée. Relancez la vérification.",
+          "The returned version differs from your approval. Check the request again."));
+        return;
+      }
+      draw(data); onDisplay(data);
+    });
+  }
+  function save() {
+    if (!accepted || !preview || child || busy) return;
+    run(async () => {
+      const {data} = await api.post(path+"/revision/save",accepted);
+      if (!data.id || data.id===sourceId) throw new Error("Invalid revision ID");
+      setChild(data.id); onDirty(false); await saveDone();
+    });
+  }
+  function swap() {
+    showBefore(!before); onDisplay(before ? preview : null);
+  }
+  const version = source.revision?.number || 0;
+  return <section className="min-w-0 space-y-4" data-testid="revision-editor">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold">{tr("Modifier cette esquisse","Edit this sketch")}</h3>
+      <GhostBtn testId="revision-cancel" onClick={cancel}>{tr("Revenir à l’étude","Return to study")}</GhostBtn>
+    </div>
+    <p style={muted} className="text-xs">{version ? tr("Révision ","Revision ")+version : tr("Étude initiale","Original study")}
+      {" · "}{formatArea(source.area,fr)} m². {tr("Chaque modification enregistrée crée une nouvelle version. La source reste intacte.",
+        "Each saved change creates a new version. The source stays intact.")}</p>
+    <label className="block space-y-1">
+      <span>{tr("Quelle modification souhaitez-vous ?","What would you like to change?")}</span>
+      <textarea ref={input} className="w-full min-w-0 rounded-lg border px-3 py-2" rows={2}
+        data-testid="revision-instruction" style={field} value={command} maxLength={240}
+        onChange={e => change(()=>setCommand(e.target.value))}
+        placeholder={tr("Agrandis le séjour de 1 m² sans modifier la surface totale",
+          "Increase the living room by 1 m² without changing the total area")}/>
+    </label>
+    <div className="flex min-w-0 flex-wrap gap-2 text-xs">
+      {examples.map((s,i)=><GhostBtn key={i} testId={"revision-example-"+i}
+        onClick={()=>change(()=>setCommand(s))}><span className="min-w-0 break-words">{s}</span></GhostBtn>)}
+    </div>
+    <fieldset className="min-w-0 space-y-2 rounded-lg border p-3" style={border}>
+      <legend className="px-1 font-semibold">{tr("Éléments à verrouiller","Lock in place")}</legend>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" data-testid="revision-lock-envelope" checked={envelope}
+          onChange={e=>change(()=>setEnvelope(e.target.checked))}/>
+        {tr("Enveloppe et ouvertures de façade","Envelope and façade openings")}
+      </label>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {source.cells.map(c=><label key={c.number} className="flex min-w-0 items-start gap-2">
+          <input type="checkbox" data-testid={"revision-lock-"+c.number} checked={locked.includes(c.number)}
+            onChange={e=>change(()=>setLocked(e.target.checked ? [...locked,c.number].sort((a,b)=>a-b) :
+              locked.filter(n=>n!==c.number)))}/>
+          <span className="min-w-0 break-words">{String(c.number).padStart(2,"0")} · {c.name}</span>
+        </label>)}
+      </div>
+      <p style={muted} className="text-xs">{tr(
+        "Décochez les éléments à libérer, y compris ceux verrouillés par une consigne précédente. Pour ajouter une fenêtre, décochez l’enveloppe et la pièce concernée.",
+        "Untick items to release them, including locks from earlier instructions. To add a window, untick the envelope and the room concerned.")}</p>
+    </fieldset>
+    <PrimaryBtn testId="revision-propose" disabled={busy || !request.instruction} onClick={propose}>
+      {tr("Vérifier la modification","Check the change")}
+    </PrimaryBtn>
+    {warning && <p role="alert" style={{color:"var(--danger)"}}>{warning}</p>}
+    {report && <div data-testid="revision-report" className="min-w-0 space-y-3 rounded-lg border p-3" style={border}>
+      <h4 role="status" className="font-semibold">{ready ? tr("Comparer avant de tracer","Compare before drawing") :
+        tr("Modification bloquée. L’étude est conservée.","Change blocked. Your study is preserved.")}</h4>
+      <Issues items={report.issues} fr={fr}/>
+      {!!report.variants?.length && <fieldset className="flex min-w-0 flex-wrap gap-2">
+        <legend className="sr-only">{tr("Variantes","Options")}</legend>
+        {report.variants.map((v,i)=><label key={v.id} className="flex items-center gap-2 rounded-lg border px-3 py-2"
+          style={index===i ? {borderColor:"var(--org-accent)"} : border}>
+          <input type="radio" data-testid={"revision-variant-"+i} checked={index===i}
+            onChange={()=>{clearPreview();setIndex(i);approve(false);}}/>
+          {tr("Variante ","Option ")}{i+1} · {formatArea(v.area,fr)} m²
+        </label>)}
+      </fieldset>}
+      <Issues items={variant?.issues} fr={fr}/>
+      {ready && <>
+        <Changes {...{source,variant,fr}}/>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" data-testid="revision-confirm" checked={approved}
+            onChange={e=>{clearPreview();approve(e.target.checked);}}/>
+          {tr("Je valide cette modification, les surfaces et les verrous indiqués.",
+            "I approve the change, room areas and locks shown.")}
+        </label>
+        {!preview && <PrimaryBtn testId="revision-preview" disabled={busy || !accepted} onClick={checkPreview}>
+          {tr("Tracer la version modifiée","Draw the revised sketch")}
+        </PrimaryBtn>}
+      </>}
+    </div>}
+    <div className="min-w-0 space-y-3" data-testid={preview ? "revision-result" : "revision-source"}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-semibold">{displayed===source ? tr("Avant · source enregistrée","Before · saved source") :
+          tr("Après · révision ","After · revision ")+preview.revision.number}</h4>
+        {preview && <GhostBtn testId="revision-compare" onClick={swap}>{before ?
+          tr("Voir la modification","Show the revision") : tr("Revoir la source","Show the source")}</GhostBtn>}
+      </div>
+      <StudioPlan key={displayed===source ? "source":"result"} plan={displayed} fr={fr}/>
+      {accepted && preview && !before && <>
+        <Issues items={preview.issues} fr={fr}/>
+        <div className="flex min-w-0 flex-wrap gap-2">
+          {child ? <PrimaryBtn testId="revision-open-saved" disabled={busy} onClick={()=>openSaved(child)}>
+            {tr("Ouvrir la version enregistrée","Open saved version")}
+          </PrimaryBtn> : <PrimaryBtn testId="revision-save" disabled={busy} onClick={save}>
+            {tr("Enregistrer cette version","Save this version")}
+          </PrimaryBtn>}
+          {["pdf","dxf","png"].map(fmt=><GhostBtn key={fmt} testId={"revision-"+fmt}
+            onClick={()=>download(fmt,accepted)}><Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
+        </div>
+        {child && <p role="status" data-testid="revision-saved">{tr("Version enregistrée. Ouvrez-la pour poursuivre les modifications.",
+          "Version saved. Open it to make further changes.")}</p>}
+      </>}
+    </div>
+  </section>;
+}

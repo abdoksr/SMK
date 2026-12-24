@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Plus, X } from "lucide-react";
 import { useLang } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
+import PlanRevision from "./PlanRevision";
 import ZoneDiagram, { families } from "./ZoneDiagram";
 import ArchitectureStudy, { dimensions, Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
@@ -52,6 +53,19 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [analysis, review] = useState(null);
   const [plan, show] = useState(null);
   const [assessment, assess] = useState(null);
+  const [saved, record] = useState(null);
+  const [editing, edit] = useState(false);
+  const [displayed, display] = useState(null);
+  const [exportConsent, confirmExport] = useState(null);
+  const revision = plan?.revision;
+  const savedExport = !!saved?.opened && exportConsent===lang;
+  useEffect(() => { display(null); confirmExport(null); }, [lang]);
+  function clearSaved() {
+    record(null); edit(false); display(null); confirmExport(null);
+  }
+  function clearDrawing() {
+    clearSaved(); show(null);
+  }
   const [accepted, accept] = useState(false);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -82,7 +96,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   function update(patch) {
     set({ ...draft, ...patch });
     if ("text" in patch) review(null);
-    assess(null); accept(false); mark(true); show(null); notify(""); fail("");
+    assess(null); accept(false); mark(true); clearDrawing(); notify(""); fail("");
   }
   function replaceText(value) {
     if ((rooms.length || text.trim()) && !confirmReplace()) return;
@@ -144,13 +158,13 @@ export default function DesignStudy({ id, tasks = [] }) {
   }
   function check() {
     run(async () => {
-      show(null); assess(null);
+      clearDrawing(); assess(null);
       const { data } = await api.post(path + "/feasibility", study);
       assess({ report:data, lang, index:0, confirmed:false });
     });
   }
   function choose(index,confirmed) {
-    show(null); fail(""); notify("");
+    clearDrawing(); fail(""); notify("");
     assess({ ...current, index, confirmed });
   }
   // Approval belongs to this preview only, never to a draft or a restored study.
@@ -158,7 +172,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   function draw() {
     if (architecture && !approved) return;
     run(async () => {
-      accept(false); show(null);
+      accept(false); clearDrawing();
       const { data } = await api.post(path + "/preview", payload);
       if (architecture && !matchesPreview(data,study,current.report.variants[current.index])) {
         assess(null);
@@ -180,7 +194,8 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (!key || (dirty && !confirmReplace())) return;
     run(async () => {
       const {data} = await api.get(path + "/history/" + key);
-      const form = { ...data.study };
+      clearSaved();
+      const form = { ...initial, ...data.study };
       delete form.accepted_area;
       delete form.token;
       delete form.variant;
@@ -188,9 +203,10 @@ export default function DesignStudy({ id, tasks = [] }) {
       assess(null); accept(false); mark(false);
       if (data.plan.kind === "architecture") {
         set({ ...form, engine:"2.8", studio:undefined }); show(data.plan);
+        record({id:key,opened:true});
         review({ program:{}, notes:[], constraints:[], instructions:[] });
-        notify(tr("Aperçu enregistré en lecture seule. Vérifiez à nouveau la faisabilité et validez une variante pour exporter.",
-          "Read-only saved preview. Check feasibility again and approve an option before exporting."));
+        notify(tr("Étude enregistrée en lecture seule. Vous pouvez exporter cette version ou en créer une nouvelle.",
+          "Read-only saved study. You can export this version or create a new one."));
         return;
       }
       set(form); show(data.plan);
@@ -199,10 +215,34 @@ export default function DesignStudy({ id, tasks = [] }) {
       notify(tr("Étude rechargée. Les modifications formeront une nouvelle variante.", "Study loaded. Edits will create a new variant."));
     });
   }
-  function download(fmt) {
+  function saveStudy(thenEdit=false) {
     if (needsConsent) return;
     run(async () => {
-      const {data} = await api.post(path + "/export/" + fmt, approvedPayload, { responseType: "blob" });
+      const {data} = await api.post(path+"/save",approvedPayload);
+      if (architecture) {
+        if (!data.id) throw new Error("Missing study ID");
+        record({id:data.id,opened:false});
+      }
+      mark(false);
+      if (thenEdit) edit(true);
+      await history.refetch();
+      notify(tr("Étude enregistrée dans ce projet.", "Study saved in this project."));
+    });
+  }
+  function startRevision() {
+    if (!saved) return saveStudy(true);
+    fail(""); notify(""); confirmExport(null); edit(true);
+  }
+  function cancelRevision() {
+    if (dirty && !confirmReplace()) return;
+    mark(false); edit(false); display(null); fail(""); notify("");
+  }
+  function download(fmt, changed) {
+    if (needsConsent && !savedExport && !changed) return;
+    const prefix = changed ? "/revision" : savedExport ? "/history/"+saved.id : "";
+    const request = changed || (savedExport ? {lang, confirmed:true} : approvedPayload);
+    run(async () => {
+      const {data} = await api.post(path + prefix + "/export/" + fmt, request, { responseType: "blob" });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(data); link.download = (architecture ? "SMK-ESQUISSE-2D." : studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt;
       link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
@@ -215,10 +255,33 @@ export default function DesignStudy({ id, tasks = [] }) {
         {!!history.data?.length && <select data-testid="design-history" className="max-w-full rounded-lg border p-2" style={field}
           value="" onChange={e => reopen(e.target.value)}>
           <option value="">{tr("Études enregistrées", "Saved studies")} ({history.data.length})</option>
-          {history.data.map((r,i) => <option key={r.id} value={r.id}>{history.data.length-i} · {new Date(r.created).toLocaleDateString(fr ? "fr-MA" : "en-GB")} · {r.area} m² · {r.count} {tr("espaces", "rooms")}</option>)}
+          {history.data.map((r,i) => <option key={r.id} value={r.id}>{history.data.length-i}{r.revision>0 && tr(" · Rév. "," · Rev. ")+r.revision} · {new Date(r.created).toLocaleDateString(fr ? "fr-MA" : "en-GB")} · {r.area} m² · {r.count} {tr("espaces", "rooms")}</option>)}
         </select>}
         {history.isError && <GhostBtn onClick={() => history.refetch()}>{tr("Recharger les études", "Reload studies")}</GhostBtn>}
       </div>
+      {editing && saved ? <PlanRevision key={saved.id+lang} path={path} lang={lang} sourceId={saved.id} source={plan}
+        {...{run,busy,download}} cancel={cancelRevision} saveDone={()=>history.refetch()} openSaved={reopen} onDirty={mark}
+        onDisplay={next=>display(next ? {lang,plan:next} : null)}/> : <>
+      {revision ? <section className="space-y-3" data-testid="design-saved-version">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h3 className="font-semibold">{tr("Révision ","Revision ")}{revision.number} · {formatArea(plan.area,fr)} m²</h3>
+          <div className="flex flex-wrap gap-2">
+            <GhostBtn testId="revision-parent" onClick={()=>reopen(revision.parent_id)}>
+              {tr("Voir la version précédente","Open previous version")}
+            </GhostBtn>
+            <GhostBtn testId="revision-new" onClick={()=>{update({...initial,studio:undefined,engine:undefined});mark(false);}}>
+              {tr("Nouvelle étude","New study")}
+            </GhostBtn>
+          </div>
+        </div>
+        <p className="break-words">{revision.instruction}</p>
+        <p className="break-words text-xs" style={muted}>
+          {tr("Verrous conservés","Saved locks")} · {[
+            ...(revision.lock_envelope ? [tr("Enveloppe et ouvertures de façade","Envelope and façade openings")] : []),
+            ...plan.cells.filter(c=>revision.locked_rooms?.includes(c.number)).map(c=>c.name),
+          ].join(", ") || tr("Aucun","None")}
+        </p>
+      </section> : <>
       <p style={muted}>{tr("Décrivez les pièces et leurs surfaces par niveau. SMK classe les espaces sur le serveur du studio, sans service d’IA externe.",
         "Describe one level at a time, including room areas. The studio server classifies spaces without external AI services.")}</p>
       <div className="flex flex-wrap items-center gap-3">
@@ -317,6 +380,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           {studio ? tr("Tracer l’esquisse 2D", "Draw 2D sketch") : tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>
         </>}
       </>}
+      </>}
       {plan && <>
         {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
         {architecture && <Issues items={plan.issues?.filter(i => !current?.report.issues?.some(r => r.id===i.id))} fr={fr}/>}
@@ -327,20 +391,30 @@ export default function DesignStudy({ id, tasks = [] }) {
             "To save or export, I accept the net area of ")}<strong>{formatArea(plan.area,fr)} m²</strong>
             {tr(" au lieu des ", " instead of the requested ")}{formatArea(plan.requested_area,fr)} m²{fr ? " demandés." : "."}</span>
         </label>}
-        <fieldset disabled={needsConsent} className="flex min-w-0 flex-wrap gap-2 disabled:opacity-60">
-          <PrimaryBtn testId="design-save" disabled={busy || needsConsent} onClick={() => run(async () => {
-            await api.post(path+"/save",approvedPayload); mark(false); await history.refetch();
-            notify(tr("Étude enregistrée dans ce projet.", "Study saved in this project."));
-          })}>{tr("Enregistrer l’étude", "Save study")}</PrimaryBtn>
-          {(architecture ? ["pdf","dxf","png"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt} testId={"design-"+fmt} onClick={() => download(fmt)}>
+        {architecture && <PrimaryBtn testId="revision-start" disabled={busy || (!saved && needsConsent)}
+          onClick={startRevision}>{saved ? tr("Modifier cette esquisse","Edit this sketch") :
+            tr("Enregistrer et modifier cette esquisse","Save and edit this sketch")}</PrimaryBtn>}
+        {saved?.opened && <label className="flex items-start gap-2">
+          <input type="checkbox" data-testid="saved-confirm" checked={savedExport}
+            onChange={e=>confirmExport(e.target.checked ? lang : null)}/>
+          {tr("Je confirme l’export de cette version enregistrée, sans recalcul de la distribution.",
+            "I confirm export of this saved version without regenerating the layout.")}
+        </label>}
+        <fieldset disabled={needsConsent && !savedExport} className="flex min-w-0 flex-wrap gap-2 disabled:opacity-60">
+          {!revision && <PrimaryBtn testId="design-save" disabled={busy || needsConsent} onClick={()=>saveStudy()}>
+            {tr("Enregistrer l’étude", "Save study")}
+          </PrimaryBtn>}
+          {(architecture ? ["pdf","dxf","png"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt}
+            testId={(revision || savedExport ? "saved-":"design-")+fmt} onClick={() => download(fmt)}>
             <Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </fieldset>
         <p className="text-xs" style={muted}>{tr("Pour Archicad, importer le DXF sur une copie. Régler 1 unité sur 1 mm. Contrôler une dimension connue.",
           "Import the DXF into a copy in Archicad. Set 1 unit to 1 mm and check a known dimension.")}</p>
       </>}
+      </>}
       {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
       <p role="status" data-testid="design-status">{busy ? tr("Traitement en cours…", "Working…") : notice}</p>
     </fieldset>
-    <ArchicadBridge id={id} />
+    <ArchicadBridge id={id} plan={displayed?.lang===lang ? displayed.plan : plan} />
   </div>;
 }

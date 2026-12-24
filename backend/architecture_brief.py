@@ -295,6 +295,6 @@ def parse_edit(text):
         area = Decimal(m[2].replace(",", "."))
         if 0 < area <= 10000:
             return {"action": "set_area", "name": m[1], "area": float(area)}
-    if m := re.fullmatch(r"(verrouille[r]?|déverrouille[r]?|unlock|lock) (?:le |la |the |l['’])?(.{1,64})", line, re.I):
+    if m := re.fullmatch(r"(verrouille[r]?|d[ée]verrouille[r]?|unlock|lock) (?:le |la |the |l['’])?(.{1,64})", line, re.I):
         return {"action": "unlock" if _normalize(m[1]).startswith(("de", "un")) else "lock", "name": m[2]}
     return None

@@ -4,7 +4,7 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 from math import log
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -15,6 +15,7 @@ import architecture_brief
 import architecture_engine
 import brief_interpreter
 import concept_files
+import plan_revision
 import studio_plan
 import org_routes as org
 from studio_ops import director
@@ -217,7 +218,7 @@ async def preview(pid: str, body: Study, user=Depends(director)):
 @router.get("/history")
 async def history(pid: str, user=Depends(director)):
     _, scope = await access(pid, user)
-    rows = org.db.design_studies.find(scope, {"_id": 0, "id": 1, "created": 1, "area": 1, "layout": 1, "count": 1})
+    rows = org.db.design_studies.find(scope, {"_id": 0, "id": 1, "created": 1, "area": 1, "layout": 1, "count": 1, "revision": 1})
     return {"items": await rows.sort("created", -1).limit(100).to_list(100)}
 
 
@@ -245,9 +246,19 @@ async def save(pid: str, body: Study, user=Depends(director)):
     study["width"] = plan["width"]
     for room in study["rooms"]:
         room["area"] = float(room["area"])
-    key = sha256(json.dumps([scope, study, plan], sort_keys=True).encode()).hexdigest()
+    return await store_study(scope, study, plan)
+
+
+def study_id(scope, study, plan):
+    return sha256(json.dumps([scope, study, plan], sort_keys=True).encode()).hexdigest()
+
+
+async def store_study(scope, study, plan):
+    key = study_id(scope, study, plan)
     doc = dict(_id=key, id=key, **scope, created=datetime.now(timezone.utc).isoformat(),
-               study=study, plan=plan, area=plan["area"], count=len(plan["cells"]), layout=body.layout)
+               study=study, plan=plan, area=plan["area"], count=len(plan["cells"]), layout=study["layout"])
+    if "revision" in plan:
+        doc["revision"] = plan["revision"]["number"]
     try:
         await org.db.design_studies.update_one({"_id": key}, {"$setOnInsert": doc}, upsert=True)
     except DuplicateKeyError:
@@ -260,17 +271,121 @@ async def save(pid: str, body: Study, user=Depends(director)):
 async def export(pid: str, fmt: Literal["pdf", "dxf", "png"], body: Study, user=Depends(director)):
     project, _ = await access(pid, user)
     plan = await run_in_threadpool(diagram, body, commit=True)
+    return await render_plan(plan, project, fmt, body.lang)
+
+
+async def render_plan(plan, project, fmt, lang):
     renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
     filename = "SMK-STUDIO-2D" if plan.get("kind") == "studio" else "SMK-ETUDE-2D"
     if plan.get("kind") == "architecture":
         import architecture_files
         renderer = {"png": architecture_files.png, "dxf": architecture_files.dxf, "pdf": architecture_files.pdf}[fmt]
-        data = await run_in_threadpool(renderer, plan, body.lang)
+        try:
+            data = await run_in_threadpool(renderer, plan, lang)
+        except ValueError as exc:
+            raise HTTPException(422, "Échec du contrôle du fichier. Export bloqué." if lang == "fr" else
+                                "File validation failed. Export blocked.") from exc
         filename = "SMK-ESQUISSE-2D"
     elif fmt == "png":
-        raise HTTPException(422, "PNG disponible en V2.8." if body.lang == "fr" else "PNG requires 2.8.")
+        raise HTTPException(422, "PNG disponible en V2.8." if lang == "fr" else "PNG requires 2.8.")
     else:
-        data = await run_in_threadpool(renderer, plan, project["name"], body.lang)
+        data = await run_in_threadpool(renderer, plan, project["name"], lang)
     return Response(data, media_type={"pdf": "application/pdf", "dxf": "application/dxf", "png": "image/png"}[fmt],
                     headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"',
                              "Cache-Control": "private, no-store"})
+
+
+class Revision(Input):
+    source_id: str = Field(pattern="^[a-f0-9]{64}$")
+    instruction: str = Field(min_length=1, max_length=240)
+    locked_rooms: list[Annotated[int, Field(strict=True, gt=0, le=30)]] = Field(max_length=30)
+    lock_envelope: bool = Field(strict=True)
+    lang: Literal["fr", "en"] = "fr"
+
+    @field_validator("locked_rooms")
+    @classmethod
+    def ordered_locks(cls, value):
+        return sorted(set(value))
+
+
+class RevisionChoice(Revision):
+    variant: str = Field(pattern="^[a-f0-9]{16}$")
+    token: str = Field(pattern="^[a-f0-9]{64}$")
+    confirmed: bool = Field(strict=True)
+
+
+class Reprint(Input):
+    confirmed: bool = Field(strict=True)
+    lang: Literal["fr", "en"] = "fr"
+
+
+async def original(pid, key, user, lang):
+    """Require an immutable architecture study owned by this project and user."""
+    project, scope = await access(pid, user)
+    item = await org.db.design_studies.find_one({**scope, "id": key}, {"_id": 0, "study": 1, "plan": 1})
+    if not item:
+        raise HTTPException(404, "Étude introuvable" if lang == "fr" else "Study not found")
+    study, plan = item["study"], item["plan"]
+    if plan.get("kind") != "architecture" or key != study_id(scope, study, plan):
+        raise HTTPException(409, "Étude incompatible ou modifiée." if lang == "fr" else "Incompatible or changed study.")
+    return project, scope, study, plan
+
+
+def revision_candidates(study, source, body):
+    options = body.model_dump(exclude={"variant", "token", "confirmed"})
+    return plan_revision.revise(source, body.source_id, study["text"], options)
+
+
+def chosen_revision(study, source, body):
+    if not body.confirmed:
+        raise HTTPException(422, "Confirmez la modification." if body.lang == "fr" else "Confirm the change.")
+    report, choices = revision_candidates(study, source, body)
+    if report["feasible"] and report["token"] == body.token:
+        for plan in choices:
+            if plan["id"] == body.variant:
+                return plan
+    raise HTTPException(409, "Choix périmé ou incompatible. Relancez la vérification." if body.lang == "fr" else
+                        "Outdated or invalid choice. Check the change again.")
+
+
+@router.post("/revision/propose")
+async def propose_revision(pid: str, body: Revision, user=Depends(director)):
+    _, _, study, source = await original(pid, body.source_id, user, body.lang)
+    report, _ = await run_in_threadpool(revision_candidates, study, source, body)
+    return report
+
+
+@router.post("/revision/preview")
+async def preview_revision(pid: str, body: RevisionChoice, user=Depends(director)):
+    _, _, study, source = await original(pid, body.source_id, user, body.lang)
+    return await run_in_threadpool(chosen_revision, study, source, body)
+
+
+@router.post("/revision/save")
+async def save_revision(pid: str, body: RevisionChoice, user=Depends(director)):
+    project, scope, study, source = await original(pid, body.source_id, user, body.lang)
+    if project.get("status") == "archive":
+        raise HTTPException(409, "Projet archivé" if body.lang == "fr" else "Archived project")
+    plan = await run_in_threadpool(chosen_revision, study, source, body)
+    rooms = [dict(name=c["name"], area=c["requested"], group=c["group"], count=1) for c in plan["cells"]]
+    return await store_study(scope, dict(study, rooms=rooms, lang=body.lang, variant=plan["id"]), plan)
+
+
+@router.post("/revision/export/{fmt}")
+async def export_revision(pid: str, fmt: Literal["pdf", "dxf", "png"], body: RevisionChoice, user=Depends(director)):
+    project, _, study, source = await original(pid, body.source_id, user, body.lang)
+    plan = await run_in_threadpool(chosen_revision, study, source, body)
+    return await render_plan(plan, project, fmt, body.lang)
+
+
+@router.post("/history/{key}/export/{fmt}")
+async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png"], body: Reprint, user=Depends(director)):
+    project, _, study, plan = await original(pid, key, user, body.lang)
+    if not body.confirmed:
+        raise HTTPException(422, "Confirmez cet export." if body.lang == "fr" else "Confirm this export.")
+    try:
+        await run_in_threadpool(plan_revision.validated, plan, study["text"], body.lang)
+    except ValueError as exc:
+        raise HTTPException(409, "Le contrôle de cette version a échoué." if body.lang == "fr" else
+                            "This version failed validation.") from exc
+    return await render_plan(plan, project, fmt, body.lang)

@@ -28,6 +28,26 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
 
 
+def checked_requirements(plan, rules, lang):
+    """Use the same constraint statuses on originals and edited candidates."""
+    def tr(fr, en):
+        return fr if lang == "fr" else en
+
+    errors = audit(plan, lang)
+    checks = []
+    for rule in rules:
+        ok = _check(rule, plan)
+        checks.append(dict(id=rule["id"], source=rule["source"], mandatory=rule["mandatory"],
+                           status="applied" if ok else "review",
+                           message=tr("Vérifiée sur la géométrie.", "Checked on geometry.") if ok else
+                           tr("Préférence à revoir.", "Preference to review.")))
+        if not ok:
+            errors.append(dict(id=rule["id"], severity="critical" if rule["mandatory"] else "warning",
+                               location=rule["source"], message=tr("Contrainte non satisfaite.", "Constraint not met."),
+                               suggestion=tr("Revoir la disposition ou l’orientation demandée.", "Review layout or orientation.")))
+    return errors, checks
+
+
 def _check(rule, plan):
     """Check semantics against built openings, not inferred solver intentions."""
     kind = rule["kind"]
@@ -187,18 +207,7 @@ def evaluate(text, rooms, envelope, lang="fr"):
                 seen.add(signature)
                 report["attempts"] += 1
                 plan.update(kind="architecture", version="2.8")
-                errors = audit(plan, lang)
-                checks = []
-                for rule in rules:
-                    ok = _check(rule, plan)
-                    checks.append(dict(id=rule["id"], source=rule["source"], mandatory=rule["mandatory"],
-                                       status="applied" if ok else "review",
-                                       message=tr("Vérifiée sur la géométrie.", "Checked on geometry.") if ok else
-                                       tr("Préférence à revoir.", "Preference to review.")))
-                    if not ok:
-                        errors.append(issue(rule["id"], tr("Contrainte non satisfaite.", "Constraint not met."),
-                                            tr("Revoir la disposition ou l’orientation demandée.", "Review layout or orientation."),
-                                            rule["source"], warning=not rule["mandatory"]))
+                errors, checks = checked_requirements(plan, rules, lang)
                 if any(i["severity"] == "critical" for i in errors):
                     failed.append(errors)
                     continue
