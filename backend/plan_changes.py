@@ -201,6 +201,11 @@ def _move(source, target, neighbours, delta, update_targets, absolute, first_sha
         raise ValueError("Millimetre grid cannot achieve requested area")
     changed = [target]+[j for j, _ in neighbours]
     _refresh(q, changed)
+    if q.get("furnishing"):
+        from furnishing import restore_dining
+        for n in changed:
+            if cells[n]["role"] == "living":
+                restore_dining(q, cells[n])
     if update_targets:
         old = {c["number"]: c for c in source["cells"]}
         # Explicit new programme: compensate the chosen change in adjacent

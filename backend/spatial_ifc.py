@@ -112,9 +112,10 @@ class _SpatialModel:
             k = cut.kind.upper()
             x, y, r, t = cut.hole.shape.bounds
             width = max(r-x, t-y)
+            operation = ".DOUBLE_DOOR_FOLDING." if k == "DOOR" and cut.folding else ".NOTDEFINED."
             infill = self.add("IFC"+k, _id(), "$", self.title(cut.kind), "$", "$", self.relative(opening_pos),
                               self.body([panel]), "$", _number(panel.height), _number(width),
-                              "."+k+".", ".NOTDEFINED.", "$")
+                              "."+k+".", operation, "$")
             self.add("IFCRELFILLSELEMENT", _id(), "$", "$", "$", opening, infill)
             self.measure(infill, "Qto_"+cut.kind.capitalize()+"BaseQuantities",
                          ("AREA", "Area", panel.height*width/1e6),

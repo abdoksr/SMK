@@ -1,5 +1,6 @@
 """Distinguish room entry, usable fittings and privacy on real SMK sketches."""
 from copy import deepcopy
+from math import cos, radians, sin
 import json
 from pathlib import Path
 import unittest
@@ -113,8 +114,19 @@ class Comfort(unittest.TestCase):
         self.assertNotIn("FITTING_ACCESS", flags(p))
         self.assertIn("AIR_LIGHT", flags(p))  # WC remains internal
         self.assertIn("NIGHT_ROUTE", flags(p))
-        self.assertIn("APPROACH_SWING", flags(p))
+        self.assertNotIn("APPROACH_SWING", flags(p))
         self.assertNotIn("SWING_COLLISION", flags(p))
+        # The V2.11 inward leaf entered the front use area. Reproducing it
+        # must still raise the warning, independently of the new assembly.
+        previous = deepcopy(p)
+        wc = next(c["number"] for c in p["cells"] if c["role"] == "wc")
+        door = next(o for o in previous["openings"] if o["kind"] == "door" and o["a"] == wc)
+        x, y = door["box"][:2]
+        x += 50
+        door.pop("folding")
+        door["swing"] = [(x, y)]+[(x+round(door["clear"]*cos(radians(i))),
+                                  y-round(door["clear"]*sin(radians(i)))) for i in range(0, 91, 3)]
+        self.assertIn("APPROACH_SWING", flags(previous))
 
     def test_no_storage_or_bed_disconnection_on_reference_programmes(self):
         for key in ("studio", "appartement_b", "appartement_76", "verification_a", "verification_b",

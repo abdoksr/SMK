@@ -241,9 +241,14 @@ def relocate(plan, side, locks, shell):
                 if cell["number"] in outlines:
                     cell["polygon"] = _polygon(outlines[cell["number"]])
             _window_rooms(q, (k, l), outlines)
-            _remove(q, [o for o in q["objects"] if o["cell"] == k and o["kind"] == "counter"])
+            _remove(q, [o for o in q["objects"]
+                        if (o["cell"] == k and o["kind"] in ("counter", "fridge"))
+                        or (o["cell"] == l and o["kind"] in ("dining_table", "dining_chair"))])
             _lounge(q, l, old, rem)
             _fit_counter(q, k, at, toe, depth)
+            if q.get("furnishing"):
+                from furnishing import refit
+                refit(q)
             _refresh(q, {k, l})
             if at_destination(q, side):
                 lit = any(o["kind"] == "window" and o["a"] == k for o in q["openings"])

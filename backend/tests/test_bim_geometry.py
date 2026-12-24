@@ -34,6 +34,7 @@ class Construction(TestCase):
             q = view["quantities"]
             self.assertGreater(model.count(b"=IFCWALL("), 0)
             self.assertIn(b".PARTITIONING.", model)
+            self.assertEqual(model.count(b"=IFCWALL("), q["walls"])
             self.assertEqual(model.count(b"=IFCSPACE("), q["spaces"])
             self.assertEqual(model.count(b"=IFCSLAB("), q["storeys"]+q["stairs"])
             self.assertEqual(model.count(b"=IFCSTAIR("), q["stairs"])

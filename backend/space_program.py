@@ -496,7 +496,11 @@ async def spatial_export(floors, lang):
         "Content-Disposition": 'attachment; filename="SMK-ETUDE.ifc"', "Cache-Control": "private, no-store"})
 
 
-class StackChoice(Brief):
+class StackBrief(Brief):
+    compact: bool = Field(default=False, strict=True)
+
+
+class StackChoice(StackBrief):
     token: str = Field(pattern="^[a-f0-9]{64}$")
     confirmed: bool = Field(strict=True)
 
@@ -509,14 +513,14 @@ async def stack(pid, user, body):
     _, scope = await access(pid, user)
     kw = dict(token=body.token, confirmed=body.confirmed) if isinstance(body, StackChoice) else {}
     try:
-        return await run_in_threadpool(level_review.review, scope, body.text, body.lang, **kw)
+        return await run_in_threadpool(level_review.review, scope, body.text, body.lang, compact=body.compact, **kw)
     except ValueError as exc:
         raise HTTPException(422, "Vérifier les niveaux et l’escalier." if body.lang == "fr"
                             else "Check storeys and staircase.") from exc
 
 
 @router.post("/levels/review")
-async def review_stack(pid: str, body: Brief, user=Depends(director)):
+async def review_stack(pid: str, body: StackBrief, user=Depends(director)):
     return await stack(pid, user, body)
 
 
@@ -675,6 +679,8 @@ async def save_stack(pid: str, body: StackSave, user=Depends(director)):
     area = round(sum(c["area_mm2"] for f in floors for c in f["cells"] if c["role"] != "stairs") / 1e6, 2)
     plan = dict(kind="levels", floors=floors, area=area, count=sum(len(f["cells"])-1 for f in floors))
     study = dict(layout="levels", text=body.text, lang=body.lang, section=body.section)
+    if body.compact:
+        study["compact"] = True
     return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))
 
 

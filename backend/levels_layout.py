@@ -96,7 +96,7 @@ def options(rows, size, nd, ch, combinations):
     return sorted(layouts)[:5]
 
 
-def candidates(floors, size, height):
+def candidates(floors, size, height, *, compact=False):
     """Bounded search over common stair runs and corridor clearances."""
     rows = [list(assignments(group)) for group in floors]
     per_flight = round(height/340)
@@ -113,6 +113,11 @@ def candidates(floors, size, height):
             if len(by_floor) == len(floors):
                 penalty = sum(ls[0][0] for ls in by_floor) + abs(g-280)/1000 + abs(ch-1100)/10000 + (landing-LANDING)/5000
                 common.append((penalty, nd, ch, g, per_flight, by_floor))
+    if compact:
+        # Only vary the common landing within the same validated search.
+        # Explicit areas, stair widths, overlap and door access still apply.
+        common.sort(key=lambda option: (option[2], option[0]))
+        return common[:6]
     return sorted(common)[:6]
 
 

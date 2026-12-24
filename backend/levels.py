@@ -127,7 +127,7 @@ def _capacity(size, height, floors, lang):
                            "Enlarge the envelope or reduce this floor’s programme.").issue(lang)
 
 
-def _solve(env, size, height, floors, rules, lang):
+def _solve(env, size, height, floors, rules, lang, compact=False):
     capacity = _capacity(size, height, floors, lang)
     if capacity:
         return [], [capacity], 0
@@ -136,7 +136,7 @@ def _solve(env, size, height, floors, rules, lang):
                  (("entry", "south"), ("living", "north")) for r in rules)
     details = []
     attempts = 0
-    for spec in candidates(floors, size, height):
+    for spec in candidates(floors, size, height, compact=compact):
         plans = []
         for index, choices in enumerate(spec[-1]):
             for choice in choices:
@@ -180,12 +180,12 @@ def _solve(env, size, height, floors, rules, lang):
     return [], details, attempts
 
 
-def generate(text, lang="fr"):
+def generate(text, lang="fr", *, compact=False):
     """No side effects. Return no partial drawing, even if just the top floor fails."""
     result = dict(feasible=False, issues=[], floors=[], checks=[], attempts=0)
     try:
         env, size, height, floors, rules = read(text, lang)
-        plans, issues, attempts = _solve(env, size, height, floors, rules, lang)
+        plans, issues, attempts = _solve(env, size, height, floors, rules, lang, compact)
     except Invalid as error:
         result["issues"] = [error.issue(lang)]
         return result
@@ -212,6 +212,16 @@ def generate(text, lang="fr"):
         ("Échappée, garde-corps, structure, réseaux et conformité à vérifier par l’architecte.",
          "Headroom, guards, structure, services and compliance require architectural review."),
     ]
+    hall = sum(c["area_mm2"] for f in plans for c in f["cells"] if c["role"]=="corridor")/1e6
+    width = plans[0]["level"]["landing_depth_mm"]
+    share = 100*hall/sum(f["usable_area"] for f in plans)
+    mode = ("Priorité au dégagement compact" if compact else "Priorité aux surfaces demandées")
+    enmode = ("Compact hallway preferred" if compact else "Target areas preferred")
+    checks.insert(0,(
+        f"{mode}. Le palier de {width} mm relie les volées et dessert les deux rangées de pièces. "
+        f"Dégagements hors escalier sur {len(plans)} niveaux, {hall:.2f} m² ({share:.1f} % de la surface utile).",
+        f"{enmode}. The {width} mm shared landing connects the flights and serves both room rows. "
+        f"Hallways excluding stairs across {len(plans)} levels, {hall:.2f} m² ({share:.1f}% of usable area)."))
     result.update(feasible=True, floors=plans, issues=[v for plan in plans for v in plan["issues"]],
                   checks=[pair[int(lang == "en")] for pair in checks],
                   usable_area=round(sum(c["area_mm2"] for p in plans for c in p["cells"]

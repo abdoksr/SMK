@@ -8,18 +8,18 @@ from architecture_engine import digest
 _GATE = BoundedSemaphore(1)
 
 
-def review(scope, text, lang, *, token=None, confirmed=False):
+def review(scope, text, lang, *, token=None, confirmed=False, compact=False):
     from levels import generate
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
     try:
-        result = generate(text, lang)
+        result = generate(text, lang, compact=compact)
     finally:
         _GATE.release()
     floors = result.get("floors", [])
     if result["feasible"]:
         validate_stack(floors)
-    key = digest(["levels-2.10", scope, text, lang, floors]) if result["feasible"] else None
+    key = digest(["levels-2.12", scope, text, lang, compact, floors]) if result["feasible"] else None
     if token is not None:
         if not confirmed:
             raise HTTPException(422, "Confirmez les niveaux." if lang == "fr" else "Confirm floor layouts.")

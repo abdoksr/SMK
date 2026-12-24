@@ -12,7 +12,7 @@ from shapely.errors import GEOSException
 from plan_quality import EPS, PASSAGE, _channel
 
 
-NAMES = {"bed": ("Lit", "Bed"), "wardrobe": ("Placard", "Wardrobe"),
+NAMES = {"bed": ("Lit", "Bed"), "wardrobe": ("Placard", "Wardrobe"), "fridge": ("Réfrigérateur", "Fridge"),
          "storage": ("Rangement", "Storage"), "basin": ("Lavabo", "Basin"),
          "toilet": ("WC", "Toilet"), "shower": ("Douche", "Shower")}
 WET = {"bath", "wc", "kitchen"}
@@ -128,6 +128,25 @@ def _check(plan, lang, add):
 
     swings = [(name(o["a"]) + " / " + name(o["b"]), Polygon(o["swing"]))
               for o in plan["openings"] if o.get("swing")]
+    for door in plan["openings"]:
+        if door.get("folding"):
+            add("FOLDING_DETAIL", name(door["a"]),
+                tr(f"Porte pliante proposée. Passage net étudié de {door['clear']} mm.",
+                   f"Proposed bifold door. Assumed clear opening of {door['clear']} mm."),
+                tr("Par côté, 50 mm réservés au profil de 12 mm, aux deux panneaux de 16 mm et aux jeux de 6 mm. Quincaillerie à confirmer.",
+                   "Each 50 mm return includes a 12 mm frame, two 16 mm panels and 6 mm play. Verify hardware."))
+    if plan.get("furnishing"):
+        kinds = [obj["kind"] for obj, _ in fittings]
+        if "fridge" not in kinds:
+            add("FRIDGE_MISSING", tr("Cuisine", "Kitchen"),
+                tr("Aucun module de réfrigérateur de 60 cm n’a pu être placé.",
+                   "No 600 mm fridge module could be placed."),
+                tr("Revoir le linéaire hors baie, évier et plaque.", "Recheck the run clear of windows, sink and hob."))
+        if "dining_table" not in kinds or kinds.count("dining_chair") != 4:
+            add("DINING_MISSING", tr("Séjour", "Living room"),
+                tr("Le groupe de repas à quatre places n’a pas trouvé de position vérifiée.",
+                   "No verified position found for the four-seat dining group."),
+                tr("Examiner l’espace libre et le recul des chaises.", "Review free floor space and chair clearance."))
     for (a, p), (b, q) in combinations(swings, 2):
         if p.intersection(q).area > EPS:
             add("SWING_COLLISION", a + " · " + b,
@@ -169,6 +188,13 @@ def _check(plan, lang, add):
                for n in (op["a"], op["b"]) if n}
     for i, c in rooms.items():
         if i in windows:
+            continue
+        if c["role"] == "wc":
+            add("AIR_LIGHT", name(i),
+                tr("WC aveugle. Hypothèse d’extraction mécanique et d’éclairage artificiel.",
+                   "Windowless WC. Mechanical ventilation and artificial lighting assumed."),
+                tr("Valider l’arrivée d’air et le rejet de l’extraction. Réseau non dessiné.",
+                   "Verify replacement air and exhaust discharge. Ducting is not modelled."))
             continue
         if c["role"] in WET:
             add("AIR_LIGHT", name(i),

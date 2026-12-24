@@ -38,6 +38,7 @@ class Opening:
     kind: str
     hole: Solid
     clear: float = 0
+    folding: bool = False
 
     def panel(self):
         """Door and window are schematic infill, centred within the host."""
@@ -111,7 +112,7 @@ def _walls(plan, z, height, exterior):
         h = {"window": WINDOW, "door": DOOR, "open": height}[op["kind"]]
         if sill+h > height:
             raise ValueError("Opening above ceiling")
-        insert(shape, Opening(op["kind"], Solid(shape, z+sill, h), op["clear"]))
+        insert(shape, Opening(op["kind"], Solid(shape, z+sill, h), op["clear"], bool(op.get("folding"))))
 
     for items in spans.values():
         continuous = union_all([s for s, _ in items])
@@ -208,7 +209,7 @@ def assumptions(floors, lang):
 def scene(floors, lang="fr"):
     """Serializable net prisms. Grouping and quantities refer to IFC products."""
     elements = []
-    q = dict(spaces=0, area_m2=0, wall_m3=0, partition_m3=0, slab_m2=0,
+    q = dict(walls=0, spaces=0, area_m2=0, wall_m3=0, partition_m3=0, slab_m2=0,
              doors=0, windows=0, stairs=0, storeys=len(floors))
 
     def append(index, kind, solid):
@@ -222,6 +223,7 @@ def scene(floors, lang="fr"):
             if host.kind == "slab":
                 q["slab_m2"] += host.net*1000/SLAB
             else:
+                q["walls"] += 1
                 q[host.kind+"_m3"] += host.net
             for part in host.parts():
                 append(index, host.kind, part)
