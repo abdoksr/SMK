@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pymongo.errors import DuplicateKeyError
 from starlette.concurrency import run_in_threadpool
 
+import brief_dialogue
 import architecture_brief
 import architecture_engine
 import brief_interpreter
@@ -45,6 +46,24 @@ class Room(Input):
         if not value.isprintable():
             raise ValueError("Invalid name")
         return value
+
+
+class DraftRoom(Room):
+    area: Decimal | None = Field(None, gt=0, le=10000, decimal_places=2, max_digits=7)
+
+
+class DraftDimensions(Input):
+    width: float | None = Field(None, gt=0, le=1000)
+    depth: float | None = Field(None, gt=0, le=1000)
+    wall: float | None = Field(None, gt=0, le=1)
+    partition: float | None = Field(None, gt=0, le=1)
+    min_door: float | None = Field(None, gt=0, le=3)
+
+
+class Answer(Brief):
+    reply: str = Field(min_length=1, max_length=500)
+    rooms: list[DraftRoom] | None = Field(None, max_length=30)
+    envelope: DraftDimensions | None = None
 
 
 class Edit(Brief):
@@ -106,7 +125,10 @@ def evaluate(study):
         raise HTTPException(422, "Version 2.8 requise" if study.lang == "fr" else "Version 2.8 required")
     env = {k: getattr(study, k) for k in ("width", "depth", "wall", "partition")}
     env["min_door"] = study.min_door or Decimal("0.8")
-    return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang)
+    try:
+        return architecture_engine.evaluate(study.text, [r.model_dump() for r in study.rooms], env, study.lang)
+    except brief_dialogue.Unclear as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def diagram(study, *, commit=False):
@@ -181,10 +203,26 @@ async def access(pid, user):
 @router.post("/analyse")
 async def analyse(pid: str, body: Brief, user=Depends(director)):
     await access(pid, user)
-    result = await run_in_threadpool(architecture_brief.interpret, body.text, body.lang)
+    try:
+        result = await run_in_threadpool(architecture_brief.interpret, body.text, body.lang)
+    except brief_dialogue.Unclear as exc:
+        raise HTTPException(422, str(exc)) from exc
+    result["dialogue"] = brief_dialogue.describe(body.text, result, body.lang)
     if studio_plan.eligible(result["rooms"], result.get("envelope", {})):
         result["studio"] = True
     return result
+
+
+@router.post("/dialogue")
+async def dialogue(pid: str, body: Answer, user=Depends(director)):
+    await access(pid, user)
+    rows = None if body.rooms is None else [
+        dict(r.model_dump(), area=float(r.area) if r.area is not None else None) for r in body.rooms]
+    try:
+        return await run_in_threadpool(brief_dialogue.answer, body.text, body.reply, body.lang,
+                                       rows=rows, envelope=body.envelope.model_dump() if body.envelope else None)
+    except brief_dialogue.Unclear as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/edit")

@@ -3,6 +3,7 @@
 Only whole clauses matched by the grammar can become executable rules. Any
 unrecognised clause stays visible as a review request with its original text.
 """
+import brief_dialogue as dialogue
 from decimal import Decimal
 import re
 from typing import Literal
@@ -137,6 +138,8 @@ def _match(clause, context, bedroom_count):
         return [_rule("site", format(number.normalize(), "f"))]
     if _PATIO.fullmatch(value):
         return [_rule("patio", "central")]
+    if re.fullmatch(r"(?:une )?grande fenetre (?:dans|donnant sur|pour) (?:le )?(?:salon|sejour)", value):
+        return [_rule("window", "large_window")]
     if match := _FACING.fullmatch(value):
         subjects = [_subject(s) for s in _AND.split(match[1])]
         if all(subjects):
@@ -180,11 +183,15 @@ def _requirements(result):
 
     def append(source, matched, mandatory=True):
         for rule in matched or [_rule("review")]:
+            if rule["kind"] == "style":
+                mandatory = False
             if rule["kind"] in ("site", "style", "patio") and any(
                     r.kind == rule["kind"] and r.subject == rule["subject"] and r.mandatory == mandatory
                     for r in rules):
                 continue
-            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source, mandatory=mandatory, **rule))
+            # A stylistic brief must be displayed for architectural review.
+            rules.append(Requirement(id=f"R{len(rules)+1:02d}", source=source,
+                                     mandatory=mandatory, **rule))
 
     def parse(source, context):
         value = _normalize(source)
@@ -225,6 +232,10 @@ def _requirements(result):
         if (_STYLE.fullmatch(normalized) or _SITE.fullmatch(normalized)
                 or _PATIO.fullmatch(normalized)):
             append(source, *parse(source, None))
+        elif (source in result["instructions"] and not _INLINE.search(normalized)
+              and any(_normalize(room["name"]) in normalized for room in result["rooms"])
+              and not _PREFIX_OPTION.match(normalized) and not _SUFFIX_OPTION.search(normalized)):
+            continue
         elif (source in result["instructions"] or _INLINE.search(normalized)
               or _PREFIX_OPTION.match(normalized) or _SUFFIX_OPTION.search(normalized)):
             # An orientation can precede or follow the area on a room line.
@@ -268,11 +279,36 @@ def _metadata(text):
     return (found.pop() if len(found) == 1 else "unknown", levels.pop() if len(levels) == 1 else None)
 
 
-def interpret(text, lang="fr"):
-    """Preserve the legacy editor payload and attach its validated, structured program."""
-    result = analyse(text, lang)
+def _base(text, lang):
+    if not isinstance(text, str) or not 0 < len(text) <= 4000:
+        return analyse(text, lang)
+    clean = dialogue.clean_source(text)
+    result = analyse(clean, lang)
+    for change in dialogue.corrected(text)[1]:
+        word = change.split(" → ")[0]
+        for line in re.split(r"\n| +(?:et|and) +", text):
+            if word in line and line not in result["notes"]:
+                result["notes"].append(line)
+    if "envelope" not in result:
+        # Width/depth can be unknown before wall thickness is supplied.
+        from brief_interpreter import _THICKNESS
+        env = {}
+        for k, pattern in _THICKNESS.items():
+            values = {float(_metres(m[1], m[2])) for m in pattern.finditer(_normalize(clean))}
+            if len(values) == 1:
+                env[k] = values.pop()
+        if env:
+            result["envelope"] = env
+    return result
+
+
+def _complete(result, text, lang):
     source = _normalize(text) if isinstance(text, str) and len(text) <= 4000 else ""
-    kind, levels = _metadata(source)
+    kind, levels = _metadata(dialogue.corrected(source)[0])
+    markers = dialogue.floor_labels(text) if source else []
+    if markers:
+        top = max((int(m[1][-1]) if m[1][-1].isdigit() else 0) for m in markers)
+        levels = max(levels or 0, top+1)
     envelope = result.get("envelope", {})
     missing = [k for k in ("width", "depth", "wall", "partition") if k not in envelope]
     if not result["rooms"]:
@@ -280,9 +316,19 @@ def interpret(text, lang="fr"):
     missing.extend("area:" + r["name"] for r in result["rooms"] if r["area"] is None)
     program = Program(version="2.8", building_type=kind, levels=levels, rooms=result["rooms"],
                       envelope=Envelope(**{k: envelope.get(k) for k in Envelope.model_fields}),
-                      missing=missing, requirements=_requirements(result))
+                      missing=missing, requirements=dialogue.rules_for(result))
+    result.pop('amendments', None)
     result["program"] = program.model_dump()
     return result
+
+
+def interpret(text, lang="fr"):
+    """Keep the original API and replay explicit amendments before validation."""
+    if isinstance(text, str) and dialogue.TURN in text:
+        result = dialogue.replay(text, lang)
+    else:
+        result = _base(text, lang)
+    return _complete(result, text, lang)
 
 
 def parse_edit(text):
