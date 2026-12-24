@@ -14,11 +14,10 @@ from reportlab.lib.colors import HexColor
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
-from shapely import LineString, Point, Polygon, box, get_parts, union_all
-from shapely.ops import polylabel
 
 import architecture_cad as cad
-from studio_dxf import _PATHS, _dimensions, _path, _text, _text_offset
+from studio_dxf import _PATHS, _dimensions, _path, _text
+from sheet_annotations import presentation as _presentation, visible_segments
 
 INK, WINE, GOLD, SOFT, GREEN = "#342E2D", "#561F2E", "#935F33", "#DCD2C6", "#365F5B"
 WHITE, PALE = "#FFFFFF", "#FBF8F4"
@@ -52,66 +51,10 @@ def _check(plan):
             raise ValueError("Invalid room area")
 
 
-def _spaced_dimensions(plan):
-    """Avoid collisions in the dimension text, retaining its witness points."""
-    layout = list(plan["dimensions"])
-    placed = list(layout[:2])
-    # Native CAD text has no reliable opaque background in third-party viewers.
-    # Plan the annotation space around the drawn symbols, including door arcs.
-    lines = union_all([LineString(pts) for layer in ("windows", "sanitary", "fixtures", "doors")
-                       for pts in plan["geometry"].get(layer, ())])
-    for i in sorted(range(2, len(layout)), key=lambda j: abs(layout[j][2]-layout[j][1])):
-        v, lo, hi, axis, witness = layout[i]
-        mid = (lo+hi)/2
-        across = plan["width" if v else "depth"]*1000
-        direction = 1 if axis >= witness else -1
-        choices = []
-        for shift in (0, 300, -300, 600, -600, 900, -900, 1200, -1200):
-            line = axis+direction*shift
-            if line < 90 or line > across-90 or (v and shift < 0):
-                continue
-            overlap = any(v == other and abs(line-at) < 240 and min(end, hi) > max(start, lo)
-                          for other, start, end, at, _ in placed)
-            bounds = (box(line-80, mid-160, line+80, mid+160) if v else
-                      box(mid-160, line-80, mid+160, line+80))
-            cost = 10000*overlap + 2000*lines.intersects(bounds) + abs(shift) + 200*(shift < 0)
-            choices.append((cost, line))
-            if not cost:
-                break
-        if choices:
-            layout[i] = (v, lo, hi, min(choices)[1], witness)
-        placed.append(layout[i])
-    return layout
-
-
-def _presentation(plan):
-    """Find space for annotations without moving walls, openings or objects."""
-    dimensions = _spaced_dimensions(plan)
-    blockers = [Polygon(o["polygon"]) for o in plan.get("objects", ())]
-    blockers.extend(Polygon(o["swing"]) for o in plan.get("openings", ()) if o.get("swing"))
-    for v, lo, hi, axis, _ in dimensions:
-        blockers.append(box(axis-35, lo, axis+35, hi) if v else box(lo, axis-35, hi, axis+35))
-    mask = union_all(blockers)
-    cells = []
-    for c in plan["cells"]:
-        floor = Polygon(c["polygon"]).difference(mask)
-        x, y = c["label"]
-        if not floor.covers(box(x-170, y-150, x+170, y+150)):
-            # A shifted centre near the original anchor is preferable to a
-            # leader line crossing a bathroom or a narrow circulation zone.
-            fits = [piece for piece in get_parts(floor) if piece.area > 0]
-            if fits:
-                pick = max((polylabel(piece, tolerance=24) for piece in fits),
-                           key=lambda p: p.distance(floor.boundary) - .04*p.distance(Point(x, y)))
-                x, y = round(pick.x), round(pick.y)
-        cells.append(dict(c, label=(x, y)))
-    return dict(plan, cells=cells, dimensions=dimensions)
-
-
 def dxf(plan, lang="fr"):
     """Native DIMENSIONs, editable contours, unrounded polygon areas in XDATA."""
     _check(plan)
-    plan = _presentation(plan)
+    plan = _presentation(plan, lang)
     width, depth = (round(plan[k] * 1000, 6) for k in ("width", "depth"))
     doc = ezdxf.new("R2013", units=units.MM)
     doc.header["$LUNITS"], doc.header["$LUPREC"], doc.header["$MEASUREMENT"] = 2, 0, 1
@@ -126,17 +69,35 @@ def dxf(plan, lang="fr"):
     doc.layers.add("SMK-COTES", color=124, lineweight=13)
     doc.layers.add("SMK-SURFACES", color=3, lineweight=13).off()
     doc.linetypes.add("SMK-DASH", pattern=[140, 75, -65], description="Open boundaries")
+    scale = cad.denominator(width, depth)
     cad.model_layers(doc, plan, _PATHS)
     for cell in plan["cells"]:
         name = _clean(cell["name"])
         contour = _path(model, "SMK-SURFACES", cell["polygon"], closed=True)
         contour.set_xdata("SMK", [(1000, name), (1040, _measured(cell)), (1000, "m²")])
-        x, y = cell["label"]
-        xs = [p[0] for p in cell["polygon"]]
-        available = max(100, min(x-min(xs), max(xs)-x) * 1.65)
-        _text(model, x, y+70, name, 94, available)
-        _text(model, x, y-70, _area(cell["area"], lang)+" m²", 78, available)
-    _dimensions(doc, model, plan["dimensions"])
+        note = cell["annotation"]
+        if note["leader"]:
+            _path(model, "SMK-TEXTES", note["leader"])
+            model.add_circle(note["leader"][0], .55*scale, dxfattribs={"layer": "SMK-TEXTES"})
+        if note["number"]:
+            _text(model, *note["number"], f'{cell["number"]:02d}', scale*2, scale*6)
+        for x, y, text, pt in note["lines"]:
+            _text(model, x, y, text, pt/mm*.70*scale, float("inf"), rotation=90 if note["vertical"] else 0)
+    _dimensions(doc, model, plan["dimensions"], scale, plan["offsets"])
+    # Each dimension owns its anonymous display block. Trim linework only,
+    # preserving the editable native dimensions and their exact measurements.
+    for dim in model.query("DIMENSION"):
+        block = doc.blocks.get(dim.dxf.geometry)
+        for line in list(block.query("LINE")):
+            a, b = tuple(line.dxf.start)[:2], tuple(line.dxf.end)[:2]
+            fragments = visible_segments(a, b, plan["stroke_mask"])
+            if fragments == [(a, b)]:
+                continue
+            for start, stop in fragments:
+                part = line.copy()
+                part.dxf.start, part.dxf.end = start, stop
+                block.add_entity(part)
+            block.delete_entity(line)
     cad.layout(doc, plan, lang, _area)
     return cad.checked_bytes(doc, plan)
 
@@ -280,7 +241,7 @@ def _sheet(sheet, plan, lang):
     # Place the overall pair outside the footprint. Interior labels use the
     # same crossing-aware shift as the native dimension entities in the DXF.
     dimensions = plan["dimensions"]
-    for rec in dimensions:
+    for index, rec in enumerate(dimensions):
         vertical, lo, hi, axis, ref = rec
         outer = (lo == 0 and hi == (h if vertical else w))
         if outer:
@@ -291,14 +252,22 @@ def _sheet(sheet, plan, lang):
         def point(t, offset):
             return pos(offset, t) if vertical else pos(t, offset)
 
+        def model(t, across):
+            return (across, t) if vertical else (t, across)
+
+        def draw(a, b, ink, weight):
+            for start, end in visible_segments(a, b, plan["stroke_mask"]):
+                sheet.path([pos(*start), pos(*end)], ink, weight)
+
         for value in (lo, hi):
             if axis != ref:
-                sheet.path([point(value, ref), point(value, axis)], SOFT, .16)
-            x, y = point(value, axis)
-            sheet.path([(x-tick, y-tick), (x+tick, y+tick)], color, .2)
-        sheet.path([point(lo, axis), point(hi, axis)], color, .16)
-        shift = 0 if outer else _text_offset(rec, dimensions)
-        x, y = point((lo+hi)/2+shift, axis)
+                draw(model(value, ref), model(value, axis), SOFT, .16)
+            x, y = model(value, axis)
+            draw((x-tick*scale, y-tick*scale), (x+tick*scale, y+tick*scale), color, .2)
+        shift = 0 if outer else plan["offsets"][index]
+        centre = (lo+hi)/2+shift
+        draw(model(min(lo, centre), axis), model(max(hi, centre), axis), color, .16)
+        x, y = point(centre, axis)
         value, size = f"{abs(hi-lo):,.0f}".replace(",", " "), 9.7 if outer else 7.4
         tw, th = stringWidth(value, BOLD, size)/mm+1.4, size/mm+1
         if vertical:
@@ -306,16 +275,27 @@ def _sheet(sheet, plan, lang):
         box(x-tw/2, y-th/2, tw, th, WHITE)
         label(x, y, value, size, BOLD, color, "center", vertical=vertical)
     for cell in plan["cells"]:
-        x, y = pos(*cell["label"])
-        box(x-3.1, y-2.55, 6.2, 5.1, WINE)
-        label(x, y, f'{cell["number"]:02d}', 9, BOLD, WHITE, "center")
+        note = cell["annotation"]
+        if note["leader"]:
+            start, end = (pos(*p) for p in note["leader"])
+            sheet.path([start, end], WHITE, .64)
+            sheet.path([start, end], WINE, .25)
+            box(start[0]-.5, start[1]-.5, 1, 1, WINE)
+        if note["number"]:
+            x, y = pos(*note["number"])
+            box(x-2.8, y-2.35, 5.6, 4.7, WINE)
+            label(x, y, f'{cell["number"]:02d}', 8.3, BOLD, WHITE, "center")
+        for i, (x, y, text, pt) in enumerate(note["lines"]):
+            last = i == len(note["lines"])-1
+            label(*pos(x, y), text, pt, REG if last else BOLD, INK if last else WINE, "center",
+                  vertical=note["vertical"])
 
     cells = plan["cells"]
     label(311, 248, tr("Programme", "Schedule"), 17, TITLE, WINE)
     label(405, 248, "m²", 10, BOLD, GOLD, "right")
     compact = len(cells) > 13
     per_column = (len(cells)+1)//2 if compact else len(cells)
-    row = min(10, (100 if plan.get("level") else 118)/per_column)
+    row = min(10, (100 if plan.get("level") or plan.get("courtyard") else 110)/per_column)
     for col in range(2 if compact else 1):
         left, right = (311+49*col, 356+49*col) if compact else (311, 405)
         target = right-(12 if compact else 19)
@@ -355,8 +335,10 @@ def _sheet(sheet, plan, lang):
         details.extend(cad.stairs_note(plan["level"], lang))
     if clear:
         details.append(tr(f"Passage libre minimal dessiné de {clear:g} mm.", f"Minimum drawn door clearance of {clear:g} mm."))
+    details.extend(cad.fitting_notes(plan, lang))
+    step = min(7, (y-43)/len(details))
     for detail in details:
-        y -= 7
+        y -= step
         label(311, y, detail, 9.5)
     y -= 12
     label(311, y, tr("Limites", "Limitations"), 15, TITLE, WINE)
@@ -387,7 +369,7 @@ def pdf(plan, lang="fr"):
     _check(plan)
     out = BytesIO()
     sheet = _Vector(out)
-    _sheet(sheet, _presentation(plan), lang)
+    _sheet(sheet, _presentation(plan, lang), lang)
     sheet.page.showPage()
     sheet.page.save()
     return out.getvalue()
@@ -397,6 +379,6 @@ def png(plan, lang="fr"):
     _check(plan)
     out = BytesIO()
     sheet = _Raster()
-    _sheet(sheet, _presentation(plan), lang)
+    _sheet(sheet, _presentation(plan, lang), lang)
     sheet.image.save(out, "PNG")
     return out.getvalue()

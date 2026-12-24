@@ -29,12 +29,12 @@ def _path(model, layer, points, closed=False):
     return model.add_lwpolyline(points, close=closed, dxfattribs={"layer": layer})
 
 
-def _text(model, x, y, value, height, width):
+def _text(model, x, y, value, height, width, rotation=0):
     # DXF heights measure capitals. Estimate Arial widths with its metric
     # equivalent Helvetica, reserving space for font substitution in CAD.
     limit = width * .66 / max(.01, stringWidth(value, "Helvetica", 1))
     model.add_text(value, height=min(height, limit), dxfattribs={
-        "layer": "SMK-TEXTES", "style": "SMK-Arial",
+        "layer": "SMK-TEXTES", "style": "SMK-Arial", "rotation": rotation,
     }).set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER)
 
 
@@ -78,10 +78,13 @@ def _text_offset(dimension, dimensions):
     return 0
 
 
-def _dimensions(doc, model, dimensions):
-    doc.dimstyles.new("SMK-25", dxfattribs={
-        "dimtxt": 67, "dimdec": 0, "dimtsz": 28, "dimtad": 0, "dimexe": 30,
-        "dimexo": 0, "dimgap": 16, "dimasz": 40, "dimtih": 0, "dimtoh": 0,
+def _dimensions(doc, model, dimensions, scale=None, offsets=None):
+    """Keep the older studio DXF settings for models with no A3 layout."""
+    key = f"SMK-{scale or 25}"
+    doc.dimstyles.new(key, dxfattribs={
+        "dimtxt": 1.83*scale if scale else 67, "dimdec": 0,
+        "dimtsz": .58*scale if scale else 28, "dimtad": 0, "dimexe": .62*scale if scale else 30,
+        "dimexo": 0, "dimgap": .4*scale if scale else 16, "dimasz": .8*scale if scale else 40, "dimtih": 0, "dimtoh": 0,
         "dimlfac": 1, "dimscale": 1, "dimlunit": 2, "dimtxsty": "SMK-Arial",
         "dimtfill": 1,
     })
@@ -92,14 +95,22 @@ def _dimensions(doc, model, dimensions):
         else:
             base, p1, p2 = (start, line), (start, ref), (end, ref)
         # The outer pair uses inward arrows to stay inside the footprint.
-        style = {"dimtsz": 0, "dimasz": 55, "dimtxt": 82} if index < 2 else {}
+        style = {"dimtsz": 0, "dimasz": 1.15*scale if scale else 55,
+                 "dimtxt": 2.4*scale if scale else 82} if index < 2 else {}
         dim = model.add_linear_dim(base, p1, p2, angle=90 if vertical else 0,
-                                   dimstyle="SMK-25", override=style,
+                                   dimstyle=key, override=style,
                                    dxfattribs={"layer": "SMK-COTES"})
-        shift = _text_offset(rec, dimensions)
+        shift = offsets[index] if offsets is not None else _text_offset(rec, dimensions)
         if shift:
             dim.shift_text(shift, 0)
         dim.render()
+        if scale and abs(shift) > abs(end-start)/2:
+            # A manually moved DXF text does not get a leader from ezdxf.
+            # Extend the anonymous dimension graphics only up to the text.
+            edge = start if shift < 0 else end
+            tail = edge+(-scale if shift < 0 else scale)
+            points = [(line, q) if vertical else (q, line) for q in (edge, tail)]
+            doc.blocks.get(dim.dimension.dxf.geometry).add_line(*points)
         if not isclose(dim.dimension.get_measurement(), abs(end - start), abs_tol=.001):
             raise ValueError("Invalid studio dimension")
 

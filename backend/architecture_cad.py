@@ -89,8 +89,12 @@ def _north(doc, plan):
     used = [Polygon(o["polygon"]) for o in plan.get("objects", ())]
     used.extend(Polygon(o["swing"]) for o in plan.get("openings", ()) if o.get("swing"))
     for cell in plan["cells"]:
-        x, y = cell["label"]
-        used.append(box(x-920, y-195, x+920, y+195))
+        if cell.get("annotation"):
+            used.append(box(*cell["annotation"]["bounds"]))
+        else:
+            x, y = cell["label"]
+            used.append(box(x-920, y-195, x+920, y+195))
+    used.extend(box(*a) for a in plan.get("dimension_boxes", ()))
     for v, lo, hi, line, _ in plan["dimensions"]:
         used.append(box(line-80, lo, line+80, hi) if v else box(lo, line-80, hi, line+80))
     free = union_all([Polygon(c["polygon"]) for c in plan["cells"]]).difference(union_all(used))
@@ -112,10 +116,18 @@ def model_layers(doc, plan, paths):
     doc.layers.add(HATCH, color=252, lineweight=9)
     doc.layers.add(NORTH, color=7, lineweight=20)
     xs, ys = _axes(plan, width, depth)
-    for x in xs:
-        model.add_line((x, 0), (x, depth), dxfattribs={"layer": AXES})
-    for y in ys:
-        model.add_line((0, y), (width, y), dxfattribs={"layer": AXES})
+    # Keep the envelope axes continuous. Break only the interior projections
+    # at the labels, so even a monochrome plot has no centreline through text.
+    clear = union_all([box(*c["annotation"]["bounds"]) for c in plan["cells"] if c.get("annotation")]
+                      + [box(*b) for b in plan.get("dimension_boxes", ())])
+    for positions, extent, vertical in ((xs, depth, True), (ys, width, False)):
+        for value in positions:
+            line = LineString([(value, 0), (value, extent)] if vertical else [(0, value), (extent, value)])
+            if value not in (positions[0], positions[-1]):
+                line = line.difference(clear)
+            for piece in get_parts(line):
+                if piece.length > 0:
+                    model.add_line(piece.coords[0], piece.coords[-1], dxfattribs={"layer": AXES})
 
     for key, suffix, color, weight in paths:
         layer = "SMK-"+suffix
@@ -165,6 +177,18 @@ def title(plan, lang):
     if not level:
         return "Esquisse de plain-pied" if lang == "fr" else "Single-storey sketch"
     return f"{level['label']}   /   {level['elevation_mm']/1000:+.2f} m"
+
+
+def fitting_notes(plan, lang):
+    """Keep unverified fitting and exhaust assumptions with the drawing."""
+    openings = plan.get("openings") or ()
+    windows = {n for o in openings if o["kind"] == "window" for n in (o["a"], o["b"]) if n}
+    if openings and any(c.get("role") == "wc" and c["number"] not in windows for c in plan["cells"]):
+        yield ("WC sans fenêtre. Extraction mécanique à valider." if lang == "fr"
+               else "Windowless WC. Confirm mechanical ventilation.")
+    if any(o.get("folding") for o in openings):
+        yield ("Porte pliante. Vérifier la quincaillerie et le passage." if lang == "fr"
+               else "Folding door. Check the hardware and clearance.")
 
 
 def stairs_note(level, lang):
@@ -262,6 +286,8 @@ def layout(doc, plan, lang, area):
         _note(sheet, FRAME, x, 18, str(i) if i < 2 else "2 m", 2, CENTRE)
         sheet.add_line((x, 23), (x, 27), dxfattribs={"layer": FRAME})
     sheet.add_line((245-1000/scale, 25), (245+1000/scale, 25), dxfattribs={"layer": FRAME})
+    for i, note in enumerate(fitting_notes(plan, lang)):
+        _note(sheet, FRAME, 310, 71-7*i, note, 2.1, limit=95)
     _markers(sheet, *_axes(plan, width, depth), width, depth, scale)
     _schedule(sheet, plan, lang, area)
     _cartouche(doc, sheet, plan, fr, scale)
