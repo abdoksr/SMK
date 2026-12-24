@@ -18,7 +18,7 @@ def links(plan):
     )
 
 
-def walkable(plan):
+def walkable(plan, *, by_opening=False):
     """Direct links after furnishing. Test only the two rooms and the clear
     threshold. A detour through a third room cannot validate this link.
     The whole route from outside is audited separately in plan_quality.
@@ -29,11 +29,11 @@ def walkable(plan):
     radius = PASSAGE/2 - EPS
     cores = {n: p.buffer(-radius) for n, p in floors.items()}
     verified = set()
-    for op in plan["openings"]:
+    for index, op in enumerate(plan["openings"], 1):
         a, b = op["a"], op["b"]
         if not a or not b or op["kind"] not in ("door", "open") or op["clear"] < PASSAGE:
             continue
-        edge = tuple(sorted((roles[a], roles[b])))
+        edge = index if by_opening else tuple(sorted((roles[a], roles[b])))
         if edge in verified:
             continue
         region = floors[a].union(floors[b])

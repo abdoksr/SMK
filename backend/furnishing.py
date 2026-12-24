@@ -122,12 +122,56 @@ def _fridge(plan, cell):
                     path = outline(*map(round, part.bounds))
                     plan["objects"].append(dict(counter, polygon=path[:-1]))
                     fixtures.append(path)
-                _fixture(plan, n, "fridge", outline(*map(round, cabinet.bounds)))
-                # Cabinet diagonals and a visible front pull.
-                for a, b in ((start, start+600), (start+600, start)):
-                    fixtures.append([point(a, wall), point(b, wall+sign*545)])
-                fixtures.append([point(start+100, wall+sign*560), point(start+500, wall+sign*560)])
+                _draw_fridge(plan, n, cabinet, point, start, wall, sign)
                 return
+
+
+def _draw_fridge(plan, n, cabinet, point, start, wall, sign):
+    fixtures = plan["geometry"]["fixtures"]
+    _fixture(plan, n, "fridge", outline(*map(round, cabinet.bounds)))
+    # Cabinet diagonals and a visible front pull.
+    for a, b in ((start, start+600), (start+600, start)):
+        fixtures.append([point(a, wall), point(b, wall+sign*545)])
+    fixtures.append([point(start+100, wall+sign*560), point(start+500, wall+sign*560)])
+
+
+def wall_fridge(plan, cell):
+    """A relocated island has no backing wall. Seek a separate 600 mm unit.
+
+    Respect every window, door swing and working apron. The caller must
+    still verify all routes, service zones, the dining group and locks.
+    """
+    floor = Polygon(cell["polygon"])
+    g = plan["geometry"]
+    solid = union_all([Polygon(p) for p in g["walls"]+g["partitions"]])
+    occupied = union_all([Polygon(o[key]) for o in plan["objects"]
+                          for key in ("polygon", "approach") if o.get(key)]
+                         + [Polygon(o["swing"]) for o in plan["openings"] if o["swing"]])
+    points = list(floor.exterior.coords)
+    for (x, y), (r, t) in zip(points, points[1:]):
+        if x != r and y != t:
+            continue
+        horizontal = y == t
+        lo, hi = sorted(map(round, (x, r) if horizontal else (y, t)))
+        wall = round(y if horizontal else x)
+
+        def point(a, b):
+            return (a, b) if horizontal else (b, a)
+
+        for start in range(lo, hi-599, 100):
+            if not solid.covers(LineString([point(start, wall), point(start+600, wall)])):
+                continue
+            for sign in (-1, 1):
+                cabinet = box(*point(start, wall), *point(start+600, wall+sign*600))
+                if not floor.covers(cabinet) or cabinet.intersection(occupied).area:
+                    continue
+                for shift in (100, 0, 200):
+                    access = box(*point(start-shift, wall+sign*600), *point(start-shift+800, wall+sign*1400))
+                    if floor.covers(access) and not access.intersection(occupied).area:
+                        _draw_fridge(plan, cell["number"], cabinet, point, start, wall, sign)
+                        _label(plan, cell)
+                        return True
+    return False
 
 
 def restore_dining(plan, living, *, move_lounge=False):

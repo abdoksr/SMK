@@ -375,6 +375,8 @@ async def render_plan(plan, project, fmt, lang):
         try:
             data = await run_in_threadpool(renderer, plan, lang)
         except ValueError as exc:
+            if getattr(exc, "tickets", None):
+                raise HTTPException(422, detail=dict(message=exc.issues[0]["message"], tickets=exc.tickets)) from exc
             raise HTTPException(422, "Échec du contrôle du fichier. Export bloqué." if lang == "fr" else
                                 "File validation failed. Export blocked.") from exc
         filename = "SMK-ESQUISSE-2D"

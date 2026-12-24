@@ -250,8 +250,13 @@ def relocate(plan, side, locks, shell):
             # original circulation. Test once before offering a window option.
             _refresh(q, {k, l})
             if q.get("furnishing"):
-                from furnishing import dining_valid, refit
+                from furnishing import dining_valid, refit, wall_fridge
                 refit(q)
+                if (any(o["kind"] == "fridge" for o in plan["objects"])
+                        and not any(o["kind"] == "fridge" for o in q["objects"])):
+                    kitchen = next(cell for cell in q["cells"] if cell["number"] == k)
+                    if not wall_fridge(q, kitchen):
+                        continue
                 if not dining_valid(q):
                     continue
             if at_destination(q, side):

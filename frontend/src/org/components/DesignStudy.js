@@ -9,6 +9,7 @@ import LevelStudy from "./LevelStudy";
 import CadStudy from "./CadStudy";
 import { downloadLocal } from "./studyFiles";
 import PlanRevision from "./PlanRevision";
+import PlanCoordination from "./PlanCoordination";
 import { Tradeoffs } from "./RevisionAreas";
 import { planExamples } from "./planExamples";
 import PlanDialogue, { BriefHistory } from "./PlanDialogue";
@@ -493,6 +494,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       </>}
       </>}
       {plan && <>
+        {architecture && !current && !editing && !revision && <PlanCoordination data={plan.coordination} fr={fr}/>}
         {plan.via_living && !current && <LivingException fr={fr}/>}
         {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
         {architecture && <Issues items={plan.issues?.filter(i => !current?.report.issues?.some(r => r.id===i.id))} fr={fr}/>}

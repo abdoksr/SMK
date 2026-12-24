@@ -7,7 +7,6 @@ from collections import Counter
 from io import StringIO
 from math import isclose
 
-import ezdxf
 from ezdxf import units
 from ezdxf.enums import TextEntityAlignment as Align
 from ezdxf.lldxf.const import VSF_LOCK_ZOOM
@@ -319,6 +318,10 @@ def _matches(doc, plan):
     if (doc.header.get("$INSUNITS") != units.MM or not layers.get(AXES)
             or not layers.get(HATCH) or not doc.layers.get("SMK-SURFACES").is_off()):
         return False
+    for layer in doc.layers:
+        if (layer.dxf.name in layers and layer.dxf.name != "SMK-SURFACES"
+                and (layer.is_off() or layer.is_frozen())):
+            return False
     for key, layer in (("doors", "SMK-PORTES"), ("windows", "SMK-FENETRES"),
                        ("fixtures", "SMK-MOBILIER"), ("sanitary", "SMK-SANITAIRES")):
         expected = Counter(tuple(map(tuple, path)) for path in plan["geometry"].get(key, ()))
@@ -356,9 +359,12 @@ def _matches(doc, plan):
     dims = layers.get("SMK-COTES", [])
     if len(dims) != len(plan["dimensions"]):
         return False
-    for dim, (_, start, end, _, _) in zip(dims, plan["dimensions"]):
+    for dim, (vertical, start, end, _, ref) in zip(dims, plan["dimensions"]):
         if (dim.dxftype() != "DIMENSION" or dim.dxf.geometry not in doc.blocks
-                or not isclose(dim.get_measurement(), abs(end-start), abs_tol=.001)):
+                or dim.dxf.text != "<>" or not isclose(dim.get_measurement(), abs(end-start), abs_tol=.001)):
+            return False
+        witness = ((ref, start), (ref, end)) if vertical else ((start, ref), (end, ref))
+        if (tuple(dim.dxf.defpoint2)[:2], tuple(dim.dxf.defpoint3)[:2]) != witness:
             return False
     sheet = doc.layouts.get(SHEET)
     views = [v for v in sheet.query("VIEWPORT") if v.dxf.id != 1]
@@ -369,16 +375,10 @@ def _matches(doc, plan):
             and sheet.dxf.paper_width == 420 and sheet.dxf.paper_height == 297)
 
 
-def checked_bytes(doc, plan):
+def checked_bytes(doc, plan, lang="fr"):
     """Only return the bytes we re-read. Never return a repaired substitute."""
+    from export_validator import require_valid
+
     stream = StringIO()
     doc.write(stream)
-    data = doc.encode(stream.getvalue())
-    try:
-        copy = ezdxf.read(StringIO(data.decode("utf-8")))
-        audit = copy.audit()
-        if audit.errors or audit.fixes or not _matches(copy, plan):
-            raise ValueError("DXF contents differ from the approved layout")
-    except (ezdxf.DXFError, ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
-        raise ValueError("DXF validation failed") from exc
-    return data
+    return require_valid(plan, doc.encode(stream.getvalue()), "dxf", lang)

@@ -4,10 +4,26 @@ Enumerate coarse depths and façade assignments, then solve the actual spans
 jointly. The open living room receives the exact residual, including recesses
 next to short sanitary cells. Door thresholds belong to the wall footprint.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from itertools import product
 import re
 
 from studio_plan import folded
+
+_work = ContextVar("layout_work", default=None)
+
+
+@contextmanager
+def spatial_work():
+    """Request-local CP-SAT diagnostics, including bounded unknown outcomes."""
+    counts = dict(solved=0, infeasible=0, interrupted=0)
+    token = _work.set(counts)
+    try:
+        yield counts
+    finally:
+        _work.reset(token)
+
 
 PATTERNS = {
     "bedroom": r"(?:chambre|bedroom|master bedroom|primary bedroom)",
@@ -200,7 +216,14 @@ def _solve(params, rows, iw, ih, t, door, *, adaptive=False, lateral=False):
     if adaptive and scale >= 1.045:
         solver.parameters.cp_model_presolve = False
     solver.parameters.max_deterministic_time = .016
-    if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+    status = solver.solve(model)
+    success = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    counts = _work.get()
+    if counts is not None:
+        if status == cp_model.MODEL_INVALID:
+            raise ValueError("Invalid spatial constraint model")
+        counts["solved" if success else "infeasible" if status == cp_model.INFEASIBLE else "interrupted"] += 1
+    if not success:
         return None
     spans = [(r["number"], solver.value(x), d) for (r, d, *_), x in zip(data, widths)]
     result = dict(south=spans[:cut], north=spans[cut:], sd=sd, nd=nd, ch=ch, cw=solver.value(cw),

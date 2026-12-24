@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
+import PlanCoordination, { unresolvedCritical } from "./PlanCoordination";
 import { PlanMetrics, CourtyardAreas } from "./PlanMetrics";
 
 const border = { borderColor: "var(--org-border)" };
@@ -34,7 +35,7 @@ function blocked(issues) {
 export function validVariant(report, index) {
   const variant = report?.variants?.[index];
   return report?.feasible === true && !!report.token && !!variant?.id && !!variant.cells?.length &&
-    !blocked(report.issues) && !blocked(variant.issues) &&
+    !blocked(report.issues) && !blocked(variant.issues) && !unresolvedCritical(variant.coordination) &&
     !report.requirements?.some(r => r.status === "blocked");
 }
 
@@ -56,7 +57,7 @@ export function LivingException({ fr }) {
 
 // Reject stale previews, including a previous variant returned after a new check.
 export function matchesPreview(plan, study, variant) {
-  return plan.kind === "architecture" && !blocked(plan.issues) && !!plan.geometry &&
+  return plan.kind === "architecture" && !blocked(plan.issues) && !unresolvedCritical(plan.coordination) && !!plan.geometry &&
     Number(plan.width) === study.width && Number(plan.depth) === study.depth &&
     // Versioned engines return the proposal identifier. Legacy plans may
     // identify the stored study instead, so compare their geometry below.
@@ -273,6 +274,8 @@ export default function ArchitectureStudy({ fr, draft, update, incomplete, needs
           {tr("Variante ", "Option ")}{i+1} · {formatArea(v.area,fr)} m²
         </label>)}
       </fieldset>}
+      <PlanCoordination fr={fr} index={variant ? index : undefined}
+        data={variant ? variant.coordination : report.coordination} search={variant && report.coordination}/>
       {Array.isArray(variant?.usage) && <details className="rounded-lg border p-3 text-xs" data-testid="usage-compare" style={border}>
         <summary className="cursor-pointer font-medium">{tr("Comparer les points d’usage avant de tracer","Compare use checks before drawing")} · {variant.usage.length} {tr("à examiner","to review")}</summary>
         <p className="my-2" style={muted}>{tr("Les nombres indiquent les points à examiner. Une valeur nulle ne garantit pas la conformité.",

@@ -561,11 +561,29 @@ def revise(source, source_id, text, request):
         shape_id = digest([p["cells"], p["openings"], p["objects"]])
         p.update(revision=revision, id=digest([shape_id, revision])[:16], score=score,
                  engine_version="2.11" if action == "direct" else "2.10", reasons=reasons)
+        # A direct edit is an explicit design choice. Recheck it without
+        # silently overriding it or copying the parent repair history.
+        p.pop("coordination", None)
+        if source.get("coordination"):
+            from architectural_coordinator import coordinate
+            rules = interpret(text, lang)["program"]["requirements"]
+            result = coordinate(p, rules, lang, apartment=bool(p.get("furnishing")),
+                                locked_rooms=locks, check_only=True)
+            if result.plan is None:
+                report["coordination"] = result.analysis
+                report["issues"] = result.issues
+                continue
+            p = result.plan
+            p["coordination"]["parent_revision"] = source["coordination"]["model_revision"]
         plans.append(p)
+    if not plans:
+        return report, []
+    report.pop("coordination", None)
+    report["issues"] = []
     report.update(feasible=True, token=digest([source_id, request, plans]))
     for p in plans:
         summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "metrics",
-                                        "courtyard", "indoor_area") if k in p}
+                                        "courtyard", "indoor_area", "coordination") if k in p}
         summary.update({k: p["revision"][k] for k in ("changes", "tradeoffs", "original_targets")})
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         for row in summary["cells"]:

@@ -361,7 +361,35 @@ def _checked_passages(plan):
     return expected
 
 
-def verify_circulation():
+def replay_coordination(plan, rules):
+    """Synthetic T2 fixture only. Not an API or a generator input.
+
+    The cupboard crosses the window and the bed obstructs the doorway.
+    Use the real CAD translation, conflict search and final validation.
+    """
+    from architectural_coordinator import coordinate
+    from repair_agents import translated_fixture
+
+    def move(p, kind, dx, dy):
+        room = next(c["number"] for c in p["cells"] if c["role"] == "bedroom")
+        index = next(i for i, o in enumerate(p["objects"], 1) if o["cell"] == room and o["kind"] == kind)
+        return translated_fixture(p, index, dx, dy)
+
+    first = move(plan, "wardrobe", -1900, 3135)
+    draft = move(first, "bed", -1060, -1610)
+    draft.pop("coordination", None)
+    result = coordinate(draft, rules)
+    journal = result.analysis
+    dead = [e for e in journal["events"] if e.get("reason") == "DEAD_END"]
+    if (not result.plan or not journal["checked"] or not dead
+            or dead[0]["restored"] != journal["source_revision"]
+            or sum(e["action"] == "COMMIT" for e in journal["events"]) < 2
+            or any(t["severity"] == "CRITICAL" and t["status"] != "RESOLVED" for t in journal["tickets"])):
+        raise RuntimeError("Incomplete coordination rollback")
+    return draft, result
+
+
+def verify_circulation(*, coordination=False):
     """Synthetic cases only. Keep unavailable trios separate from deliberate refusals."""
     import json
     from itertools import combinations
@@ -375,6 +403,7 @@ def verify_circulation():
     cases = json.loads(Path(__file__).with_name("tests").joinpath("circulation.json").read_text(encoding="utf-8"))
     for mode in ("standard", "balanced"):
         trios = distinct = refusals = missing = 0
+        repaired = tested = limited = 0
         for expected, text, width, depth in cases:
             parsed = analyse(text, "fr")
             env = dict(width=width, depth=depth, wall=.25, partition=.1, min_door=.8)
@@ -388,9 +417,16 @@ def verify_circulation():
                     refusals += 1
                 else:
                     missing += 1
+                    if coordination and report["coordination"]["outcome"] == "MODEL_LIMIT":
+                        limited += 1
                 continue
             if expected != "plan" or len(plans) != 3 or report.get("via_living"):
                 raise RuntimeError("Unexpected apartment series")
+            if coordination and not trios:
+                from architecture_brief import interpret
+                _, proof = replay_coordination(plans[0], interpret(text)["program"]["requirements"])
+                log.info("SMK218 mode=%s fixture=rollback attempts=%d rollbacks=%d solutions=%d checked=yes write=none",
+                         mode, proof.analysis["attempts"], proof.analysis["rollbacks"], proof.analysis["solutions"])
             networks = set()
             for plan in plans:
                 if audit(plan) or not private_route(plan) or not dining_valid(plan):
@@ -399,12 +435,30 @@ def verify_circulation():
                     raise RuntimeError("Missing fridge")
                 _verify_wc_square(plan)
                 networks.add(_checked_passages(plan))
+                if coordination:
+                    journal = plan["coordination"]
+                    if not journal["checked"] or any(t["severity"] == "CRITICAL" and t["status"] != "RESOLVED"
+                                                    for t in journal["tickets"]):
+                        raise RuntimeError("Unchecked repair")
+                    repaired += sum(t["status"] == "RESOLVED" for t in journal["tickets"])
+                    # Round trip the first complete trio per mode. All trios
+                    # undergo the independent geometry checks above.
+                    if not trios:
+                        import architecture_files
+                        if not architecture_files.pdf(plan) or not architecture_files.dxf(plan):
+                            raise RuntimeError("Missing coordinated export")
+                        tested += 2
             if min(a.distance(b) for a, b in combinations(map(Allocation, plans), 2)) < .10:
                 raise RuntimeError("Insufficient layout variation")
             trios += 1
             distinct += len(networks) == 3
         log.info("SMK217 mode=%s cases=%d trios=%d distinct=%d expected_refusals=%d missing=%d write=none",
                  mode, len(cases), trios, distinct, refusals, missing)
+        if coordination:
+            if limited != missing or not repaired or tested != 6:
+                raise RuntimeError("Missing diagnosis or trace")
+            log.info("SMK218 mode=%s cases=%d trios=%d distinct=%d refusals=%d limited=%d resolved=%d exports=%d write=none",
+                     mode, len(cases), trios, distinct, refusals, limited, repaired, tested)
         if not trios or distinct != trios or missing > 1:
             raise RuntimeError("Circulation regression")
 
@@ -968,6 +1022,11 @@ async def run(app):
     level = requests.level
     requests.setLevel(logging.WARNING)
     try:
+        if os.getenv("SMK_PREVIEW_SUITE") == "coordination":
+            # Pure synthetic inputs. No accounts, project reads or writes.
+            await asyncio.to_thread(verify_circulation, coordination=True)
+            log.info("SMK218 complete=both write=none")
+            return
         await verify(app)
     except Exception as error:
         # An optional diagnostic must never cause a loop of repeated login attempts.

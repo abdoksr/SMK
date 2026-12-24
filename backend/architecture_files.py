@@ -16,6 +16,8 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 import architecture_cad as cad
+from export_validator import ExportValidationError, require_valid
+from symbol_coverage import verify_symbols
 from studio_dxf import _PATHS, _dimensions, _path, _text
 from sheet_annotations import presentation as _presentation, visible_segments
 
@@ -40,11 +42,23 @@ def _measured(cell):
     return abs(sum(x*v-y*u for (x, y), (u, v) in zip(polygon, polygon[1:]+polygon[:1]))) / 2_000_000
 
 
-def _check(plan):
+def _check(plan, lang="fr"):
     if plan.get("kind") not in ("architecture", "studio") or not plan.get("cells"):
         raise ValueError("Expected an architectural sketch")
+    # Only consult the selected plan. The search log may describe rejected
+    # alternatives, and historical plans predate the coordination log.
+    tickets = [t for t in (plan.get("coordination") or {}).get("tickets", ())
+               if t.get("severity") == "CRITICAL" and t.get("status") != "RESOLVED"]
+    if tickets:
+        issues = [dict(id=t.get("category"), location=t.get("location"), severity="critical",
+                       message=t.get("description"), suggestion=t.get("proposed_action")) for t in tickets]
+        raise ExportValidationError("plan", issues, tickets=tickets)
     if any(i["severity"] in ("critical", "blocked", "error", "blocking") for i in plan.get("issues", [])):
         raise ValueError("Resolve blocking findings before exporting")
+    if plan.get("coordination"):
+        issues = verify_symbols(plan, lang)
+        if issues:
+            raise ExportValidationError("plan", issues)
     for cell in plan["cells"]:
         measured = _measured(cell)
         if not (measured > 0 and abs(measured-cell["area"]) <= .005001):
@@ -53,7 +67,7 @@ def _check(plan):
 
 def dxf(plan, lang="fr"):
     """Native DIMENSIONs, editable contours, unrounded polygon areas in XDATA."""
-    _check(plan)
+    _check(plan, lang)
     plan = _presentation(plan, lang)
     width, depth = (round(plan[k] * 1000, 6) for k in ("width", "depth"))
     doc = ezdxf.new("R2013", units=units.MM)
@@ -99,7 +113,7 @@ def dxf(plan, lang="fr"):
                 block.add_entity(part)
             block.delete_entity(line)
     cad.layout(doc, plan, lang, _area)
-    return cad.checked_bytes(doc, plan)
+    return cad.checked_bytes(doc, plan, lang)
 
 
 class _Vector:
@@ -366,17 +380,18 @@ def _sheet(sheet, plan, lang):
 
 
 def pdf(plan, lang="fr"):
-    _check(plan)
+    _check(plan, lang)
     out = BytesIO()
     sheet = _Vector(out)
-    _sheet(sheet, _presentation(plan, lang), lang)
+    plan = _presentation(plan, lang)
+    _sheet(sheet, plan, lang)
     sheet.page.showPage()
     sheet.page.save()
-    return out.getvalue()
+    return require_valid(plan, out.getvalue(), "pdf", lang)
 
 
 def png(plan, lang="fr"):
-    _check(plan)
+    _check(plan, lang)
     out = BytesIO()
     sheet = _Raster()
     _sheet(sheet, _presentation(plan, lang), lang)

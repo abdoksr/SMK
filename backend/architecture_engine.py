@@ -16,14 +16,15 @@ import re
 from threading import BoundedSemaphore
 
 import architecture_brief
+import architectural_coordinator as coordinator
 import plan_circulation
 import plan_diversity
 import side_entry
-from furnishing import dining_valid, improve
+from furnishing import dining_valid
 from partition_bounds import trial_changes, two_band_excess
 from plan_geometry import apartment, reflect
 from plan_quality import audit, private_route
-from plan_solver import expand, layouts, living_possible, rejection
+from plan_solver import expand, layouts, living_possible, rejection, spatial_work
 import studio_plan
 
 _WORKERS = BoundedSemaphore(1)
@@ -221,14 +222,15 @@ def _resize_options(size, net):
             yield x/1000,y/1000
 
 
-def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True, allow_living=False):
+def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True, allow_living=False,
+             repair_budget=None, observer=None):
     """Return the public, drawing-free assessment and internal verified models."""
     def tr(fr, en):
         return fr if lang == "fr" else en
 
     program = architecture_brief.interpret(text, lang)["program"]
     rules = program["requirements"]
-    issues, plans = [], []
+    issues, plans, rejected = [], [], []
     report = dict(feasible=False, issues=issues, requirements=[], variants=[], token=None,
                   attempts=0, corrections=0, version="2.8")
     here = tr("Programme", "Brief")
@@ -239,6 +241,14 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
 
     def reject(errors):
         issues.extend(errors)
+        details = coordinator.diagnosis(errors, lang, report["attempts"])
+        if rejected:
+            exhausted = next((r for r in rejected if r["budget_exhausted"]), None)
+            if exhausted:
+                details = exhausted
+            elif details["outcome"] != "REVIEW_REQUIRED" or errors[0]["id"] not in ("LIVING_CONSENT", "MISSING"):
+                details = min(rejected, key=lambda r: len(r["tickets"]))
+        report["coordination"] = details
         report["requirements"] = [dict(id=r["id"], source=r["source"],
                                         status="blocked" if r["id"] in {i["id"] for i in errors} else "review",
                                         message=tr("Aucune variante validée.", "No verified option.")) for r in rules]
@@ -381,7 +391,7 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                                   "No verified layout within the explored families."),
                     tr("Vérifier les dimensions, la forme du dégagement et les surfaces des pièces.",
                        "Review dimensions, corridor shape and room areas."))
-    with _WORKERS:
+    with _WORKERS, spatial_work() as work:
         try:
             for plan in islice(_oriented(rows, rooms, env, size, south, lang, balanced, lateral, allow_living), MAX_TRIALS):
                 signature = digest([(c["number"], c["polygon"]) for c in plan["cells"]])
@@ -390,19 +400,17 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                 seen.add(signature)
                 report["attempts"] += 1
                 plan.update(kind="architecture", version="2.8", engine_version="2.9")
-                if supported or capacity:
-                    plan["dining_seats"] = capacity or 4
-                    improve(plan)
-                errors, checks = checked_requirements(plan, rules, lang)
-                if any(i["severity"] == "critical" for i in errors):
-                    failed.append(errors)
+                result = coordinator.assemble(plan, rules, lang, capacity, apartment=supported,
+                                              via_living=allow_living, budget=repair_budget, observer=observer)
+                if result.plan is None:
+                    failed.append(result.issues)
+                    rejected.append(result.analysis)
                     continue
-                if supported and not private_route(plan, via_living=allow_living):
-                    failed.append([issue("PRIVATE_ROUTE",
-                                         tr("Pas de passage libre vérifié entre entrée, dégagement et chambres.",
-                                            "No verified clear route between entrance, hall and bedrooms."),
-                                         tr("Revoir les circulations.", "Review the circulation."))])
-                    continue
+                plan, checks = result.plan, result.checks
+                # Keep comfort advice out of the legacy score and report it in
+                # the coordinated analysis, separately from brief preferences.
+                errors = [e for e in result.issues if e["id"] in {r["id"] for r in rules}
+                          or e["id"] == "SHOWER_WINDOW"]
                 if allow_living:
                     if not supported or private_route(plan):
                         continue
@@ -422,6 +430,16 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
                 default["message"] = str(exc)
     report["corrections"] = min(len(failed), max(0, report["attempts"]-1))
     if not plans:
+        if any(r["budget_exhausted"] for r in rejected):
+            return reject([issue("BUDGET", tr("Limite de calcul atteinte.", "Work budget exhausted."),
+                                 tr("Relancer la recherche.", "Run the search again."))])
+        if supported and not failed and work["interrupted"] and not work["solved"]:
+            refusal = reject([issue("BUDGET",
+                tr("Recherche spatiale interrompue. Faisabilité indéterminée.",
+                   "Spatial search interrupted. Feasibility unknown."),
+                tr("Revoir le budget de recherche.", "Review the search budget."))])
+            report["coordination"].update(solver=work, budget_exhausted=True)
+            return refusal
         if not failed and supported:
             default["message"],default["suggestion"] = rejection(rows,size,lang)
             if lateral:
@@ -440,11 +458,13 @@ def evaluate(text, rooms, envelope, lang="fr", *, balanced=False, _suggest=True,
         if failed:
             return reject(min(failed, key=len))
         return layout_refusal([default])
-    plans = plan_diversity.select(plans, balanced, apartment=supported)
+    plans, report["coordination"] = coordinator.selection(plans, balanced, supported, rejected, lang)
+    report["coordination"]["solver"] = work
+    report["auto_corrections"] = report["coordination"]["auto_corrections"]
     report.update(feasible=True, requirements=plans[0]["requirements"],
                   via_living=allow_living, token=digest([text, lang, rows, env, balanced, allow_living, plans]))
     for p in plans:
-        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics")}
+        summary = {k: p[k] for k in ("id", "score", "area", "issues", "reasons", "requirements", "metrics", "coordination")}
         summary["cells"] = [{k: c[k] for k in ("number", "group", "name", "area", "requested")} for c in p["cells"]]
         report["variants"].append(summary)
     if supported:

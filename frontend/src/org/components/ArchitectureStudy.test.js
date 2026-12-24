@@ -555,3 +555,135 @@ test("a reopened sketch keeps replies for the next turn and never reuses a previ
   expect(api.post).toHaveBeenLastCalledWith(base+"/feasibility",{...form,text:next,rooms:rows,partition:.12});
   expect(find("design-confirm").checked).toBe(false);
 });
+
+const ticket = {
+  issue_id:"SMK-C001", category:"door_collision", severity:"CRITICAL", owner:"openings_agent",
+  location:"WC", conflict_with:"WC_USAGE_ZONE", description:"Débattement dans la zone d’usage",
+  proposed_action:"Étudier une porte pliante", attempt:2, status:"RESOLVED", resolution:"Porte pliante installée",
+};
+const fixes = {
+  version:1, outcome:"REPAIRED", checked:true, attempts:2, rollbacks:1, tickets:[ticket],
+  events:[
+    {action:"ROLLBACK",attempt:1,reason:"REGRESSION",detail:"Premier essai annulé."},
+    {action:"ADMISSIBLE",attempt:2,detail:"Porte pliante."},
+    {action:"COMMIT",attempt:2,accepted_attempt:2,detail:"Porte pliante."},
+  ],
+};
+
+test("coordination follows the selected option, distinguishes search findings and clears on edit", async()=>{
+  await analyse();
+  const review = {...ticket, issue_id:"SMK-C002", status:"HUMAN_REVIEW_REQUIRED", severity:"MEDIUM",
+    description:"Intimité à vérifier", proposed_action:"Revoir la vue sur la douche"};
+  const note = {...review, issue_id:"SMK-C003", severity:"INFORMATION", description:"Orientation conservée"};
+  const discarded = {...ticket, issue_id:"SMK-C004", status:"RECHECK_FAILED", description:"Essai écarté"};
+  await check({...report, coordination:{tickets:[discarded], summary:"Accès rejeté."}, variants:[
+    {...variant, coordination:fixes},
+    {...variant, id:"second", coordination:{...fixes, outcome:"REVIEW_REQUIRED", tickets:[review,note], events:[]}},
+  ]});
+  const panel = find("design-coordination");
+  expect(panel.open).toBe(false);
+  await click("design-coordination-open");
+  expect(panel.open).toBe(true);
+  expect(find("design-coordination-summary").textContent).toContain("Corrigés · 1");
+  expect(find("design-coordination-summary").textContent).not.toContain("Informations");
+  expect(find("design-coordination-outcome").textContent).toContain("revérifiée");
+  expect(find("design-coordination-ticket").textContent).toContain("Porte pliante installée");
+  expect(find("design-coordination-ticket").textContent).toContain("Ouvertures");
+  expect(find("design-coordination-ticket").textContent).not.toContain("Étudier une porte");
+  expect(find("design-search-ticket").textContent).toContain("Essai écarté");
+  expect(panel.textContent).toContain("Retours en arrière · 1");
+  expect(panel.textContent).toContain("Premier essai annulé");
+  expect(panel.textContent).toContain("Essai 1 · Retour en arrière · Nouveau conflit");
+  expect(panel.textContent).toContain("Essai 2 · Solution admissible");
+  expect(panel.textContent).toContain("Essai 2 · Solution retenue");
+  await click("design-confirm");
+  expect(find("design-draw").disabled).toBe(false);
+  await click("design-variant-1");
+  expect(find("design-confirm").checked).toBe(false);
+  expect(find("design-coordination-open").textContent).toContain("Variante 2");
+  expect(find("design-coordination-summary").textContent).toContain("Conflits détectés · 1");
+  expect(find("design-coordination-summary").textContent).toContain("Corrigés · 0");
+  expect(find("design-coordination-summary").textContent).toContain("À examiner · 1");
+  expect(find("design-coordination-summary").textContent).toContain("Informations · 1");
+  expect(panel.textContent).toContain("Revoir la vue sur la douche");
+  expect(panel.textContent).not.toContain("Porte pliante installée");
+  expect(panel.textContent).not.toContain("Premier essai annulé");
+  await setField("design-depth","5,1");
+  expect(find("design-coordination")).toBeNull();
+  expect(api.post).toHaveBeenCalledTimes(2);
+});
+
+test("the decision log identifies the selected option even when later attempts failed", async()=>{
+  await analyse("en");
+  const info = {...ticket, issue_id:"SMK-C002", severity:"INFORMATION", status:"HUMAN_REVIEW_REQUIRED"};
+  const coordination = {...fixes, tickets:[{...ticket,attempt:1},info], events:[
+    {action:"ADMISSIBLE",attempt:1,detail:"Folding door."},
+    {action:"ROLLBACK",attempt:2,reason:"DEAD_END",detail:"Sliding door."},
+    {action:"COMMIT",attempt:2,accepted_attempt:1,detail:"Folding door."},
+  ]};
+  await check({...report,variants:[{...variant,coordination}]});
+  expect(find("design-coordination-summary").textContent).toContain("Information · 1");
+  expect(find("design-coordination-summary").textContent).toContain("To review · 0");
+  const log = find("design-coordination").textContent;
+  expect(log).toContain("Attempt 1 · Feasible option");
+  expect(log).toContain("Attempt 2 · Rollback · No continuation found");
+  expect(log).toContain("Attempt 1 · Selected option");
+  expect(log).not.toContain("Attempt 2 · Selected option");
+});
+
+test("unresolved critical tickets block their own option and cannot slip through a preview", async()=>{
+  await analyse();
+  const pending = {...fixes, checked:false, tickets:[{...ticket,status:"HOLD"}]};
+  await check({...report,variants:[{...variant,coordination:pending},{...variant,id:"other",coordination:fixes}]});
+  expect(find("design-confirm")).toBeNull();
+  expect(find("design-draw").disabled).toBe(true);
+  expect(find("design-coordination").textContent).toContain("Conflit critique non résolu");
+  expect(find("design-coordination-outcome")).toBeNull();
+  await click("design-variant-1");
+  await click("design-confirm");
+  api.post.mockResolvedValueOnce({data:{...plan,coordination:pending}});
+  await click("design-draw");
+  expect(find("design-plan")).toBeNull();
+  expect(find("design-confirm")).toBeNull();
+  expect(find("design-draw").disabled).toBe(true);
+});
+
+test("a refusal distinguishes model limits and compute exhaustion from impossibility", async()=>{
+  await analyse("en");
+  for (const [outcome, phrase] of [
+    ["MODEL_LIMIT","Layout model limitation"], ["BUDGET_EXHAUSTED","Computation limit reached"],
+    ["SEARCH_EXHAUSTED","No solution among the layouts explored"], ["INFEASIBLE","Incompatible constraints"],
+    ["UNSUPPORTED","Unsupported configuration"],
+  ]) {
+    await check({feasible:false, variants:[], issues:[], coordination:{outcome, checked:false,
+      tickets:[{...ticket,status:"HOLD",description:"Layout unavailable."}],
+      summary:"Review the partition allowance."}});
+    expect(find("design-coordination-open").textContent).toContain("Analysis and automatic corrections");
+    expect(find("design-coordination-outcome").textContent).toBe(phrase);
+    expect(find("design-coordination").textContent).toContain("Review the partition allowance.");
+    expect(find("design-coordination-search")).toBeNull();
+    expect(find("design-confirm")).toBeNull();
+    expect(find("design-draw").disabled).toBe(true);
+  }
+});
+
+test("no fabricated checks on legacy plans or empty search reports", async()=>{
+  await analyse();
+  await check();
+  expect(find("design-coordination")).toBeNull();
+  await check({...report,coordination:{tickets:[],summary:""},variants:[{...variant,coordination:fixes}]});
+  expect(find("design-coordination-search")).toBeNull();
+  expect(find("design-coordination-summary").textContent).toContain("Corrigés · 1");
+});
+
+test("an archived plan can display its historical coordination without triggering a new run", async()=>{
+  api.get.mockResolvedValueOnce({data:{items:[{id:"saved",created:"2026-12-24",area:29.95,count:4}]}});
+  await mount();
+  for (let i=0;i<20&&!find("design-history");i++)
+    await act(async () => { await new Promise(r=>setTimeout(r,10)); });
+  api.get.mockResolvedValueOnce({data:{study:approved,plan:{...plan,coordination:fixes}}});
+  await setField("design-history","saved");
+  expect(find("design-coordination-ticket").textContent).toContain("Porte pliante installée");
+  expect(find("design-confirm")).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});
