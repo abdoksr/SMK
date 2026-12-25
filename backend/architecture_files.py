@@ -226,13 +226,22 @@ def _sheet(sheet, plan, lang):
     label(275, 280, caption, 9, BOLD, GOLD, "right")
     label(275, 271, f"1/{scale}    ·    A3    ·    mm" if isinstance(sheet, _Vector)
           else tr("Aperçu    ·    mm", "Preview    ·    mm"), 11, BOLD, INK, "right")
-    label(294, 282, "N", 10, BOLD, WINE, "center")
-    sheet.path([(294, 278), (291, 267), (294, 270), (297, 267)], WINE, .28, WHITE)
-    sheet.path([(294, 278), (291, 267), (294, 270)], WINE, .28, WINE)
+    guide = plan.get("_guide", {})
+    if not guide.get("street"):
+        label(294, 282, "N", 10, BOLD, WINE, "center")
+        sheet.path([(294, 278), (291, 267), (294, 270), (297, 267)], WINE, .28, WHITE)
+        sheet.path([(294, 278), (291, 267), (294, 270)], WINE, .28, WINE)
+    else:
+        label(158, 145-h/(2*scale)-6, guide["street"], 9, BOLD, GREEN, "center")
     label(317, 281, tr("AVEC PATIO", "WITH PATIO") if plan.get("courtyard") else tr("SURFACE UTILE", "NET AREA"), 9.5, BOLD, GOLD)
     label(405, 271, _area(plan.get("usable_area", plan["area"]), lang)+" m²", 25, TITLE, WINE, "right")
     rule(15, 405, 260, WINE, .4)
 
+    court = guide.get("court")
+    if court:
+        sheet.path([pos(*p) for p in court["outline"]], GREEN, .16, "#F1F6F1")
+        for x, y, value in court["lines"]:
+            label(*pos(x, y), value, 9, BOLD, GREEN, "center", limit=court["width"]/scale)
     for cell in plan["cells"]:
         shade = FILL.get(cell["role"], FILL.get(cell.get("group"), PALE))
         sheet.path([pos(*p) for p in cell["polygon"]], None, fill=shade)
@@ -327,7 +336,7 @@ def _sheet(sheet, plan, lang):
     y = 227-row*per_column
     rule(311, 405, y+4, WINE)
     if plan.get("level"):
-        label(311, y-2, tr("Avec escalier", "With stairs"), 10, BOLD)
+        label(311, y-2, guide.get("total_label", tr("Avec escalier", "With stairs")), 10, BOLD)
     else:
         label(311, y-2, tr("Total avec patio", "With patio") if plan.get("courtyard") else tr("Total utile", "Net total"), 10, BOLD)
     label(386, y-2, "—" if any(c.get("automatic") for c in cells) else _area(plan["requested_area"], lang), 10, BOLD, INK, "right")
@@ -350,6 +359,7 @@ def _sheet(sheet, plan, lang):
     if clear:
         details.append(tr(f"Passage libre minimal dessiné de {clear:g} mm.", f"Minimum drawn door clearance of {clear:g} mm."))
     details.extend(cad.fitting_notes(plan, lang))
+    details.extend(guide.get("notes", ()))
     step = min(7, (y-43)/len(details))
     for detail in details:
         y -= step

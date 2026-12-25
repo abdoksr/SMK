@@ -29,6 +29,7 @@ from config import COMPANY_NAME, COMPANY_SUBTITLE
 from org_routes import org_router, init_org
 from studio_ops import router as studio_router
 import space_program
+import guide_routes
 import archicad_bridge
 import studio_readiness
 import vault_copy
@@ -44,6 +45,7 @@ app.include_router(analytics_router)  # /api/dashboard, /api/tresorerie, ...
 app.include_router(org_router)       # /api/org/*
 app.include_router(studio_router)
 app.include_router(space_program.router)
+app.include_router(guide_routes.router)
 app.include_router(archicad_bridge.router)
 app.include_router(studio_readiness.router)
 app.include_router(vault_copy.router)

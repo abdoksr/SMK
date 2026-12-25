@@ -1,0 +1,194 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { LangProvider } from "@/org/context/LangContext";
+import api from "@/org/lib/api";
+import DesignStudy from "./DesignStudy";
+import { downloadLocal } from "./studyFiles";
+
+jest.mock("@/org/context/AuthContext",()=>({useAuth:()=>({user:{role:"direction"}})}));
+jest.mock("@/org/lib/api",()=>({__esModule:true,default:{get:jest.fn(),post:jest.fn()}}));
+jest.mock("./studyFiles",()=>({...jest.requireActual("./studyFiles"),downloadLocal:jest.fn()}));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const url = "/projects/p/design/guide/";
+const text = "Fais un plan d'un logement R+2 avec cour dans le coin gauche au fonds 3/4. Dimension terrain :8*10 M";
+const question = {key:"court",prompt:"Quelle cour ?",hint:"Largeur × profondeur",options:[{label:"3 × 4 m",value:"3x4"}]};
+const start = {summary:["R+2","Terrain de 8 × 10 m"],question,ready:false};
+const floors = ["RDC","R+1","R+2"].map(label=>({label,rooms:[{name:"Chambre",area:12}]}));
+const choice = [{...floors[0],rooms:[{name:"Séjour",area:20}]},...floors.slice(1)];
+const ready = {ready:true,token:"signature",floors,alternatives:2,choices:[
+  {label:"A",floors},{label:"B",floors:choice},
+]};
+const preview = list=>({floors:list.map(f=>({...f,svg:'<svg xmlns="http://www.w3.org/2000/svg"><text>'+f.label+'</text></svg>'}))});
+const pdf = new File(["%PDF-1.5"],"synthetic.PDF",{type:"application/pdf"});
+const documentData = {document:{signed:"document-memory-only"},lots:10,pages:2,warnings:["Check setbacks"]};
+const rules = [{label:"Height",value:"9 m",page:2,source:"<em>9 m</em>",status:"review"}];
+
+let host, root, client;
+const find = id=>host.querySelector('[data-testid="'+id+'"]');
+const click = id=>act(async()=>find(id).click());
+const response = data=>api.post.mockResolvedValueOnce({data});
+const latest = ()=>api.post.mock.calls.at(-1);
+const field = (id,value)=>act(async()=>{
+  const el = find(id);
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,value);
+  el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));
+});
+const attach = file=>act(async()=>{
+  const el = find("guide-file");
+  Object.defineProperty(el,"files",{value:[file],configurable:true});
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+});
+const mount = async(lang="fr")=>{
+  localStorage.setItem("smk_lang",lang);
+  await act(async()=>root.render(
+    <QueryClientProvider client={client}><LangProvider><DesignStudy id="p"/></LangProvider></QueryClientProvider>
+  ));
+};
+beforeEach(()=>{
+  jest.resetAllMocks();
+  api.get.mockResolvedValue({data:{items:[]}});
+  client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  URL.createObjectURL = jest.fn(()=>"blob:local-test");
+  URL.revokeObjectURL = jest.fn();
+});
+afterEach(async()=>{
+  await act(async()=>root.unmount());
+  client.clear();host.remove();localStorage.clear();
+  delete URL.createObjectURL; delete URL.revokeObjectURL;
+});
+
+test("one sentence leads to one question. Options, variants, explicit review and exports stay linked",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(start); await click("guide-start");
+  const base = {text,lang:"fr",balanced:true,document:null,answers:[]};
+  expect(latest()).toEqual([url+"review",base,{timeout:180000}]);
+  expect(find("guide-question").textContent).toBe(question.prompt);
+  expect(find("guide-draw")).toBeNull();
+  response(ready); await click("guide-option-0");
+  const answered = {...base,answers:[{key:"court",value:"3x4"}]};
+  expect(latest()[1]).toEqual(answered);
+  expect(find("guide-question")).toBeNull();
+  await click("guide-draw");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  await click("guide-confirm");
+  await click("guide-choice-1");
+  expect(find("guide-floors").textContent).toContain("Séjour");
+  expect(find("guide-confirm").checked).toBe(false);
+  await click("guide-confirm");
+  response(preview(choice)); await click("guide-draw");
+  const approved = {...answered,token:ready.token,confirmed:true,index:1};
+  expect(latest()).toEqual([url+"preview",approved,{timeout:180000}]);
+  expect(find("guide-preview").querySelector("svg text")).toBeNull();
+  expect(find("guide-preview").querySelector("img").src).toBe("blob:local-test");
+  await click("guide-zoom");
+  expect(find("guide-zoom").getAttribute("aria-pressed")).toBe("true");
+  await field("guide-floor","2");
+  expect(find("guide-zoom").getAttribute("aria-pressed")).toBe("false");
+  for (const ext of ["dxf","pdf"]) {
+    const blob = new Blob(["example"]);
+    response(blob); await click("guide-"+ext);
+    expect(latest()).toEqual([url+"export/"+ext,{...approved,floor:2},{timeout:180000,responseType:"blob"}]);
+    expect(downloadLocal).toHaveBeenLastCalledWith(blob,"SMK-V2-R+2."+ext);
+  }
+  response(ready); await field("guide-mode","standard");
+  expect(latest()[1]).toEqual({...answered,balanced:false});
+  expect(find("guide-confirm").checked).toBe(false);
+  expect(find("guide-preview")).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-test");
+});
+
+test("document-first flow reads PDF once, retains failed free text and never persists a signed document",async()=>{
+  await mount("en");
+  expect(find("guide-start").disabled).toBe(true);
+  await attach(new File(["bad"],"not-a-pdf.txt"));
+  expect(find("guide-error").textContent).toContain("8 MiB");
+  await attach(pdf);
+  await field("guide-mode","standard");
+  expect(api.post).not.toHaveBeenCalled();
+  response(documentData); response({...start,rules}); await click("guide-start");
+  expect(api.post.mock.calls[0]).toEqual([url+"document",pdf,{timeout:180000,headers:{"Content-Type":"application/pdf"}}]);
+  const base = {text:"",lang:"en",balanced:false,answers:[],document:documentData.document};
+  expect(latest()[1]).toEqual(base);
+  expect(find("guide-sources").textContent).toContain("p. 2");
+  expect(find("guide-sources").querySelector("em")).toBeNull();
+  expect(find("guide-document").textContent).toContain("10 lots");
+  expect(find("guide-warnings").textContent).toContain("Check setbacks");
+  await field("guide-reply","3 m by 4 m");
+  api.post.mockRejectedValueOnce({response:{data:{detail:"Please retry."}}});
+  await click("guide-send");
+  expect(find("guide-error").textContent).toBe("Please retry.");
+  expect(find("guide-reply").value).toBe("3 m by 4 m");
+  response(ready); await click("guide-send");
+  expect(latest()[1]).toEqual({...base,answers:[{key:question.key,value:"3 m by 4 m"}]});
+  expect(find("guide-confirm").parentElement.textContent).toContain("provisional");
+  response(start); await click("guide-back");
+  expect(latest()[1]).toEqual(base);
+  expect(find("guide-reply").value).toBe("3 m by 4 m");
+  expect(api.post.mock.calls.filter(([p])=>p===url+"document")).toHaveLength(1);
+  expect(JSON.stringify([localStorage,sessionStorage])).not.toContain("document-memory-only");
+  await click("guide-edit");
+  await click("guide-remove");
+  expect(find("guide-start").disabled).toBe(true);
+});
+
+test.each([{token:null},{ready:false},{rules:[{...rules[0],status:"blocked"}]},{question}])(
+  "unapproved or contradictory report cannot enable an export, manual mode preserves text %p",async patch=>{
+    await mount();
+    await field("design-text",text);
+    response({...ready,...patch}); await click("guide-start");
+    expect(find("guide-confirm")).toBeNull();
+    expect(find("guide-pdf")).toBeNull();
+    await click("guide-manual");
+    expect(find("design-text").value).toBe(text);
+    expect(find("design-analyse").disabled).toBe(false);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  }
+);
+
+test("a different preview is rejected before display and export",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(ready); await click("guide-start");
+  await click("guide-confirm");
+  response(preview(choice)); await click("guide-draw");
+  expect(find("guide-error").textContent).toContain("diffère");
+  expect(find("guide-preview")).toBeNull();
+  expect(find("guide-confirm").checked).toBe(false);
+});
+
+test("a repeated lot can be inspected in a PNG from the chosen file before answering",async()=>{
+  await mount();
+  const box = [.1,.22,.9,.3];
+  await attach(pdf);
+  response(documentData); response({...start,question:{...question,key:"line"},
+    excerpts:[{label:"Lot 12",page:2,box},{label:"Lot 12",page:3,box}]});
+  await click("guide-start");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  response(new Blob(["example"],{type:"image/png"})); await click("guide-excerpt-1");
+  expect(latest()).toEqual([url+"excerpt",pdf,{params:{page:3,box:box.join(",")},
+    timeout:180000,responseType:"blob",headers:{"Content-Type":"application/pdf"}}]);
+  expect(find("guide-excerpt-image").src).toBe("blob:local-test");
+  response(start); await click("guide-option-0");
+  expect(find("guide-excerpt-image")).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-test");
+});
+
+test("expired consent discards the preview and allows re-reading the selected document",async()=>{
+  await mount();
+  await attach(pdf);
+  response(documentData); response(ready); await click("guide-start");
+  await click("guide-confirm");
+  response(preview(floors)); await click("guide-draw");
+  api.post.mockRejectedValueOnce({response:{status:409,data:{detail:"Expiré"}}});
+  await click("guide-pdf");
+  expect(find("guide-preview")).toBeNull();
+  expect(find("guide-error").textContent).toBe("Expiré");
+  response(documentData); response(ready); await click("guide-start");
+  expect(api.post.mock.calls.filter(([p])=>p===url+"document")).toHaveLength(2);
+  expect(find("guide-confirm").checked).toBe(false);
+});

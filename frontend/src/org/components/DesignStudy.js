@@ -13,6 +13,7 @@ import PlanCoordination from "./PlanCoordination";
 import { Tradeoffs } from "./RevisionAreas";
 import { planExamples } from "./planExamples";
 import PlanDialogue, { BriefHistory } from "./PlanDialogue";
+import PlanGuide from "./PlanGuide";
 import ZoneDiagram, { families } from "./ZoneDiagram";
 import ArchitectureStudy, { dimensions, Issues, LivingException, livingOffer, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
@@ -58,6 +59,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const tr = (a,b) => fr ? a : b;
   const path = "/projects/" + id + "/design";
   const [mode, switchMode] = useState("study");
+  const [guided, setGuided] = useState(false);
   const [floorPlan, displayFloor] = useState(null);
   const [snapshot,loadSnapshot]=useState({});
   const [levelText, setLevelText] = useState("");
@@ -79,7 +81,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [exportConsent, confirmExport] = useState(null);
   const revision = plan?.revision;
   const savedExport = !!saved?.opened && exportConsent===lang;
-  useEffect(() => { display(null); confirmExport(null); assess(null); }, [lang,id]);
+  useEffect(() => { display(null); confirmExport(null); assess(null); setGuided(false); }, [lang,id]);
   function clearSaved() {
     record(null); edit(false); display(null); confirmExport(null);
   }
@@ -261,6 +263,7 @@ export default function DesignStudy({ id, tasks = [] }) {
         return;
       }
       selectMode("study");
+      setGuided(false);
       clearSaved();
       const form = { ...initial, ...data.study };
       delete form.accepted_area;
@@ -376,6 +379,13 @@ export default function DesignStudy({ id, tasks = [] }) {
           ].join(", ") || tr("Aucun","None")}
         </p>
       </section> : <>
+      <PlanGuide key={path+lang} {...{path,lang,text,busy,run,guided}} changeText={value=>update({text:value})}
+        toggle={next=>{setGuided(next);if(next) mark(true);}}
+        reset={()=>update({...initial,studio:undefined,engine:undefined})}>
+        <GhostBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
+          {tr("Analyser le programme", "Analyse brief")}</GhostBtn>
+      </PlanGuide>
+      <div hidden={guided} className="min-w-0 space-y-4 border-t pt-4" style={border}>
       <p style={muted}>{tr("Décrivez les pièces et leurs surfaces par niveau. SMK classe les espaces sur le serveur du studio, sans service d’IA externe. Pour un appartement, ajoutez « Table à manger de 6 places » aux contraintes si vous souhaitez six places au lieu de quatre.",
         "Describe one level at a time, including room areas. The studio server classifies spaces without external AI services. For an apartment, add “Dining table for 6” to the constraints for six seats instead of four.")}</p>
       <div className="flex flex-wrap items-center gap-3">
@@ -395,12 +405,6 @@ export default function DesignStudy({ id, tasks = [] }) {
           {tasks.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
         </select>}
       </div>
-      <label className="block space-y-1"><span>{tr("Programme ou consigne", "Brief or instructions")}</span>
-        <textarea className={box} style={field} maxLength={4000} rows={3} placeholder={example} data-testid="design-text"
-          value={text} onChange={e => update({text:e.target.value})} /></label>
-      {text.length>4000 && <p role="alert">{tr("Limitez le texte à 4 000 caractères.", "Please keep the text within 4,000 characters.")}</p>}
-      <PrimaryBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
-        {tr("Analyser le programme", "Analyse brief")}</PrimaryBtn>
       {(/\b(?:r\s*\+\s*[12]|rdc|ground floor|floor [12])\b/i.test(text) || analysis?.program?.levels>1) &&
         <div className="flex flex-wrap items-center gap-2">
           <GhostBtn testId="design-to-levels" onClick={()=>{
@@ -492,8 +496,9 @@ export default function DesignStudy({ id, tasks = [] }) {
           {studio ? tr("Tracer l’esquisse 2D", "Draw 2D sketch") : tr("Tracer le schéma 2D", "Draw 2D diagram")}</PrimaryBtn>
         </>}
       </>}
+      </div>
       </>}
-      {plan && <>
+      {plan && !guided && <>
         {architecture && !current && !editing && !revision && <PlanCoordination data={plan.coordination} fr={fr}/>}
         {plan.via_living && !current && <LivingException fr={fr}/>}
         {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
@@ -533,7 +538,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
       <p role="status" data-testid="design-status">{busy ? tr("Traitement en cours…", "Working…") : notice}</p>
     </fieldset>
-    <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" ? null :
+    <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" || guided ? null :
       displayed?.lang===lang ? displayed.plan : plan} />
   </div>;
 }

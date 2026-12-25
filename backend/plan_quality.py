@@ -305,7 +305,13 @@ def _check(plan, report, lang):
             throat = _channel(bounds, horizontal, clear, outside)
             throats.append(throat)
             if outside:
-                entrances.append(throat.difference(outer))
+                # A door to the recessed court is not a second street
+                # entrance. Keep the checks on support, swing and clear width.
+                court = plan.get("court_mm") if plan.get("extended") == "stepped_levels" else None
+                if not (court and kind == "door" and op.get("court_access") is True
+                        and horizontal and court[0] <= x < r <= court[2] and t == court[1]
+                        and t < height and outer.disjoint(box(x, t+1, r, t+PASSAGE))):
+                    entrances.append(throat.difference(outer))
         if kind == "door" and (not op.get("sliding") or op.get("swing")):
             swing = shape(op.get("swing", []), label)
             if swing is not None:
@@ -364,7 +370,8 @@ def _check(plan, report, lang):
                        "Move the shower away from the opening.", warning=gap > EPS)
 
     level = plan.get("level")
-    if level and level["index"] in (1, 2):
+    if level and (level["index"] in (1, 2) or
+                  (level["index"] == 3 and plan.get("extended") == "stepped_levels")):
         # Above grade the checked stair, never a fictitious street door, is the origin.
         stairs = level["stairs"]
         matches = [c["number"] for c in plan["cells"] if c["role"] == "stairs"]

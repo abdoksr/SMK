@@ -18,3 +18,4 @@ Pillow>=12.2.0
 lxml>=6.0.2
 ortools==9.14.6206
 shapely==2.1.2
+pypdfium2==5.16.0

@@ -1,0 +1,405 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
+import api from "@/org/lib/api";
+import { GhostBtn, PrimaryBtn } from "./kit";
+import { formatArea } from "./StudioPlan";
+import { downloadLocal } from "./studyFiles";
+
+const muted = { color:"var(--ink-muted)" };
+const border = { borderColor:"var(--org-border)" };
+const field = { ...border, color:"var(--ink)", background:"var(--surface)" };
+const accent = { borderColor:"var(--org-accent)" };
+const input = "block w-full min-w-0 rounded-lg border px-3 py-2 text-sm";
+const timeout = 180000;
+const maxBytes = 8 * 1024 * 1024;
+
+function Findings({ warnings, rules, tr }) {
+  const status = {
+    ok:tr("Pris en compte","Applied"), review:tr("À vérifier","Check"),
+    unknown:tr("À préciser","Unknown"), blocked:tr("Bloquant","Blocked"),
+  };
+  return <>
+    {!!warnings.length && <div className="space-y-1 border-l-2 pl-3" style={accent} data-testid="guide-warnings">
+      <strong>{tr("Points à vérifier","Check before use")}</strong>
+      <p>{warnings[0]}</p>
+      {warnings.length>1 && <details>
+        <summary className="cursor-pointer">{tr("Autres points","More checks")} ({warnings.length-1})</summary>
+        <ul className="ml-4 list-disc">{warnings.slice(1).map((w,i)=><li key={i}>{w}</li>)}</ul>
+      </details>}
+    </div>}
+    {!!rules.length && <details className="rounded-lg border p-3" style={border} data-testid="guide-sources">
+      <summary className="cursor-pointer font-medium">
+        {tr("Règles et sources","Rules and sources")} ({rules.length})
+        {rules.some(r=>r.status!=="ok") && <span style={muted}> · {tr("À relire","Review needed")}</span>}
+      </summary>
+      <ul className="mt-2 space-y-2">
+        {rules.map((r,i)=><li key={i} className="border-t pt-2" style={border}>
+          <div className="flex flex-wrap justify-between gap-1">
+            <span><strong>{r.label}</strong>{r.value!=null && " · "+r.value}</span>
+            <span style={r.status==="blocked" ? {color:"var(--danger)"} : muted}>{status[r.status] || status.review}</span>
+          </div>
+          {(!!r.page || r.source) && <p className="mt-1 text-xs" style={muted}>
+            {!!r.page && <strong>p. {r.page} </strong>}{r.source}
+          </p>}
+        </li>)}
+      </ul>
+    </details>}
+  </>;
+}
+
+// SVG is an image, never HTML inserted into the application's DOM.
+function Drawing({ svg, label, tr }) {
+  const image = useRef(null);
+  const [zoomed,zoom] = useState(false);
+  useEffect(()=>{
+    const url = URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
+    image.current.src = url;
+    return ()=>URL.revokeObjectURL(url);
+  },[svg]);
+  return <>
+    <div className="overflow-auto rounded-lg border bg-white" style={{...border,maxHeight:zoomed ? "75vh" : undefined}}>
+      <img ref={image} className={zoomed ? "w-[1600px] max-w-none" : "w-full"} alt={label}/>
+    </div>
+    <button type="button" className="text-xs underline underline-offset-4" data-testid="guide-zoom"
+      aria-pressed={zoomed} onClick={()=>zoom(!zoomed)}>
+      {zoomed ? tr("Afficher la planche entière","Fit sheet") : tr("Agrandir pour lire les cotes","Enlarge to read dimensions")}
+    </button>
+  </>;
+}
+
+// Fetch only the requested crop from the selected PDF. The server never
+// supplies a URL to follow and the crop is discarded on the next answer.
+function Excerpts({ items, file, endpoint, tr, perform }) {
+  const [crop,setCrop] = useState(null);
+  const image = useRef(null);
+  useEffect(()=>{
+    if (!crop) return;
+    const url = URL.createObjectURL(crop.data);
+    image.current.src = url;
+    return ()=>URL.revokeObjectURL(url);
+  },[crop]);
+  function open(item,index) {
+    if (crop?.index===index) { setCrop(null); return; }
+    setCrop(null);
+    perform(tr("Lecture de l’extrait…","Reading the excerpt…"),async ()=>{
+      const {data} = await api.post(endpoint+"excerpt",file,{
+        params:{page:item.page,box:item.box.join(",")},timeout,responseType:"blob",headers:{"Content-Type":"application/pdf"},
+      });
+      if (!data?.size || data.type!=="image/png") throw new Error("Invalid excerpt");
+      setCrop({index,data,label:item.label});
+    });
+  }
+  return <div className="min-w-0 space-y-2">
+    <p className="text-xs" style={muted}>{tr("Vérifiez la ligne dans votre PDF.",
+      "Check the row in your PDF.")}</p>
+    <div className="flex flex-wrap gap-2">
+      {items.map((item,i)=><GhostBtn key={i} testId={"guide-excerpt-"+i} onClick={()=>open(item,i)}>
+        {crop?.index===i ? tr("Masquer","Hide") : tr("Voir","View")} · {item.label} · p. {item.page}
+      </GhostBtn>)}
+    </div>
+    {crop && <div className="overflow-x-auto rounded-lg border" style={border}>
+      <img ref={image} className="mx-auto w-full max-w-[680px]" alt={crop.label} data-testid="guide-excerpt-image"/>
+    </div>}
+  </div>;
+}
+
+function FloorSummary({ floors, fr }) {
+  return <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]" data-testid="guide-floors">
+    {floors.map((f,i)=><div key={i} className="min-w-0 rounded-lg border p-3" style={border}>
+      <h4 className="mb-1 font-semibold">{f.label}</h4>
+      <dl className="space-y-1 text-xs">
+        {f.rooms.map((room,j)=><div key={j} className="flex justify-between gap-2">
+          <dt>{room.name}</dt>
+          <dd className="whitespace-nowrap tabular-nums">{room.area!=null ? formatArea(room.area,fr)+" m²" : "—"}</dd>
+        </div>)}
+      </dl>
+    </div>)}
+  </div>;
+}
+
+function matchesChoice(data, choice) {
+  const expected = choice?.floors;
+  return !!expected?.length && data?.floors?.length===expected.length && data.floors.every((f,i)=>{
+    const source = expected[i];
+    return f.label===source.label && typeof f.svg==="string" && /<svg[\s>]/i.test(f.svg)
+      && !!source.rooms?.length && f.rooms?.length===source.rooms.length
+      && source.rooms.every((r,j)=>r.name===f.rooms[j]?.name && r.area===f.rooms[j]?.area);
+  });
+}
+
+// The signed document, answers and review token live only for this project
+// and language. Selecting a PDF never uploads it without a user action.
+export default function PlanGuide({path,lang,text,changeText,run,busy,guided,toggle,reset,children}) {
+  const fr = lang==="fr";
+  const tr = (a,b)=>fr ? a : b;
+  const [file,attach] = useState(null);
+  const [reading,read] = useState(null);
+  const [history,remember] = useState([]);
+  const [report,setReport] = useState(null);
+  const [reply,write] = useState("");
+  const [balanced,setBalanced] = useState(true);
+  const [index,pick] = useState(0);
+  const [consent,approve] = useState(false);
+  const [preview,show] = useState(null);
+  const [floor,selectFloor] = useState(0);
+  const [pending,wait] = useState("");
+  const [revision,setRevision] = useState(0);
+  const [error,fail] = useState("");
+  const picker = useRef(null);
+  const current = useRef(null);
+  const endpoint = path+"/guide/";
+  const question = report?.question;
+  const rules = report?.rules ?? reading?.rules ?? [];
+  const warnings = [...new Set([...(report?.warnings ?? reading?.warnings ?? []),...(preview?.warnings || [])])];
+  const provisional = warnings.length>0 || rules.some(r=>r.status!=="ok");
+  const choices = report?.choices?.length ? report.choices : [{floors:report?.floors}];
+  const choice = choices[index];
+  const ready = report?.ready===true && !!report.token && !question && !rules.some(r=>r.status==="blocked")
+    && report.alternatives===choices.length && !!choice?.floors?.length;
+  const canStart = (!!text.trim() || !!file) && text.length<=4000;
+  const canReply = !!reply.trim() && reply.length<=500 && history.length<16;
+  const checkSource = ["kind","line"].includes(question?.key) || (!question && !ready);
+
+  function invalidate() {
+    show(null); selectFloor(0); approve(false); fail("");
+  }
+  function edit() {
+    invalidate(); remember([]); setReport(null); pick(0); write("");
+  }
+  useEffect(()=>{
+    if (!guided) {
+      attach(null); read(null); remember([]); setReport(null); write("");
+      pick(0); approve(false); show(null); selectFloor(0); fail("");
+    }
+  },[guided]);
+  useEffect(()=>{
+    if (report) current.current?.focus();
+  },[report]);
+  function chooseFile(next) {
+    if (!next) return;
+    if (!/\.pdf$/i.test(next.name) || !next.size || next.size>maxBytes) {
+      fail(tr("Choisissez un PDF non vide de 8 Mio maximum.","Choose a non-empty PDF up to 8 MiB."));
+      return;
+    }
+    toggle(true); edit(); read(null); attach(next);
+  }
+  function perform(message,task) {
+    run(async ()=>{
+      fail(""); wait(message);
+      try { await task(); }
+      catch (error) {
+        if (error.response?.status===409) { edit(); read(null); }
+        let data = error.response?.data;
+        if (data instanceof Blob && data.size<=65536) {
+          try { data = JSON.parse(await data.text()); } catch { data = null; }
+        }
+        fail(typeof data?.detail==="string" ? data.detail :
+          tr("Impossible de terminer. Votre saisie est conservée. Réessayez.",
+            "Could not finish. Your input is still here. Try again."));
+      } finally { wait(""); }
+    });
+  }
+  function payload(turns=history,mode=balanced,doc=reading) {
+    return {text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value}))};
+  }
+  function review(turns=[],mode=balanced,restore="") {
+    if (!canStart || busy) return;
+    toggle(true);
+    perform(tr("Analyse de la demande…","Reading the brief…"),async ()=>{
+      let doc = reading;
+      if (file && !doc) {
+        wait(tr("Lecture du PDF sur le serveur du studio…","Reading the PDF on the studio server…"));
+        const result = await api.post(endpoint+"document",file,{timeout,headers:{"Content-Type":"application/pdf"}});
+        if (!result.data?.document) throw new Error("Missing document");
+        doc = result.data; read(doc);
+        wait(tr("Vérification du programme…","Checking your brief…"));
+      }
+      const {data} = await api.post(endpoint+"review",payload(turns,mode,doc),{timeout});
+      invalidate(); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data);
+      setRevision(n=>n+1);
+    });
+  }
+  function answer(value,label) {
+    const message = String(value).trim();
+    if (!question || !message || message.length>500 || history.length>=16) return;
+    review([...history,{key:question.key,value:message,prompt:question.prompt,label}]);
+  }
+  function changeMode(next) {
+    if (next===balanced) return;
+    invalidate();
+    if (report) review(history,next,reply);
+    else setBalanced(next);
+  }
+  function approval() {
+    return {...payload(),token:report.token,confirmed:true,index};
+  }
+  function draw() {
+    if (!ready || !consent || busy) return;
+    perform(tr("Préparation de l’esquisse…","Preparing your sketch…"),async ()=>{
+      const {data} = await api.post(endpoint+"preview",approval(),{timeout});
+      if (!matchesChoice(data,choice)) {
+        invalidate();
+        fail(tr("L’aperçu diffère du programme confirmé. Vérifiez la demande avant de poursuivre.",
+          "The preview differs from the confirmed brief. Please review it before proceeding."));
+        return;
+      }
+      show(data); selectFloor(0);
+    });
+  }
+  function download(format) {
+    if (!ready || !consent || !preview?.floors?.[floor] || busy) return;
+    perform(tr("Préparation du fichier…","Preparing the file…"),async ()=>{
+      const {data} = await api.post(endpoint+"export/"+format,{...approval(),floor},{timeout,responseType:"blob"});
+      const label = preview.floors[floor].label.replace(/[^a-z0-9+-]+/gi,"-");
+      downloadLocal(data,"SMK-V"+(index+1)+"-"+label+"."+format);
+    });
+  }
+
+  return <section data-testid="plan-guide" className="min-w-0 space-y-3 break-words">
+    {!report ? <>
+      <label className="block space-y-2">
+        <span className="font-medium">{tr("Décrivez votre projet en une phrase","Describe your project in one sentence")}</span>
+        <textarea className={input} style={field} maxLength={4000} rows={3} data-testid="design-text"
+          placeholder={tr("Je voudrais un logement R+2 sur un terrain de 8 × 10 m avec une cour au fond à gauche.",
+            "I need a three-storey home on an 8 × 10 m lot with a courtyard at the back left.")}
+          value={text} onChange={e=>{changeText(e.target.value);fail("");}}/>
+      </label>
+      {text.length>4000 && <p role="alert">{tr("Limitez le texte à 4 000 caractères.","Please stay within 4,000 characters.")}</p>}
+      <p className="text-xs" style={muted}>{tr(
+        "SMK vous pose les questions manquantes une par une. Vous pouvez aussi commencer par un cahier des charges en PDF.",
+        "SMK asks for missing details one at a time. You can also start with a PDF brief.")}</p>
+      <input hidden type="file" ref={picker} data-testid="guide-file" accept="application/pdf,.pdf"
+        onChange={e=>{chooseFile(e.target.files?.[0]);e.target.value="";}}/>
+      {file && <div className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-1" style={border}>
+        <Paperclip size={15} className="shrink-0"/>
+        <span className="min-w-0 flex-1">{file.name}</span>
+        <button className="p-2" type="button" data-testid="guide-remove" aria-label={tr("Retirer le PDF","Remove PDF")}
+          onClick={()=>toggle(false)}><X size={16}/></button>
+      </div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <PrimaryBtn testId="guide-start" disabled={!canStart || busy} onClick={()=>review()}>
+          <ArrowUp size={16}/>{tr("Démarrer le dialogue","Start a conversation")}
+        </PrimaryBtn>
+        <GhostBtn testId="guide-attach" onClick={()=>picker.current?.click()}>
+          <Paperclip size={15}/>{file ? tr("Changer de PDF","Replace PDF") : tr("Joindre un PDF","Attach PDF")}
+        </GhostBtn>
+        {!guided && children}
+      </div>
+      <p className="text-xs" style={muted}>{tr(
+        "PDF de 8 Mio maximum. Lecture sur le serveur du studio au démarrage du dialogue, sans IA externe.",
+        "PDF up to 8 MiB. Read on the studio server when you start the conversation. No external AI.")}</p>
+    </> : <>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="font-semibold">{tr("Votre demande","Your brief")}</h3>
+          {text && <p className="max-h-28 overflow-y-auto whitespace-pre-wrap">{text}</p>}
+          {reading && <p className="text-xs" style={muted} data-testid="guide-document">
+            {file.name} · {reading.pages} p. · {reading.lots} {tr("lots repérés","lots identified")}
+          </p>}
+        </div>
+        <GhostBtn testId="guide-edit" onClick={edit}>{tr("Modifier la demande","Edit brief")}</GhostBtn>
+      </div>
+      {!!history.length && <details>
+        <summary className="cursor-pointer text-xs" style={muted}>{tr("Vos réponses","Your replies")} ({history.length})</summary>
+        <ol className="mt-2 space-y-2">{history.map((turn,i)=><li key={i}>
+          <p style={muted}>{turn.prompt}</p><p className="font-medium">{turn.label || turn.value}</p>
+        </li>)}</ol>
+      </details>}
+      {!!report.summary?.length && <div className="space-y-1">
+        <h3 className="font-semibold">{tr("Ce que SMK a compris","What SMK understood")}</h3>
+        <ul>{report.summary.map((s,i)=><li key={i}>{s}</li>)}</ul>
+      </div>}
+      <div ref={current} tabIndex={-1} className="scroll-mt-24 space-y-3 outline-none" aria-live="polite">
+        {file && checkSource && !!report.excerpts?.length && <Excerpts key={revision} items={report.excerpts}
+          {...{file,endpoint,tr,perform}}/>}
+        {question && <div className="space-y-2 border-l-2 pl-3" style={accent}>
+          <h3 className="font-semibold" data-testid="guide-question">{question.prompt}</h3>
+          {question.hint && <p className="text-xs" style={muted}>{question.hint}</p>}
+          {history.length>=16 ? <p role="alert">{tr("Limite de 16 réponses atteinte. Modifiez la demande.",
+            "You reached the 16-reply limit. Edit your brief.")}</p> : <>
+            {!!question.options?.length && <div className="flex flex-wrap gap-2">
+              {question.options.map((o,i)=><GhostBtn key={i} testId={"guide-option-"+i} onClick={()=>answer(o.value,o.label)}>
+                {o.label}
+              </GhostBtn>)}
+            </div>}
+            <div className="flex flex-wrap items-end gap-2">
+              <textarea data-testid="guide-reply" className={input+" flex-1 basis-52"} style={field} rows={2} maxLength={500}
+                placeholder={tr("Votre réponse…","Your reply…")} aria-label={tr("Votre réponse","Your reply")}
+                value={reply} onChange={e=>write(e.target.value)} onKeyDown={e=>{
+                  if (e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); answer(reply); }
+                }}/>
+              <PrimaryBtn testId="guide-send" disabled={busy || !canReply} onClick={()=>answer(reply)}>
+                <ArrowUp size={15}/>{tr("Répondre","Reply")}
+              </PrimaryBtn>
+            </div>
+          </>}
+        </div>}
+        {!question && !ready && <p className="font-medium" data-testid="guide-blocked">
+          {tr("Esquisse indisponible. Vérifiez les points signalés ou reprenez le programme manuellement.",
+            "Sketch unavailable. Review the issues below or continue manually.")}
+        </p>}
+        <Findings warnings={!question && !ready ? [...warnings].reverse() : warnings} {...{rules,tr}}/>
+      </div>
+    </>}
+    <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
+      {tr("Mode de recherche","Search mode")}
+      <select data-testid="guide-mode" className="rounded-lg border px-2 py-1.5 text-sm" style={field}
+        value={balanced ? "balanced" : "standard"} onChange={e=>changeMode(e.target.value==="balanced")}>
+        <option value="balanced">{tr("Équilibré","Balanced")}</option>
+        <option value="standard">Standard</option>
+      </select>
+    </label>
+    {ready && <>
+      {choices.length>1 && <div className="flex flex-wrap gap-2">
+        {choices.map((c,i)=><button type="button" key={i} data-testid={"guide-choice-"+i}
+          aria-pressed={i===index} className="rounded-lg border px-3 py-2 font-medium"
+          style={i===index ? {...accent,color:"var(--org-accent)"} : border}
+          onClick={()=>{if (i!==index){invalidate();pick(i);}}}>
+          {c.label || tr("Variante ","Variant ")+(i+1)}
+        </button>)}
+      </div>}
+      <FloorSummary floors={choice.floors} fr={fr}/>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" data-testid="guide-confirm" checked={consent}
+          onChange={e=>{invalidate();approve(e.target.checked);}}/>
+        <span>{provisional ? tr("J’ai lu les réserves et j’accepte ces hypothèses pour une esquisse provisoire.",
+          "I reviewed the outstanding items and accept these assumptions for a provisional sketch.") :
+          tr("Je confirme ce programme et ses hypothèses pour l’esquisse.",
+            "I confirm this brief and its assumptions for the sketch.")}</span>
+      </label>
+      {!preview ? <PrimaryBtn testId="guide-draw" disabled={!consent || busy} onClick={draw}>
+        {tr("Tracer l’esquisse 2D","Draw 2D sketch")}
+      </PrimaryBtn> : <div data-testid="guide-preview" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong>{tr("Esquisse à valider par l’architecte","Sketch for architect review")}</strong>
+          <select className="rounded-lg border p-2" style={field} data-testid="guide-floor" value={floor}
+            aria-label={tr("Niveau affiché","Displayed floor")} onChange={e=>selectFloor(Number(e.target.value))}>
+            {preview.floors.map((f,i)=><option key={i} value={i}>{f.label}</option>)}
+          </select>
+        </div>
+        <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
+          label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
+        <div className="flex flex-wrap items-center gap-2">
+          <span>{tr("Exporter ce niveau","Export this floor")}</span>
+          {["pdf","dxf"].map(format=><GhostBtn key={format} testId={"guide-"+format} onClick={()=>download(format)}>
+            <Download size={15}/>{format.toUpperCase()}</GhostBtn>)}
+        </div>
+      </div>}
+    </>}
+    {pending && <p role="status" style={muted}>{pending}</p>}
+    {error && <p role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
+    {guided && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>
+      {!!history.length && <GhostBtn testId="guide-back" onClick={()=>{
+        const previous = history[history.length-1];
+        review(history.slice(0,-1),balanced,previous.label ? "" : previous.value);
+      }}><ArrowLeft size={14}/>{tr("Réponse précédente","Previous answer")}</GhostBtn>}
+      <GhostBtn testId="guide-manual" onClick={()=>toggle(false)}>
+        {tr("Reprendre le texte en mode manuel","Use brief in manual mode")}
+      </GhostBtn>
+      <GhostBtn testId="guide-reset" onClick={()=>{
+        if (window.confirm(tr("Effacer la demande, ses réponses et le brouillon en cours ?",
+          "Clear the brief, replies and current draft?"))) {toggle(false);reset();}
+      }}>{tr("Nouvelle demande","New brief")}</GhostBtn>
+    </div>}
+  </section>;
+}

@@ -1129,6 +1129,10 @@ async def run(app):
     level = requests.level
     requests.setLevel(logging.WARNING)
     try:
+        if os.getenv("SMK_PREVIEW_SUITE", "").startswith("guide:"):
+            from guide_check import arm
+            arm(app, os.environ["SMK_PREVIEW_SUITE"])
+            return
         if os.getenv("SMK_PREVIEW_SUITE") == "coordination":
             # Pure synthetic inputs. No accounts, project reads or writes.
             await asyncio.to_thread(verify_circulation, coordination=True)

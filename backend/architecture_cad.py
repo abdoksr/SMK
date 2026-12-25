@@ -144,7 +144,15 @@ def model_layers(doc, plan, paths):
                                        scale=scale*.47)
                 hatch.paths.add_polyline_path(points, is_closed=True)
             _path(model, layer, points, closed=closed)
-    _north(doc, plan)
+    guide = plan.get("_guide", {})
+    court = guide.get("court")
+    if court:
+        doc.layers.add("SMK-COUR", color=94, lineweight=18)
+        _path(model, "SMK-COUR", court["outline"], closed=True)
+        for x, y, value in court["lines"]:
+            _note(model, "SMK-COUR", x, y, value, 2.2*scale, CENTRE, court["width"])
+    if not guide.get("street"):
+        _north(doc, plan)
 
 
 def _cartouche(doc, sheet, plan, fr, scale):
@@ -223,7 +231,8 @@ def _schedule(sheet, plan, lang, area):
     line = 233-row*len(plan["cells"])
     sheet.add_line((310, line), (406, line), dxfattribs={"layer": TABLE, "color": 14})
     if plan.get("level"):
-        _note(sheet, TABLE, 310, line-6, "Avec escalier" if fr else "With stairs", 2.4)
+        total = plan.get("_guide", {}).get("total_label", "Avec escalier" if fr else "With stairs")
+        _note(sheet, TABLE, 310, line-6, total, 2.4)
         for i, note in enumerate(stairs_note(plan["level"], lang)):
             _note(sheet, TABLE, 310, line-13-6*i, note, 2.1)
     else:
@@ -268,8 +277,15 @@ def layout(doc, plan, lang, area):
     vp = sheet.add_viewport((158, 148), (284, 204), (width/2, depth/2), 204*scale,
                             dxfattribs={"layer": VIEW})
     vp.dxf.flags |= VSF_LOCK_ZOOM
-    vp.freeze(NORTH)
-    sheet.add_blockref(NORTH, (294, 274), dxfattribs={"layer": FRAME})
+    guide = plan.get("_guide", {})
+    if guide.get("street"):
+        # The street is known for stepped studies, the true north is not.
+        _note(sheet, FRAME, 158, 42, guide["street"], 2.2, CENTRE, 100, 94)
+    else:
+        vp.freeze(NORTH)
+        sheet.add_blockref(NORTH, (294, 274), dxfattribs={"layer": FRAME})
+    for i, line in enumerate(guide.get("notes", ())):
+        _note(sheet, FRAME, 190, 281-5*i, line, 2.2, limit=107)
     _path(sheet, FRAME, [(9, 9), (411, 9), (411, 288), (9, 288)], closed=True)
     for a, b in (((9, 260), (411, 260)), ((305, 9), (305, 288)), ((9, 38), (305, 38))):
         sheet.add_line(a, b, dxfattribs={"layer": FRAME, "color": 14})
@@ -369,9 +385,23 @@ def _matches(doc, plan):
     sheet = doc.layouts.get(SHEET)
     views = [v for v in sheet.query("VIEWPORT") if v.dxf.id != 1]
     blocks = {e.dxf.name for e in sheet.query("INSERT")}
+    guide = plan.get("_guide", {})
+    frame = {e.dxf.text for e in sheet.query('TEXT[layer=="SMK-CARTOUCHE"]')}
+    if set(guide.get("notes", ())) - frame:
+        return False
+    if guide.get("street"):
+        if NORTH in blocks or layers.get(NORTH) or guide["street"] not in frame:
+            return False
+    elif NORTH not in blocks:
+        return False
+    court = guide.get("court")
+    if court:
+        outline, = model.query('LWPOLYLINE[layer=="SMK-COUR"]')
+        if not outline.closed or not Polygon(outline.get_points("xy")).equals(Polygon(court["outline"])):
+            return False
     return (len(views) == 1 and isclose(views[0].get_scale(), 1/denominator(width, depth))
             and tuple(views[0].dxf.view_center_point)[:2] == (width/2, depth/2)
-            and views[0].dxf.flags & VSF_LOCK_ZOOM and {FRAME, NORTH}.issubset(blocks)
+            and views[0].dxf.flags & VSF_LOCK_ZOOM and FRAME in blocks
             and sheet.dxf.paper_width == 420 and sheet.dxf.paper_height == 297)
 
 
