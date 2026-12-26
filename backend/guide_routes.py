@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/org/projects/{pid}/design/guide")
 
 
 async def bounded(request, media_type, limit):
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != media_type:
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() not in ((media_type,) if isinstance(media_type, str) else media_type):
         raise HTTPException(415, "Type de fichier inattendu. / Unexpected media type.")
     data = bytearray()
     async for chunk in request.stream():
@@ -28,6 +28,24 @@ async def document(pid: str, request: Request, user=Depends(director)):
     _, scope = await access(pid, user)
     data = await bounded(request, "application/pdf", service.PDF_LIMIT)
     return await run_in_threadpool(service.document, data, JWT_SECRET_ORG, scope)
+
+
+@router.post("/impact")
+async def impact(pid: str, request: Request, user=Depends(director)):
+    _, scope = await access(pid, user)
+    data = await bounded(request, ("application/pdf", "image/png", "image/jpeg"), service.PDF_LIMIT)
+    return await run_in_threadpool(service.impact, data, JWT_SECRET_ORG, scope)
+
+
+@router.post("/revise")
+async def revise(pid: str, request: Request, user=Depends(director)):
+    _, scope = await access(pid, user)
+    data = await bounded(request, "application/json", service.JSON_LIMIT)
+    try:
+        payload = service.Revision.model_validate_json(data)
+    except ValueError as err:
+        raise HTTPException(422, "Révision invalide. / Invalid revision.") from err
+    return await run_in_threadpool(service.revise, payload, JWT_SECRET_ORG, scope)
 
 
 @router.post("/excerpt")

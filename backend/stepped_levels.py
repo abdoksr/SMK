@@ -12,7 +12,7 @@ from math import isfinite
 from shapely import Polygon, box, union_all
 from shapely.errors import GEOSException
 
-from comfort import review
+from comfort import review, bed_offset, _reach
 from dining import Table, dining_valid
 from extended_bands import _equip
 from extended_geometry import Drawing
@@ -57,7 +57,7 @@ class Site:
 class Plate(Drawing):
     """Reuse SMK wall cuts, leaf sweeps, room dimensions and annotation layout."""
 
-    def __init__(self, site, level, hall):
+    def __init__(self, site, level, hall, compact=False, niche=False):
         self.site = site
         self.index = level
         self.cut = level >= site.start
@@ -79,6 +79,18 @@ class Plate(Drawing):
         self.low = self.lip - hall - self.t
         self.core = self.a + BAY
         self.hall = hall
+        self.hall_end = self.right
+        self.compact = compact and self.cut and not self.roof and not self.shop and self.recess == self.lip
+        self.niche = niche and not site.commercial and self.corner-self.core-self.t >= 2400
+
+    def extend_right(self, shape):
+        if self.hall_end < self.right:
+            return shape.union(box(self.hall_end+self.t, self.low, self.right, self.lip))
+        return shape
+
+    def court_daylight(self, room):
+        if self.hall_end < self.right:
+            self.window(room, [self.hall_end+self.t+100, self.recess, self.right-100, self.recess+self.a])
 
     def space(self, role, name, shape, request=None):
         n = len(self.cells)+1
@@ -111,12 +123,28 @@ class Plate(Drawing):
 
     def services(self, access):
         x, y, r, u = self.core+self.t, self.lip+self.t, self.corner, self.top
+        shape = box(x, y, r, u)
+        door_x = x+120
+        if self.niche and self.cut and self.site.start == 0:
+            # Reclaim an entrance-side slice of the oversized wet core, while
+            # preserving alignment of the remaining wet area on every floor.
+            split = x+1000
+            end = y+2200
+            shape = shape.difference(box(x, y, split+self.t, end+self.t))
+            store = self.space("storage", self.tr("Rangement", "Storage"), box(x,self.lip,split,end))
+            self.wall(split,self.lip,split+self.t,end)
+            self.wall(x,end,split+self.t,end+self.t)
+            self.item(store,"storage",x+40,end-600,920,600)
+            xwall = split+self.t
+            door_x = xwall+40
+        else:
+            xwall = x
         n = self.space("wc", self.tr("WC" if self.shop else "Salle d’eau + WC",
-                                     "WC" if self.shop else "Shower room + WC"), box(x, y, r, u))
-        self.wall(x, self.lip, r if self.cut else self.right, y)
-        self.hinged(n, access, x+120, self.lip, 1)
+                                     "WC" if self.shop else "Shower room + WC"), shape)
+        self.wall(xwall, self.lip, r if self.cut else self.right, y)
+        self.hinged(n, access, door_x, self.lip, 1)
         self.item(n, "toilet", r-695 if self.shop else x+305, u-PAN_DEPTH, 390, PAN_DEPTH)
-        self.item(n, "basin", r-410, y+240, 410, 550)
+        self.item(n, "basin", r-410, y+(1750 if self.niche and self.cut and self.site.start == 0 else 240), 410, 550)
         self.plan["wc_clearance_mm"] = USE
         if not self.shop:
             self.item(n, "shower", r-850, u-850, 850, 850)
@@ -188,10 +216,16 @@ class Plate(Drawing):
         # Alternatives change the connections, not only the split ratio.
         service = layout == 1 and entry and back-front >= 4070
         open_hall = layout == 1 and not service
-        self.wall(end if open_hall else left, back, right, back+self.t)
-        day = self.space("living", self.tr("Séjour", "Living room"), box(l, front, r, back))
-        kitchen = self.space("kitchen", self.tr("Cuisine ouverte", "Open kitchen"),
-                             box(k, front, end, back+self.t if open_hall else back))
+        self.wall(end if open_hall else left, back, self.hall_end+self.t if self.hall_end<right else right, back+self.t)
+        living_shape = box(l, front, r, back)
+        kitchen_shape = box(k, front, end, back+self.t if open_hall else back)
+        if layout == 1:
+            living_shape = self.extend_right(living_shape)
+        else:
+            kitchen_shape = self.extend_right(kitchen_shape)
+        day = self.space("living", self.tr("Séjour", "Living room"), living_shape)
+        kitchen = self.space("kitchen", self.tr("Cuisine ouverte", "Open kitchen"), kitchen_shape)
+        self.court_daylight(day if layout == 1 else kitchen)
         if service:
             self.hinged(kitchen, entry, back-980, left-self.t, 1, vertical=True)
         self.hinged(day, hall, l+100, back, -1)
@@ -218,15 +252,37 @@ class Plate(Drawing):
         for (role, name), (l, r) in zip(kinds, [(self.a, split), (split+self.t, self.right)]):
             if r-l < 2700:
                 raise ValueError("sleep")
-            n = self.space(role, name, box(l, self.a, r, self.low))
+            shape = box(l, self.a, r, self.low)
+            n = self.space(role, name, self.extend_right(shape) if r==self.right else shape)
             self.hinged(n, hall, l+100, self.low, -1)
             self.frontage(n, l, r)
-            _equip(self, "living" if role == "family" else role, n, l, r, self.a, self.low, False)
+            if r==self.right:
+                self.court_daylight(n)
+            if role == "bedroom" and r == self.right and self.hall_end < self.right:
+                # Keep access to the new window bay clear: the usual wardrobe
+                # along the back would close the entire width of the return.
+                h = self.low-self.a
+                self.item(n, "bed", r-1980, self.a+bed_offset(h,580,225),1950,1400)
+                self.item(n, "wardrobe", r-580, self.low-1800,580,1300)
+            else:
+                _equip(self, "living" if role == "family" else role, n, l, r, self.a, self.low, False)
 
     def draw(self, layout, schedule):
         stairs = self.stair()
         short = self.roof or self.shop
-        landing = box(self.a, self.low+self.t, self.core if short else self.right, self.lip)
+        if self.compact:
+            # Preserve a direct route to every door and the courtyard access.
+            # The rightmost habitable room can then gain its own court-facing
+            # bay, without sacrificing any existing room or opening.
+            end = max(self.corner+self.a+1200, self.right-1450)
+            if not schedule and layout == 2:
+                left = self.a + ((1200,1300,1400)[layout]+self.t if self.index == 0 else 0)
+                kw = min(self.right-left-3850, max(1850, round(.31*(self.right-left))))
+                end = max(end,self.right-kw+100+self.door+100)
+            if self.right-end >= self.t+800:
+                self.hall_end = end
+                self.wall(end,self.low+self.t,end+self.t,self.lip)
+        landing = box(self.a, self.low+self.t, self.core if short else self.hall_end, self.lip)
         if self.cut and not short and self.recess > self.lip:
             landing = landing.union(box(self.corner+self.t, self.lip, self.right, self.recess))
         hall = self.space("corridor", self.tr("Palier", "Landing"), landing)
@@ -245,13 +301,14 @@ class Plate(Drawing):
             else:
                 access = hall
                 if schedule:
-                    self.wall(left, self.low, self.right, self.low+self.t)
+                    self.wall(left, self.low, self.hall_end+self.t if self.hall_end<self.right else self.right, self.low+self.t)
                     self.night(hall, schedule, layout)
                 else:
                     self.day(left, hall, layout, entry)
             self.services(access)
             if self.index == self.site.start:
-                offset = self.corner+self.a+(self.site.court_width-self.a-1000)//2
+                offset = (self.corner+self.a+100 if self.hall_end<self.right else
+                          self.corner+self.a+(self.site.court_width-self.a-1000)//2)
                 self.hinged(hall, 0, offset, self.recess, -1)
                 self.ops[-1]["court_access"] = True
         plan = self.finish()
@@ -261,7 +318,7 @@ class Plate(Drawing):
         heights = self.site.heights
         level = dict(index=i, label=labels[i], elevation_mm=sum(heights[:i]),
                      stairs=stairs, landing_depth_mm=self.hall, landing_cell=hall)
-        plan.update(level=level, engine_version="P11", label=level["label"], elevation_mm=level["elevation_mm"],
+        plan.update(level=level, engine_version="P12", label=level["label"], elevation_mm=level["elevation_mm"],
                     height_mm=self.site.roof_height if self.roof else heights[i],
                     court_mm=None, footprint_area=self.outer.area/1e6)
         if self.cut:
@@ -278,7 +335,33 @@ class Plate(Drawing):
                 plan["court_mm"] = [0, self.recess+self.a, self.site.court_width, self.h]
             x, y, r, u = stairs["box"]
             stairs["box"] = [self.w-r, y, self.w-x, u]
+        plan["quality"] = _measures(plan)
+        level["section"] = dict(base_mm=plan["elevation_mm"], top_mm=plan["elevation_mm"]+plan["height_mm"],
+                                height_mm=plan["height_mm"], risers=stairs["risers"] if not self.roof else 0,
+                                rise_mm=stairs["rise_mm"] if not self.roof else None,
+                                court_open=bool(plan["court_mm"]))
         return plan
+
+
+def _measures(plan):
+    """Report exact geometry, not a subjective quality or compliance score."""
+    rooms = {c["number"]: c for c in plan["cells"]}
+    court = plan["court_mm"]
+    names = []
+    for o in plan["openings"]:
+        if o["kind"] != "window" or o["b"] or not court:
+            continue
+        x,y,r,u = o["box"]
+        cx,cy,cr,cu = court
+        if (u == cy and cx <= x < r <= cr or
+                cy <= y < u <= cu and (x == cr or r == cx)):
+            if rooms[o["a"]]["name"] not in names:
+                names.append(rooms[o["a"]]["name"])
+    def area(roles):
+        return round(sum(c["area_mm2"] for c in rooms.values() if c["role"] in roles)/1e6,2)
+    return dict(circulation_m2=area({"stairs","corridor"}), landing_m2=area({"corridor"}),
+                wet_room_m2=area({"wc"}), storage_m2=area({"storage"}),
+                court_window_rooms=names)
 
 
 def _schedule(site, layout):
@@ -372,11 +455,27 @@ def _validate_stack(site, plans):
     return bedrooms == site.bedrooms
 
 
-def _option(site, layout, hall, lang):
+def _option(site, layout, hall, lang, compact=False, niche=False):
     plans, warnings = [], []
     for index, schedule in enumerate(_schedule(site, layout)):
-        plan = Plate(site, index, hall).draw(layout, schedule)
+        plan = Plate(site, index, hall, compact, niche).draw(layout, schedule)
         findings = audit(plan, lang)+review(plan, lang)
+        # A new courtyard-facing bay must itself be reachable (not merely a
+        # disconnected strip of usable area obstructed by existing furniture).
+        if plan.get("court_mm"):
+            cx, cy, cr, _ = plan["court_mm"]
+            window_bays = [o for o in plan["openings"] if o["kind"] == "window"
+                           and o["box"][3] == cy and cx <= o["box"][0] < o["box"][2] <= cr]
+            if window_bays:
+                floors = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
+                obstacles = union_all([Polygon(o["polygon"]) for o in plan["objects"]])
+                reach = _reach(plan, floors, obstacles)
+                for o in window_bays:
+                    x,y,r,u = o["box"]
+                    square = box((x+r)/2-400,y-800,(x+r)/2+400,y)
+                    if (not floors[o["a"]].covers(square) or obstacles.intersection(square).area > 1
+                            or reach.distance(square.centroid) > 0.01):
+                        return None, site.text("Accès à la baie sur cour insuffisant.", "Insufficient access to courtyard window.")
         for item in findings:
             detail = f"{plan['label']} · {item['location']} · {item['message']}"
             if item["severity"] == "critical" or item["id"] in ("FITTING_ACCESS", "APPROACH_SWING"):
@@ -388,7 +487,14 @@ def _option(site, layout, hall, lang):
         plans.append(plan)
     if not _validate_stack(site, plans):
         return None, site.text("Superposition des niveaux ou accès à revoir.", "Review stack alignment and access.")
-    return dict(floors=plans, warnings=warnings, usable_area=round(sum(p["usable_area"] for p in plans), 2)), None
+    if any(p["level"]["section"]["top_mm"] != q["level"]["section"]["base_mm"]
+           for p,q in zip(plans,plans[1:])):
+        return None, site.text("Hauteurs superposées incohérentes.", "Inconsistent vertical elevations.")
+    warnings.append(site.text(
+        "Coupe de principe : cotes sol à sol uniquement ; dalle, hauteur libre et échappée d’escalier à valider.",
+        "Indicative section: floor-to-floor levels only; slab, clear height and stair headroom require validation."))
+    return dict(floors=plans, warnings=warnings, usable_area=round(sum(p["usable_area"] for p in plans), 2),
+                section=[p["level"]["section"] for p in plans]), None
 
 
 def _mm(value):
@@ -463,11 +569,16 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         "laundry": ("La buanderie demandée ne tient pas sur cette terrasse.", "Laundry does not fit this roof layout."),
     }
     first_failure = None
+    compact_possible = site.core_depth == site.court_depth
+    niche_possible = not site.commercial and site.start == 0 and site.slot >= 2400
+    refinements = [(c,n) for c,n in ((True,True),(True,False),(False,True),(False,False))
+                   if (not c or compact_possible) and (not n or niche_possible)]
     for layout in range(3):
-        for hall in ((1000, 1100) if balanced else (1100, 1000)):
+        halls = (1000, 1100) if balanced else (1100, 1000)
+        for hall, compact, niche in [(h,c,n) for c,n in refinements for h in halls]:
             result["attempts"] += 1
             try:
-                option, reason = _option(site, layout, hall, lang)
+                option, reason = _option(site, layout, hall, lang, compact, niche)
             except (ValueError, ArithmeticError, GEOSException) as error:
                 pair = explanations.get(str(error), ("Géométrie non vérifiée.", "Unverified geometry."))
                 option, reason = None, site.text(*pair)
@@ -490,5 +601,7 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                   "Aligned stair core, checked landings and stacked wet rooms."),
         site.text("Passages de 80 cm, débattements, zone WC de 80 × 80 cm et table de quatre places vérifiés.",
                   "800 mm routes, door swings, 800 × 800 mm WC clearances and four seats checked."),
+        site.text("Les baies supplémentaires sur cour et leurs accès sont vérifiés lorsque la distribution le permet.",
+                  "Additional courtyard windows and their access are checked when the layout allows."),
     ])
     return result

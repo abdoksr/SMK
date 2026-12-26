@@ -192,3 +192,68 @@ test("expired consent discards the preview and allows re-reading the selected do
   expect(api.post.mock.calls.filter(([p])=>p===url+"document")).toHaveLength(2);
   expect(find("guide-confirm").checked).toBe(false);
 });
+
+test("plan d’impact upload is separate from the brief, shows evidence and requires review",async()=>{
+  await mount(); await field("design-text",text);
+  const img = new File(["synthetic"],"impact.jpg",{type:"image/jpeg"});
+  await act(async()=>{
+    const el=find("guide-impact-file");
+    Object.defineProperty(el,"files",{value:[img],configurable:true});
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  expect(api.post).not.toHaveBeenCalled();
+  const impact = {impact:{receipt:"private-impact"},pages:1,fields:{court:[3,4],side:"left"},
+    evidence:[{field:"court",value:[3,4],page:1,source:"ocr",excerpt:"Cour : 3 × 4 m"}]};
+  response(impact);
+  response({...start,question:{key:"impact_source",prompt:"Source relue ?",options:[{value:"yes",label:"Oui"}]},
+    impact_comparison:{status:"match",conflicts:[],missing:[]}});
+  await click("guide-start");
+  expect(api.post.mock.calls[0]).toEqual([url+"impact",img,{timeout:180000,headers:{"Content-Type":"image/jpeg"}}]);
+  expect(latest()[1].impact).toEqual(impact.impact);
+  expect(find("guide-impact-facts").textContent).toContain("OCR");
+  expect(find("guide-impact-facts").textContent).toContain("3 × 4 m");
+  expect(find("guide-draw")).toBeNull();
+  expect(JSON.stringify([localStorage,sessionStorage])).not.toContain("private-impact");
+});
+
+test("guided correction requires fresh approval and preserves previous review on server error",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(ready); await click("guide-start");
+  await click("guide-confirm");
+  response(preview(floors)); await click("guide-draw");
+  expect(find("guide-preview")).not.toBeNull();
+  await field("guide-change","2 chambres et cour au fond à droite");
+  api.post.mockRejectedValueOnce({response:{data:{detail:"Unsupported"}}});
+  await click("guide-revise");
+  expect(find("guide-change").value).toContain("2 chambres");
+  expect(find("guide-preview")).toBeNull();
+  expect(find("guide-confirm").checked).toBe(false);
+  response({report:{...start,question:{key:"section",prompt:"Confirmer ?"}},answers:[],
+    adjustments:{rooms:"2",side:"right"}});
+  await click("guide-revise");
+  expect(latest()).toEqual([url+"revise",{text,lang:"fr",balanced:true,document:null,answers:[],
+    change:"2 chambres et cour au fond à droite"},{timeout:180000}]);
+  expect(find("guide-confirm")).toBeNull();
+  response(ready); await field("guide-reply","yes"); await click("guide-send");
+  expect(latest()[1].adjustments).toEqual({rooms:"2",side:"right"});
+  expect(find("guide-confirm").checked).toBe(false);
+});
+
+test("real model measurements are compared without inventing a quality rating",async()=>{
+  await mount();
+  await field("design-text",text);
+  const quality = {circulation_m2:8,storage_m2:3,court_window_rooms:["Chambre"]};
+  const section = {base_mm:0,top_mm:2800,risers:16,rise_mm:175};
+  const enriched = floors.map(f=>({...f,quality,section}));
+  response({...ready,floors:enriched,choices:[{label:"A",floors:enriched},{label:"B",floors:enriched}]});
+  await click("guide-start");
+  expect(find("guide-comparison").textContent).toContain("24,00 m²");
+  expect(find("guide-floors").textContent).toContain("contremarches");
+  expect(find("guide-floors").textContent).toContain("Fenêtres sur cour");
+  await click("guide-confirm");
+  response({...preview(enriched),section_svg:'<svg xmlns="http://www.w3.org/2000/svg"></svg>'});
+  await click("guide-draw");
+  expect(find("guide-section").textContent).toContain("Coupe altimétrique indicative");
+  expect(find("guide-section").querySelector("img").src).toBe("blob:local-test");
+});

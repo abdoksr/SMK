@@ -153,3 +153,53 @@ class SteppedLevels(unittest.TestCase):
             self.assertTrue(all(s.closed for s in contours))
             self.assertEqual(sorted(Polygon(s.get_points("xy")).area for s in contours),
                              sorted(c["area_mm2"] for c in floor["cells"]))
+
+    def test_p12_reclaimed_circulation_and_wet_core_real_geometry(self):
+        """Do not count fictitious areas: check the underlying room polygons."""
+        for balanced in (False,True):
+            report = study(balanced=balanced)
+            self.assert_stack(report, [0,6000,3000,10000],0,[0,2550,5100,7650],3)
+            for index,variant in enumerate(report["variants"]):
+                gained = 0
+                for i,plan in enumerate(variant["floors"][:3]):
+                    cells = {c["number"]:c for c in plan["cells"]}
+                    wet = sum(Polygon(c["polygon"]).area/1e6 for c in cells.values() if c["role"]=="wc")
+                    storage = sum(Polygon(c["polygon"]).area/1e6 for c in cells.values() if c["role"]=="storage")
+                    landing = sum(Polygon(c["polygon"]).area/1e6 for c in cells.values() if c["role"]=="corridor")
+                    self.assertLess(wet,7.0)
+                    self.assertGreater(storage,2.0)
+                    self.assertAlmostEqual(plan["quality"]["wet_room_m2"],wet,delta=.00501)
+                    self.assertAlmostEqual(plan["quality"]["storage_m2"],storage,delta=.00501)
+                    self.assertAlmostEqual(plan["quality"]["landing_m2"],landing,delta=.00501)
+                    self.assertEqual(plan["quality"]["court_window_rooms"].count("Salle d’eau + WC"),1)
+                    windows=[o for o in plan["openings"] if o["kind"]=="window" and o["box"][3]==6000
+                             and 0<=o["box"][0]<o["box"][2]<=3000]
+                    if not (index==2 and i==0):
+                        self.assertLess(landing,7)
+                        self.assertEqual(len(windows),1)
+                    for o in windows:
+                        gained += 1
+                        self.assertIn(cells[o["a"]]["role"],("living","kitchen","bedroom","family","office"))
+                        x,y,r,_=o["box"]
+                        zone=box((x+r)/2-400,y-800,(x+r)/2+400,y)
+                        self.assertTrue(Polygon(cells[o["a"]]["polygon"]).covers(zone))
+                        self.assertFalse(any(zone.intersection(Polygon(obj["polygon"])).area>1
+                                             for obj in plan["objects"]))
+                self.assertGreaterEqual(gained,2)
+
+    def test_p12_section_height_chain_uses_confirmed_stair_dimensions(self):
+        for report in (self.home,self.mixed):
+            for v in report["variants"]:
+                section=v["section"]
+                self.assertEqual(len(section),4)
+                self.assertEqual(section[0]["base_mm"],0)
+                for i,(p,s) in enumerate(zip(v["floors"],section)):
+                    self.assertEqual(s["top_mm"]-s["base_mm"],p["height_mm"])
+                    self.assertEqual(s["base_mm"],p["elevation_mm"])
+                    self.assertEqual(s["court_open"],bool(p["court_mm"]))
+                    if i<3:
+                        self.assertEqual(s["top_mm"],section[i+1]["base_mm"])
+                        self.assertAlmostEqual(s["rise_mm"]*s["risers"],p["height_mm"],delta=.03)
+                    else:
+                        self.assertEqual(s["risers"],0)
+                        self.assertIsNone(s["rise_mm"])

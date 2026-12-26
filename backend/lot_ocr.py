@@ -6,6 +6,7 @@ cell separately. Only an actual raster can supply a digit. Ordering and gaps
 are checked by the caller, never used to invent or renumber a parcel.
 """
 from collections import Counter, defaultdict
+from contextvars import ContextVar
 from functools import lru_cache
 import io
 from itertools import product
@@ -23,7 +24,7 @@ class OCRUnavailable(RuntimeError):
 
 def _tesseract(im, *, table):
     with io.BytesIO() as buf:
-        im.save(buf, format="PNG")
+        im.save(buf, format="PNG", compress_level=1)
         command = ["tesseract", "stdin", "stdout", "-l", "eng" if table else "fra+eng",
                    "--psm", "6" if table else "3"]
         try:
@@ -210,8 +211,26 @@ def _templates():
     return np.stack(glyphs)
 
 
+# The OCR subprocess receives one PDF. This cache is confined to one call
+# (or to the current page for direct test calls) and compares exact pixels.
+_glyphs = ContextVar("smk_ocr_glyphs", default=None)
+
+
 def _digit(ink):
     a = _trim(ink)
+    cache = _glyphs.get()
+    if cache is None:
+        return _classify(a)
+    key = _key(a)
+    if key not in cache:
+        value = _classify(a)
+        if len(cache) >= 4096:
+            return value
+        cache[key] = value
+    return cache[key]
+
+
+def _classify(a):
     h, w = a.shape
     if h < 5 or not w:
         return "", True
@@ -360,7 +379,15 @@ def _zone_labels(labels, words):
 
 
 def read_tables(image):
-    """Return (lot candidates in image coordinates, number of unread rows)."""
+    """Return (lot candidates, unread rows); discard source-derived cache."""
+    token = _glyphs.set({})
+    try:
+        return _read_tables(image)
+    finally:
+        _glyphs.reset(token)
+
+
+def _read_tables(image):
     ink = np.asarray(image) < 125
     tables = list(_tables(ink))
     if not tables:

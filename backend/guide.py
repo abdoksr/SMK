@@ -4,6 +4,7 @@ from decimal import Decimal
 from math import floor
 
 from guide_rules import lookup, norm, public
+from guide_revision import InvalidReply, validate_adjustments, parse_change
 
 _NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?"
 _DIMS = re.compile(rf"(?<![\d.,])({_NUMBER})\s*m?\s*(x|\*|sur|by|/)\s*({_NUMBER})(?!\d)")
@@ -69,20 +70,32 @@ class Pause(Exception):
     """End this turn without returning unconfirmed geometry."""
 
 
-class InvalidReply(ValueError):
-    pass
-
-
 def floor_summary(p):
-    return dict(label=p.get("label") or (p.get("level") or {}).get("label") or "RDC",
-                rooms=[dict(name=c["name"], area=c.get("area")) for c in p["cells"]])
+    result = dict(label=p.get("label") or (p.get("level") or {}).get("label") or "RDC",
+                  rooms=[dict(name=c["name"], area=c.get("area")) for c in p["cells"]])
+    if "quality" in p:
+        result["quality"] = p["quality"]
+    if (p.get("level") or {}).get("section"):
+        result["section"] = p["level"]["section"]
+    return result
 
 
 class Conversation:
-    def __init__(self, text, answers, document, lang, balanced):
+    def __init__(self, text, answers, document, lang, balanced, impact=None, adjustments=None):
         self.text, self.turns, self.doc = text, iter(answers), document
         self.lang, self.balanced = lang, balanced
         self.fields, self.phrase = parse(text), norm(text)
+        self.adjustments = validate_adjustments(adjustments or {})
+        self.impact, self.lot_number = impact, self.fields.get("lot")
+        for key, value in self.adjustments.items():
+            if key in ("site", "court"):
+                self.fields[key] = dims(value)
+                if key == "court":
+                    self.fields.pop("slash", None)
+            elif key == "side":
+                self.fields["side"] = value
+            elif key == "rooms":
+                self.fields["bedrooms"] = int(value)
         self.rules = document["rules"] if document else []
         self.out = dict(summary=[], question=None, warnings=[], rules=public(self.rules, lang),
                         ready=False, token=None, floors=[], alternatives=0, choices=[], excerpts=[])
@@ -139,6 +152,7 @@ class Conversation:
             match = re.findall(r"\b[a-z]?\d{1,6}\b", norm(v))
             self.require(len(match) == 1, t("Indiquez un numéro de lot.", "Give a lot number."))
             number = match[0].upper()
+        self.lot_number = number
         rows = [r for r in lots if r["number"].upper() == number]
         if not rows:
             self.block(t(f"Lot {number} non identifié. Vérifiez la table ou corrigez le numéro.",
@@ -202,7 +216,7 @@ class Conversation:
                          f"Site {size[0]*size[1]:g} m² vs lot {area:g} m². Check shape and limits."))
         if not (0 < min(size) and max(size) < 100):
             self.block(t("Dimensions du terrain hors plage.", "Site dimensions out of range."))
-        street = self.ask("street", t("Quelle façade donne sur la rue ?", "Which side faces the street?"),
+        street = self.adjustments.get("street") or self.ask("street", t("Quelle façade donne sur la rue ?", "Which side faces the street?"),
                           [(f"{v:g}", f"{v:g} m") for v in dict.fromkeys(size)])
         m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*m?", street.strip(), re.I)
         self.require(m and float(m[1].replace(",", ".")) in size, t("Choisissez un côté du terrain.", "Choose a site side."))
@@ -221,12 +235,33 @@ class Conversation:
         sides = [("left", t("Au fond à gauche", "Rear left")), ("right", t("Au fond à droite", "Rear right"))]
         if f.get("side") == "right":
             sides.reverse()
-        side = self.ask("side", t("Vue depuis la rue, où se trouve la cour ?", "From the street, which corner is the court in?"), sides)
+        side = self.adjustments.get("side") or self.ask("side", t("Vue depuis la rue, où se trouve la cour ?", "From the street, which corner is the court in?"), sides)
         if side not in ("left", "right"):
             side = parse(side).get("side")
             self.require(side, t("Indiquez gauche ou droite.", "Choose left or right."))
         self.say(dict(sides)[side]+" · "+pair(court))
-        if self.doc:
+        if self.impact:
+            from impact_document import compare
+            comparison = compare(self.impact, size=size, court=court, side=side, lot=self.lot_number)
+            self.out["impact_comparison"] = comparison
+            self.out["warnings"].extend(self.impact.get("warnings" if self.lang == "fr" else "warnings_en", []))
+            if comparison["status"] == "conflict":
+                self.check("impact", "blocked")
+                self.block(t("Des indications du plan d’impact contredisent le projet. Corrigez la demande et relisez le plan.",
+                             "The lot plan conflicts with the brief. Correct the brief and check the source."))
+            if comparison["status"] == "match":
+                if self.ask("impact_source", t("Les cotes repérées correspondent. As-tu relu le plan original ?",
+                                               "Detected labels match. Have you checked the original plan?"),
+                            [("yes", t("Oui, source relue", "Yes, source checked")),
+                             ("no", t("Non, à revoir", "No, review"))]) != "yes":
+                    self.block(t("Vérifiez le plan original avant de poursuivre.", "Check the original before proceeding."))
+                self.check("impact", "review")
+                self.warn(t("Cotes repérées relues. Emprise, limites, orientation et visa restent à contrôler par l’architecte.",
+                            "Detected dimensions reviewed. The architect must still verify boundaries, orientation and approval."))
+                return size, court, side
+            self.warn(t("Lecture partielle du plan d’impact. Comparez les cotes manquantes ou restez en étude provisoire.",
+                        "Partial lot plan reading. Compare missing dimensions or retain a preliminary study."))
+        if self.doc or self.impact:
             impact = self.ask("impact", t("As-tu les cotes du plan d’impact pour vérifier cette hypothèse ?",
                                           "Can you check these dimensions against the lot plan?"),
                               [("draft", t("Non, étude provisoire", "No, preliminary study")),
@@ -407,7 +442,18 @@ class Conversation:
     def analyse(self):
         t, f = self.t, self.fields
         if not self.doc and ("storeys" not in f or re.search(r"(?im)^\s*(?:rdc|ground floor)\s*:", self.text)):
+            if self.adjustments or self.impact:
+                self.block(t("La comparaison du plan d’impact et les modifications guidées sont réservées à l’étude R+2. Reprenez le programme détaillé.",
+                             "Lot plan comparison and guided changes are available for the R+2 study. Edit the detailed brief."))
             return self.traditional()
+        if self.adjustments:
+            labels = {"site": t("Terrain", "Plot"), "court": t("Cour", "Court"),
+                      "side": t("Coin de cour", "Court corner"), "rooms": t("Chambres", "Bedrooms"),
+                      "street": t("Façade sur rue", "Street frontage")}
+            for k, v in self.adjustments.items():
+                if k == "side":
+                    v = t("Au fond à gauche", "Rear left") if v == "left" else t("Au fond à droite", "Rear right")
+                self.say(t("Modification · ", "Change · ")+labels[k]+" : "+v+(" m" if k=="street" else ""))
         if f.get("ambiguous"):
             self.block(t("Informations contradictoires ou répétées. Précisez un lot, une cote par élément et un total de chambres.",
                          "Ambiguous brief. Specify one lot, one dimension pair per item and a bedroom total."))
@@ -435,3 +481,58 @@ class Conversation:
         if self.plans:
             self.out.update(ready=True, alternatives=len(self.plans), floors=self.out["choices"][0]["floors"])
         return self.out, self.plans
+
+def revision(text, answers, adjustments, change, document, lang, balanced, impact=None):
+    if not document and (parse(text).get("storeys") != 2 or
+            re.search(r"(?im)^\s*(?:rdc|ground floor)\s*:", text)):
+        raise InvalidReply("Pour ce programme détaillé, modifiez la demande originale. / Edit the original detailed brief.")
+    previous = validate_adjustments(adjustments or {})
+    current_rooms = int(previous["rooms"]) if "rooms" in previous else parse(text).get("bedrooms")
+    if current_rooms is None:
+        for answer in answers:
+            if answer["key"] == "rooms":
+                value = answer["value"].strip()
+                current_rooms = int(value) if value.isdigit() else parse(value).get("bedrooms")
+    updates = parse_change(change, current_rooms)
+    new = dict(previous, **updates)
+    changed = {"section"}
+    if "rooms" in updates:
+        changed.add("rooms")
+    if "site" in updates:
+        changed.update(("site", "street"))
+        if "street" not in updates:
+            new.pop("street", None)
+    if "street" in updates:
+        changed.add("street")
+    if "court" in updates:
+        changed.update(("court", "slash"))
+    if "side" in updates:
+        changed.add("side")
+    if updates.keys() & {"site", "street", "court", "side"}:
+        changed.update(("impact", "impact_source", "survey", "void", "corner"))
+    # The impact question may interrupt replay before the bedroom question.
+    # Carry the previously confirmed count, independent of changed geometry.
+    if updates.keys() & {"site", "street", "court", "side"} and "rooms" not in new:
+        for answer in answers:
+            if answer["key"] == "rooms":
+                count = answer["value"].strip()
+                n = int(count) if count.isdigit() else parse(count).get("bedrooms")
+                if n and 1 <= n <= 99:
+                    new["rooms"] = str(n)
+    retained = {a["key"]: a for a in answers if a["key"] not in changed}
+    replayed = []
+    # Keep only replies valid for the actual question under the changed brief.
+    for _ in range(17):
+        result, _ = Conversation(text, replayed, document, lang, balanced,
+                                 impact=impact, adjustments=new).run()
+        q = result.get("question")
+        if not q or q["key"] not in retained:
+            break
+        candidate = replayed + [retained.pop(q["key"])]
+        try:
+            Conversation(text, candidate, document, lang, balanced,
+                         impact=impact, adjustments=new).run()
+        except InvalidReply:
+            break
+        replayed = candidate
+    return new, replayed

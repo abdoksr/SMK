@@ -13,7 +13,8 @@ from typing import Literal
 import zlib
 
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing import Annotated
 from fastapi import HTTPException
 
 import guide
@@ -41,8 +42,14 @@ class Review(Input):
     text: str = Field(max_length=4000, default="")
     answers: list[Reply] = Field(default_factory=list, max_length=16)
     document: Evidence | None = None
+    impact: Evidence | None = None
+    adjustments: dict[Literal["site", "court", "side", "rooms", "street"], Annotated[str, StringConstraints(min_length=1, max_length=500)]] = Field(default_factory=dict, max_length=5)
     balanced: bool = Field(default=False, strict=True)
     lang: Literal["fr", "en"] = "fr"
+
+
+class Revision(Review):
+    change: str = Field(min_length=1, max_length=500)
 
 
 class Choice(Review):
@@ -58,6 +65,10 @@ def worker(data, page=None, box=None):
     args = [sys.executable, "-B", str(Path(__file__).with_name("guide_worker.py"))]
     if page is not None:
         args.extend([str(page), json.dumps(box, allow_nan=False)])
+    return _worker(args, data, 110 if page is None else 18)
+
+
+def _worker(args, data, timeout):
     if not _gate.acquire(timeout=4):
         raise HTTPException(503, "Lecture occupée. Réessayez. / Reader busy.")
     try:
@@ -66,7 +77,7 @@ def worker(data, page=None, box=None):
                                        OMP_THREAD_LIMIT="1", PYTHONNOUSERSITE="1"),
                               start_new_session=True) as child:
             try:
-                output, _ = child.communicate(data, timeout=110 if page is None else 18)
+                output, _ = child.communicate(data, timeout=timeout)
             except subprocess.TimeoutExpired as err:
                 if os.name == "posix":
                     os.killpg(child.pid, signal.SIGKILL)
@@ -88,8 +99,8 @@ def signature(secret, scope, purpose, payload):
     return hmac.digest(secret.encode(), b"smk.guide.v1\0"+context+b"\0"+payload, "sha256")
 
 
-def cipher(secret, scope):
-    return Fernet(urlsafe_b64encode(signature(secret, scope, "document", b"")))
+def cipher(secret, scope, purpose="document"):
+    return Fernet(urlsafe_b64encode(signature(secret, scope, purpose, b"")))
 
 
 def document(data, secret, scope):
@@ -102,33 +113,81 @@ def document(data, secret, scope):
                 rules=guide_rules.public(result["rules"], "fr"), warnings=result["warnings"])
 
 
-def evidence(body, secret, scope):
-    if body.document:
+def impact(data, secret, scope):
+    # Use a distinct key for regulatory evidence and surveyed site evidence.
+    if (not data.startswith((b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"))
+            or len(data) > PDF_LIMIT):
+        raise HTTPException(422, "Plan PDF, PNG ou JPEG requis. / PDF, PNG or JPEG plan required.")
+    args = [sys.executable, "-B", str(Path(__file__).with_name("impact_worker.py"))]
+    raw = _worker(args, data, 40)
+    result = json.loads(raw)
+    receipt = cipher(secret, scope, "impact").encrypt(zlib.compress(raw))
+    if len(receipt) > 600000:
+        raise HTTPException(413, "Plan trop complexe. / Site plan too complex.")
+    return dict(impact=dict(receipt=receipt.decode()), **result)
+
+
+def _evidence(item, secret, scope, purpose):
+    if item:
         try:
-            compressed = cipher(secret, scope).decrypt(body.document.receipt.encode(), ttl=3600)
-            return json.loads(zlib.decompress(compressed))
-        except InvalidToken as err:
-            raise HTTPException(409, "Lecture expirée ou invalide. Réimportez le PDF. / Upload again.") from err
+            compressed = cipher(secret, scope, purpose).decrypt(item.receipt.encode(), ttl=3600)
+            obj = zlib.decompressobj()
+            raw = obj.decompress(compressed, 2500001)
+            if len(raw) > 2500000 or obj.unconsumed_tail or not obj.eof:
+                raise InvalidToken
+            return json.loads(raw)
+        except (InvalidToken, zlib.error, ValueError) as err:
+            raise HTTPException(409, "Lecture expirée ou invalide. Réimportez le document. / Upload again.") from err
+
+
+def evidence(body, secret, scope):
+    return _evidence(body.document, secret, scope, "document")
+
+
+def impact_evidence(body, secret, scope):
+    return _evidence(body.impact, secret, scope, "impact")
 
 
 def evaluate(body, secret, scope):
     doc = evidence(body, secret, scope)
+    survey = impact_evidence(body, secret, scope)
     if not body.text and doc is None:
         raise HTTPException(422, "Ajoutez une phrase ou un PDF. / Add a brief or PDF.")
     data = body.model_dump(include=set(Review.model_fields))
     try:
-        result, plans = guide.Conversation(body.text, data["answers"], doc, body.lang, body.balanced).run()
+        result, plans = guide.Conversation(body.text, data["answers"], doc, body.lang, body.balanced,
+                                           impact=survey, adjustments=body.adjustments).run()
     except guide.InvalidReply as error:
         raise HTTPException(422, str(error)) from error
     except (ValueError, ArithmeticError) as error:
         raise HTTPException(422, "Programme non vérifiable. Revoyez les cotes. / Cannot verify dimensions.") from error
     if plans:
         views = [[{k: p.get(k) for k in ("cells", "geometry", "openings", "objects", "level", "width",
-                                          "depth", "court_mm", "height_mm", "elevation_mm")} for p in stack]
+                                          "depth", "court_mm", "height_mm", "elevation_mm", "quality")} for p in stack]
                  for stack in plans]
         payload = json.dumps([data, views], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
         result["token"] = signature(secret, scope, "review", sha256(payload).digest()).hex()
     return result, plans
+
+
+def revise(body, secret, scope):
+    if not _gate.acquire(timeout=5):
+        raise HTTPException(503, "Calcul occupé. Réessayez. / Busy, try again.")
+    try:
+        doc, survey = evidence(body, secret, scope), impact_evidence(body, secret, scope)
+        try:
+            adjustments, answers = guide.revision(body.text, [a.model_dump() for a in body.answers],
+                                                   body.adjustments, body.change, doc, body.lang,
+                                                   body.balanced, impact=survey)
+            updated = Review(**body.model_dump(exclude={"change", "answers", "adjustments"}),
+                             answers=answers, adjustments=adjustments)
+        except (guide.InvalidReply, ValueError) as error:
+            raise HTTPException(422, str(error)[:400]) from error
+        result, _ = evaluate(updated, secret, scope)
+        return dict(report=result, answers=[a.model_dump() for a in updated.answers],
+                    adjustments=updated.adjustments)
+    finally:
+        _gate.release()
 
 
 def serve(body, secret, scope, fmt):
@@ -145,8 +204,10 @@ def serve(body, secret, scope, fmt):
             raise HTTPException(422, "Variante ou niveau absent. / Invalid option or level.")
         stack = plans[body.index]
         if fmt == "preview":
+            section = (guide_files.section_svg(stack, body.lang) if len(stack) == 4 and
+                       all(p.get("level", {}).get("section") for p in stack) else None)
             return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang)) for p in stack],
-                        warnings=result["warnings"])
+                        warnings=result["warnings"], section_svg=section)
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:
         _gate.release()

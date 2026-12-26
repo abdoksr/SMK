@@ -5,6 +5,7 @@ install a public diagnostic, or allow a caller to submit arbitrary documents.
 """
 from hashlib import sha256
 import hmac
+from io import BytesIO
 import json
 import re
 import secrets
@@ -15,6 +16,37 @@ from starlette.concurrency import run_in_threadpool
 
 import guide_service as svc
 import guide_files
+
+
+def _synthetic_review(key, scope, balanced):
+    """A fabricated labelled drawing exercises the new receipt and revision path."""
+    from reportlab.pdfgen.canvas import Canvas
+    buf = BytesIO()
+    pdf = Canvas(buf)
+    for n, line in enumerate(("Terrain rectangulaire", "Façade sur rue : 8 m",
+                              "Profondeur du terrain : 10 m", "Cour arrière gauche (vue depuis la rue)",
+                              "Cour largeur : 3 m", "Cour profondeur : 4 m")):
+        pdf.drawString(40, 760-22*n, line)
+    pdf.showPage()
+    pdf.save()
+    site = svc.impact(buf.getvalue(), key, scope)
+    base = dict(text="logement résidentiel R+2 avec cour au fond à gauche de 3 x 4 m. Terrain : 8 x 10 m",
+                impact=site["impact"], balanced=balanced,
+                answers=[dict(key="street",value="8"),dict(key="side",value="left")])
+    report, plans = svc.evaluate(svc.Review(**base), key, scope)
+    if plans or report.get("question", {}).get("key") != "impact_source" or report.get("impact_comparison", {}).get("status") != "match":
+        raise ValueError("Impact comparison mismatch")
+    base["answers"].extend([dict(key="impact_source",value="yes"),dict(key="rooms",value="3")])
+    # A different courtyard must be blocked despite the old source approval.
+    revised = svc.revise(svc.Revision(**base, change="cour 4 x 4 m"), key, scope)
+    if (revised["report"].get("impact_comparison", {}).get("status") != "conflict"
+            or revised["report"]["ready"] or revised["report"]["token"]):
+        raise ValueError("Conflicting revision was not blocked")
+    revised = svc.revise(svc.Revision(**base, change="Je veux deux chambres"), key, scope)
+    if (revised["adjustments"].get("rooms") != "2" or revised["report"].get("question", {}).get("key") != "section"
+            or revised["report"]["ready"] or revised["report"]["token"]):
+        raise ValueError("Revision did not require approval")
+    return dict(impact_match=True, conflicting_revision_blocked=True, room_revision_requires_consent=True)
 
 
 def verify(packet):
@@ -33,6 +65,8 @@ def verify(packet):
     for balanced in (False, True):
         counters = dict(valid=0, duplicates=0, variants=0, plates=0, pdf=0, dxf=0, excerpts=0)
         start = monotonic()
+        counters.update(_synthetic_review(key, scope, balanced))
+        counters["housing_quality"] = []
         for case in spec["cases"]:
             number = str(case["number"])
             rows = [r for r in evidence["lots"] if r["number"] == number]
@@ -61,6 +95,9 @@ def verify(packet):
                     or not report["token"] or not any(r["status"] == "unknown" for r in report["rules"])):
                 raise ValueError("Review mismatch")
             for stack in plans:
+                if case["kind"] == "R+2":
+                    counters["housing_quality"].append([dict(landing=p["quality"]["landing_m2"], wet=p["quality"]["wet_room_m2"],
+                                                                   storage=p["quality"]["storage_m2"], daylight=len(p["quality"]["court_window_rooms"])) for p in stack[:3]])
                 if (len(stack) != 4 or [p["footprint_area"] for p in stack] != case["footprints"]
                         or sum(p["height_mm"] for p in stack) > case["max_mm"]):
                     raise ValueError("Envelope mismatch")

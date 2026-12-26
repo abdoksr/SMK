@@ -20,6 +20,14 @@ def _model(plan, lang):
     notes = ["Étude provisoire. Vérifier le plan d’impact." if fr
              else "Provisional study. Check the approved site layout."]
     guide = {"notes": notes}
+    if plan.get("level", {}).get("section"):
+        section = plan["level"]["section"]
+        if (section["base_mm"] != plan["elevation_mm"] or
+                section["top_mm"]-section["base_mm"] != plan["height_mm"]):
+            raise ValueError("Inconsistent vertical levels")
+        base, top = (files._area(section[k]/1000,lang) for k in ("base_mm","top_mm"))
+        notes.append((f"Sol +{base} m / haut +{top} m · indicatif" if fr else
+                      f"Floor +{base} m / top +{top} m · indicative"))
     if "court_mm" in plan:
         guide["street"] = "RUE   /   Nord à préciser" if fr else "STREET   /   North unknown"
         if plan.get("covered_area") is not None:
@@ -93,3 +101,51 @@ def svg(plan, lang="fr"):
     sheet = _Svg("SMK · " + files.cad.title(plan, lang))
     files._sheet(sheet, presentation(_model(plan, lang), lang), lang)
     return ET.tostring(sheet.root, encoding="unicode")
+
+
+def section_svg(stack, lang="fr"):
+    """A level/elevation diagram, not a simulated building section.
+
+    Geometry is drawn in millimetres under a uniform scale; the void marker
+    indicates the courtyard start only. No construction height or clear
+    headroom that is absent from the model is implied.
+    """
+    fr = lang == "fr"
+    if len(stack) != 4 or not all(p.get("level", {}).get("section") for p in stack):
+        raise ValueError("Missing section levels")
+    levels = [p["level"]["section"] for p in stack]
+    if (levels[0]["base_mm"] != 0 or any(
+            q["base_mm"] != p["top_mm"] for p,q in zip(levels,levels[1:])) or any(
+            s["top_mm"]-s["base_mm"] != s["height_mm"] or s["height_mm"] <= 0 or
+            s["base_mm"] != p["elevation_mm"] or s["height_mm"] != p["height_mm"] or
+            s["court_open"] != bool(p["court_mm"]) for p,s in zip(stack,levels))):
+        raise ValueError("Inconsistent section levels")
+    # A3 height diagram using a single vertical scale for all levels.
+    sh = _Svg("SMK · Diagramme des niveaux" if fr else "SMK · Elevation diagram")
+    sh.label(24,275,"Diagramme des niveaux" if fr else "Elevation diagram",
+             21,files.TITLE,files.WINE,"left",False)
+    sh.label(24,263,"Sol à sol · principe, pas une coupe constructive" if fr else
+             "Floor-to-floor · indicative, not a construction section",
+             10,files.REG,files.INK,"left",False)
+    scale = 215/levels[-1]["top_mm"]
+    origin = 31
+    for p,s in zip(stack,levels):
+        low, high = (origin+s[k]*scale for k in ("base_mm","top_mm"))
+        color = files.GOLD if s["court_open"] else files.INK
+        sh.path([(35,low),(167,low),(167,high),(35,high),(35,low)],files.INK,.35)
+        sh.label(41,(low+high)/2,p["label"],12,files.BOLD,files.INK,"left",False)
+        sh.label(172,low,"+"+files._area(s["base_mm"]/1000,lang)+" m",
+                 10,files.REG,files.INK,"left",False)
+        sh.label(118,(low+high)/2,files._area(s["height_mm"]/1000,lang)+" m",
+                 10,files.REG,files.INK,"center",False)
+        if s["court_open"]:
+            sh.path([(230,low),(260,low),(260,high),(230,high),(230,low)],color,.35)
+            sh.label(245,(low+high)/2,"Vide sur cour" if fr else "Court void",
+                     9,files.REG,color,"center",False)
+    sh.label(172,origin+levels[-1]["top_mm"]*scale,
+             "+"+files._area(levels[-1]["top_mm"]/1000,lang)+" m",
+             10,files.REG,files.INK,"left",False)
+    sh.label(24,17,"Dalle, acrotère et échappée d’escalier à vérifier." if fr else
+             "Slabs, parapets and stair headroom to be verified.",
+             10,files.REG,files.INK,"left",False)
+    return ET.tostring(sh.root, encoding="unicode")

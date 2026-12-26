@@ -140,6 +140,36 @@ class ExtendedLayout(unittest.TestCase):
         altered["courtyard"] = 1
         self.assertTrue(audit(altered))
 
+    def test_courtyard_gallery_uses_existing_area_tolerance(self):
+        # A proportional area fit leaves the gallery just short of the
+        # lower bedroom; varying its allocation must not change the brief.
+        from coordination_checks import inspect_plan
+        from extended_layout import _rows
+        from extended_patio import _options
+        from furnishing import dining_valid
+        from plan_quality import private_route
+
+        text = COURT.replace("Séjour : 30 m²", "Séjour : 31 m²")
+        parsed = interpret(text)
+        size = [round(parsed["envelope"][k]*1000)
+                for k in ("width", "depth", "wall", "partition")] + [800]
+        self.assertFalse(list(_options(_rows(parsed["rooms"]), size)))
+        for balanced in (False, True):
+            report, plans = evaluate(text, parsed["rooms"], parsed["envelope"], balanced=balanced)
+            self.assertTrue(report["feasible"], report)
+            self.assertEqual(len(plans), 3)
+            expected = {r["name"]: r["area"] for r in parsed["rooms"]}
+            for plan in plans:
+                for cell in plan["cells"]:
+                    target = expected[cell["name"]]
+                    self.assertEqual(cell["requested"], target)
+                    self.assertLessEqual(abs(Polygon(cell["polygon"]).area/1e6 - target),
+                                         target * .05)
+                issues, _ = inspect_plan(plan, parsed["program"]["requirements"], "fr")
+                self.assertFalse([i for i in issues if i["severity"] == "critical"], issues)
+                self.assertTrue(private_route(plan))
+                self.assertTrue(dining_valid(plan))
+
     def test_office_real_furniture_facade_and_reversal(self):
         for facing, side in [("north", 3), ("south", 1)]:
             plan = self.accepted(OFFICE.replace("north", facing), "office", "en")

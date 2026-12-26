@@ -9,7 +9,7 @@ import ezdxf
 from shapely import Polygon, box
 
 from export_validator import _pdf_text, _stream
-from guide_files import dxf, pdf, svg
+from guide_files import dxf, pdf, svg, section_svg
 from levels import generate
 from stepped_levels import propose
 
@@ -96,3 +96,20 @@ class GuidedSheets(unittest.TestCase):
         drawing = read_cad(dxf(plan))
         self.assertTrue(drawing.layouts.get("SMK-A3").query('INSERT[name=="SMK-NORD"]'))
         self.assertFalse(drawing.modelspace().query('LWPOLYLINE[layer=="SMK-COUR"]'))
+
+    def test_p12_section_diagram_recomputed_from_elevations(self):
+        for lang, stack in (("fr",self.home),("en",self.mixed)):
+            shape = ET.fromstring(section_svg(stack,lang))
+            labels = list(shape.itertext())
+            expected = ["+0,00 m","+2,55 m","+5,10 m","+7,65 m","+10,45 m"] if lang=="fr" else [
+                        "+0.00 m","+5.20 m","+7.70 m","+10.20 m","+13.00 m"]
+            self.assertEqual([text for text in labels if text.startswith("+")],expected)
+            self.assertTrue(any("coupe constructive" in text or "construction section" in text
+                                for text in labels))
+            p = deepcopy(stack[0])
+            p["level"]["section"]["top_mm"] += 50
+            with self.assertRaises(ValueError):
+                section_svg([p,*stack[1:]],lang)
+            for writer in (pdf,dxf,svg):
+                with self.assertRaises(ValueError):
+                    writer(p,lang)

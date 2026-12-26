@@ -48,7 +48,7 @@ function Findings({ warnings, rules, tr }) {
 }
 
 // SVG is an image, never HTML inserted into the application's DOM.
-function Drawing({ svg, label, tr }) {
+function Drawing({ svg, label, tr, zoomId="guide-zoom" }) {
   const image = useRef(null);
   const [zoomed,zoom] = useState(false);
   useEffect(()=>{
@@ -60,7 +60,7 @@ function Drawing({ svg, label, tr }) {
     <div className="overflow-auto rounded-lg border bg-white" style={{...border,maxHeight:zoomed ? "75vh" : undefined}}>
       <img ref={image} className={zoomed ? "w-[1600px] max-w-none" : "w-full"} alt={label}/>
     </div>
-    <button type="button" className="text-xs underline underline-offset-4" data-testid="guide-zoom"
+    <button type="button" className="text-xs underline underline-offset-4" data-testid={zoomId}
       aria-pressed={zoomed} onClick={()=>zoom(!zoomed)}>
       {zoomed ? tr("Afficher la planche entière","Fit sheet") : tr("Agrandir pour lire les cotes","Enlarge to read dimensions")}
     </button>
@@ -103,7 +103,50 @@ function Excerpts({ items, file, endpoint, tr, perform }) {
   </div>;
 }
 
-function FloorSummary({ floors, fr }) {
+function ImpactFacts({data,comparison,filename,tr}) {
+  const labels = {lot:tr("Lot","Lot"),size:tr("Terrain","Plot"),court:tr("Cour","Court"),
+    side:tr("Implantation depuis la rue","Position from street"),north:tr("Nord","North"),
+    frontage:tr("Façade","Frontage"),depth:tr("Profondeur","Depth")};
+  const value = v=>Array.isArray(v) ? v.join(" × ")+" m" :
+    v==="left" ? tr("Gauche","Left") : v==="right" ? tr("Droite","Right") : String(v);
+  return <details className="rounded-lg border p-2 text-xs" style={border} data-testid="guide-impact-facts" open>
+    <summary className="cursor-pointer font-medium">{tr("Plan d’impact","Lot plan")} · {filename || ""} · {data.pages} p.</summary>
+    <p className="mt-1" style={muted}>{tr("Indications à relire sur le document original ; aucune mesure graphique ni validation officielle.",
+      "Check detected labels on the original; no graphic measurements or official approval.")}</p>
+    <dl className="mt-1 space-y-1">{Object.entries(data.fields || {}).map(([k,v])=><div key={k} className="flex flex-wrap gap-1">
+      <dt>{labels[k] || k} :</dt><dd className="font-medium">{value(v)}</dd>
+    </div>)}</dl>
+    {!!data.evidence?.length && <ul className="mt-2">{data.evidence.map((e,i)=><li key={i}>
+      {labels[e.field] || e.field} · p. {e.page} ({e.source==="ocr" ? "OCR" : tr("Texte","Text")}) : {e.excerpt}
+    </li>)}</ul>}
+    {comparison?.status==="conflict" && <p role="alert" style={{color:"var(--danger)"}}>{tr("Contradictions","Conflicts")} : {comparison.conflicts.map(k=>labels[k] || k).join(", ")}</p>}
+    {!!comparison?.missing?.length && <p>{tr("À vérifier","Check missing")} : {comparison.missing.map(k=>labels[k] || k).join(", ")}</p>}
+  </details>;
+}
+
+function Comparison({choices,fr,tr}) {
+  if (!choices.length || !choices.every(c=>c.floors?.length && c.floors.every(f=>f.quality))) return null;
+  const total = (c,key)=>c.floors.every(f=>Number.isFinite(f.quality[key]))
+    ? formatArea(c.floors.reduce((sum,f)=>sum+f.quality[key],0),fr)+" m²" : "—";
+  const rows = [
+    [tr("Escalier et paliers","Stair and landings"),c=>total(c,"circulation_m2")],
+    [tr("Salles d’eau et WC","Bathrooms and WCs"),c=>total(c,"wet_room_m2")],
+    [tr("Rangements","Storage"),c=>total(c,"storage_m2")],
+    [tr("Pièces avec fenêtre sur cour","Rooms with court window"),c=>c.floors.every(f=>Array.isArray(f.quality.court_window_rooms)) ? c.floors.reduce((sum,f)=>sum+f.quality.court_window_rooms.length,0) : "—"],
+  ];
+  return <div className="overflow-x-auto rounded-lg border p-2" style={border} data-testid="guide-comparison">
+    <h3 className="text-sm font-medium">{tr("Comparer les variantes","Compare options")}</h3>
+    <table className="w-full text-xs mt-2">
+      <thead><tr><th scope="col"></th>{choices.map((c,i)=><th scope="col" key={i} className="px-2 text-right">{c.label}</th>)}</tr></thead>
+      <tbody>{rows.map(([name,val])=><tr key={name}><th scope="row" className="py-1 text-left font-normal">{name}</th>
+        {choices.map((c,i)=><td key={i} className="px-2 text-right whitespace-nowrap">{val(c)}</td>)}</tr>)}</tbody>
+    </table>
+    <p className="mt-1 text-xs" style={muted}>{tr("Mesures du dessin, pas une note ni une validation architecturale.",
+      "Measurements from the sketch, not a rating or architectural approval.")}</p>
+  </div>;
+}
+
+function FloorSummary({ floors, fr, tr }) {
   return <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]" data-testid="guide-floors">
     {floors.map((f,i)=><div key={i} className="min-w-0 rounded-lg border p-3" style={border}>
       <h4 className="mb-1 font-semibold">{f.label}</h4>
@@ -113,6 +156,11 @@ function FloorSummary({ floors, fr }) {
           <dd className="whitespace-nowrap tabular-nums">{room.area!=null ? formatArea(room.area,fr)+" m²" : "—"}</dd>
         </div>)}
       </dl>
+      {f.section && <div className="mt-2 border-t pt-2 text-xs" style={{...border,...muted}}>
+        {tr("Coupe indicative","Indicative section")} · +{formatArea(f.section.base_mm/1000,fr)} à +{formatArea(f.section.top_mm/1000,fr)} m
+        {!!f.section.risers && <p>{f.section.risers} {tr("contremarches","risers")} · {formatArea(f.section.rise_mm/10,fr)} cm</p>}
+        {!!f.quality?.court_window_rooms?.length && <p>{tr("Fenêtres sur cour","Court windows")} : {f.quality.court_window_rooms.join(", ")}</p>}
+      </div>}
     </div>)}
   </div>;
 }
@@ -123,7 +171,9 @@ function matchesChoice(data, choice) {
     const source = expected[i];
     return f.label===source.label && typeof f.svg==="string" && /<svg[\s>]/i.test(f.svg)
       && !!source.rooms?.length && f.rooms?.length===source.rooms.length
-      && source.rooms.every((r,j)=>r.name===f.rooms[j]?.name && r.area===f.rooms[j]?.area);
+      && source.rooms.every((r,j)=>r.name===f.rooms[j]?.name && r.area===f.rooms[j]?.area)
+      && JSON.stringify(source.section || null)===JSON.stringify(f.section || null)
+      && JSON.stringify(source.quality || null)===JSON.stringify(f.quality || null);
   });
 }
 
@@ -134,6 +184,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const tr = (a,b)=>fr ? a : b;
   const [file,attach] = useState(null);
   const [reading,read] = useState(null);
+  const [impactFile,attachImpact] = useState(null);
+  const [impactReading,readImpact] = useState(null);
+  const [adjustments,setAdjustments] = useState({});
+  const [change,setChange] = useState("");
   const [history,remember] = useState([]);
   const [report,setReport] = useState(null);
   const [reply,write] = useState("");
@@ -146,6 +200,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const [revision,setRevision] = useState(0);
   const [error,fail] = useState("");
   const picker = useRef(null);
+  const impactPicker = useRef(null);
   const current = useRef(null);
   const endpoint = path+"/guide/";
   const question = report?.question;
@@ -154,21 +209,23 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const provisional = warnings.length>0 || rules.some(r=>r.status!=="ok");
   const choices = report?.choices?.length ? report.choices : [{floors:report?.floors}];
   const choice = choices[index];
-  const ready = report?.ready===true && !!report.token && !question && !rules.some(r=>r.status==="blocked")
+  const ready = (!impactFile || !!impactReading) && report?.ready===true && !!report.token && !question && !rules.some(r=>r.status==="blocked")
     && report.alternatives===choices.length && !!choice?.floors?.length;
   const canStart = (!!text.trim() || !!file) && text.length<=4000;
   const canReply = !!reply.trim() && reply.length<=500 && history.length<16;
+  const checkImpact = ["impact","impact_source","survey","void","corner"].includes(question?.key)
+    || report?.impact_comparison?.status==="conflict";
   const checkSource = ["kind","line"].includes(question?.key) || (!question && !ready);
 
   function invalidate() {
     show(null); selectFloor(0); approve(false); fail("");
   }
   function edit() {
-    invalidate(); remember([]); setReport(null); pick(0); write("");
+    invalidate(); remember([]); setReport(null); pick(0); write(""); setAdjustments({}); setChange("");
   }
   useEffect(()=>{
     if (!guided) {
-      attach(null); read(null); remember([]); setReport(null); write("");
+      attach(null); read(null); attachImpact(null); readImpact(null); setAdjustments({}); setChange(""); remember([]); setReport(null); write("");
       pick(0); approve(false); show(null); selectFloor(0); fail("");
     }
   },[guided]);
@@ -183,12 +240,22 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     }
     toggle(true); edit(); read(null); attach(next);
   }
+  function chooseImpact(next) {
+    if (!next) return;
+    if (!/\.(pdf|png|jpe?g)$/i.test(next.name) || !next.size || next.size>maxBytes) {
+      fail(tr("Choisissez un PDF, PNG ou JPEG non vide de 8 Mio maximum.",
+        "Choose a non-empty PDF, PNG or JPEG up to 8 MiB.")); return;
+    }
+    toggle(true); attachImpact(next); readImpact(null); invalidate();
+    if (report) review(history.filter(a=>!["impact","impact_source","survey","void","corner","section","rooms","use"].includes(a.key)),
+      balanced,"",next,null);
+  }
   function perform(message,task) {
     run(async ()=>{
       fail(""); wait(message);
       try { await task(); }
       catch (error) {
-        if (error.response?.status===409) { edit(); read(null); }
+        if (error.response?.status===409) { edit(); read(null); readImpact(null); }
         let data = error.response?.data;
         if (data instanceof Blob && data.size<=65536) {
           try { data = JSON.parse(await data.text()); } catch { data = null; }
@@ -199,10 +266,11 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       } finally { wait(""); }
     });
   }
-  function payload(turns=history,mode=balanced,doc=reading) {
-    return {text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value}))};
+  function payload(turns=history,mode=balanced,doc=reading,im=impactReading) {
+    return {text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value})),
+      ...(im?.impact ? {impact:im.impact} : {}), ...(Object.keys(adjustments).length ? {adjustments} : {})};
   }
-  function review(turns=[],mode=balanced,restore="") {
+  function review(turns=[],mode=balanced,restore="",plan=impactFile,im=impactReading) {
     if (!canStart || busy) return;
     toggle(true);
     perform(tr("Analyse de la demande…","Reading the brief…"),async ()=>{
@@ -214,7 +282,14 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         doc = result.data; read(doc);
         wait(tr("Vérification du programme…","Checking your brief…"));
       }
-      const {data} = await api.post(endpoint+"review",payload(turns,mode,doc),{timeout});
+      if (plan && !im) {
+        wait(tr("Lecture du plan d’impact…","Reading the lot plan…"));
+        const type = /\.pdf$/i.test(plan.name) ? "application/pdf" : /\.png$/i.test(plan.name) ? "image/png" : "image/jpeg";
+        const result = await api.post(endpoint+"impact",plan,{timeout,headers:{"Content-Type":type}});
+        if (!result.data?.impact) throw new Error("Missing lot plan");
+        im = result.data; readImpact(im);
+      }
+      const {data} = await api.post(endpoint+"review",payload(turns,mode,doc,im),{timeout});
       invalidate(); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data);
       setRevision(n=>n+1);
     });
@@ -223,6 +298,17 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     const message = String(value).trim();
     if (!question || !message || message.length>500 || history.length>=16) return;
     review([...history,{key:question.key,value:message,prompt:question.prompt,label}]);
+  }
+  function revise() {
+    if (!change.trim() || change.length>500 || busy) return;
+    invalidate();
+    perform(tr("Révision de la demande…","Revising your brief…"),async ()=>{
+      const {data} = await api.post(endpoint+"revise",{...payload(),change:change.trim()},{timeout});
+      if (!data?.report || !Array.isArray(data.answers) || !data.adjustments) throw new Error("Invalid revision");
+      remember(data.answers.map(a=>history.find(h=>h.key===a.key && h.value===a.value) || a));
+      setAdjustments(data.adjustments); setReport(data.report); pick(0); write(""); setChange("");
+      setRevision(n=>n+1);
+    });
   }
   function changeMode(next) {
     if (next===balanced) return;
@@ -256,6 +342,9 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   }
 
   return <section data-testid="plan-guide" className="min-w-0 space-y-3 break-words">
+    <input hidden type="file" ref={impactPicker} data-testid="guide-impact-file"
+      accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpeg,.jpg"
+      onChange={e=>{chooseImpact(e.target.files?.[0]);e.target.value="";}}/>
     {!report ? <>
       <label className="block space-y-2">
         <span className="font-medium">{tr("Décrivez votre projet en une phrase","Describe your project in one sentence")}</span>
@@ -276,12 +365,21 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         <button className="p-2" type="button" data-testid="guide-remove" aria-label={tr("Retirer le PDF","Remove PDF")}
           onClick={()=>toggle(false)}><X size={16}/></button>
       </div>}
+      {impactFile && <div className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-1" style={border}>
+        <Paperclip size={15} className="shrink-0"/>
+        <span className="min-w-0 flex-1">{tr("Plan d’impact","Lot plan")} · {impactFile.name}</span>
+        <button className="p-2" type="button" aria-label={tr("Retirer le plan","Remove lot plan")}
+          onClick={()=>{attachImpact(null);readImpact(null);}}><X size={16}/></button>
+      </div>}
       <div className="flex flex-wrap items-center gap-2">
         <PrimaryBtn testId="guide-start" disabled={!canStart || busy} onClick={()=>review()}>
           <ArrowUp size={16}/>{tr("Démarrer le dialogue","Start a conversation")}
         </PrimaryBtn>
         <GhostBtn testId="guide-attach" onClick={()=>picker.current?.click()}>
           <Paperclip size={15}/>{file ? tr("Changer de PDF","Replace PDF") : tr("Joindre un PDF","Attach PDF")}
+        </GhostBtn>
+        <GhostBtn testId="guide-impact-attach" onClick={()=>impactPicker.current?.click()}>
+          <Paperclip size={15}/>{impactFile ? tr("Changer le plan d’impact","Replace lot plan") : tr("Joindre le plan d’impact","Attach lot plan")}
         </GhostBtn>
         {!guided && children}
       </div>
@@ -296,6 +394,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {reading && <p className="text-xs" style={muted} data-testid="guide-document">
             {file.name} · {reading.pages} p. · {reading.lots} {tr("lots repérés","lots identified")}
           </p>}
+          {impactReading && <ImpactFacts data={impactReading} comparison={report.impact_comparison}
+            filename={impactFile?.name} tr={tr}/>}
         </div>
         <GhostBtn testId="guide-edit" onClick={edit}>{tr("Modifier la demande","Edit brief")}</GhostBtn>
       </div>
@@ -312,6 +412,9 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       <div ref={current} tabIndex={-1} className="scroll-mt-24 space-y-3 outline-none" aria-live="polite">
         {file && checkSource && !!report.excerpts?.length && <Excerpts key={revision} items={report.excerpts}
           {...{file,endpoint,tr,perform}}/>}
+        {checkImpact && <GhostBtn testId="guide-impact-attach" onClick={()=>impactPicker.current?.click()}>
+          <Paperclip size={15}/>{impactFile ? tr("Changer le plan d’impact","Replace lot plan") : tr("Joindre le plan d’impact","Attach lot plan")}
+        </GhostBtn>}
         {question && <div className="space-y-2 border-l-2 pl-3" style={accent}>
           <h3 className="font-semibold" data-testid="guide-question">{question.prompt}</h3>
           {question.hint && <p className="text-xs" style={muted}>{question.hint}</p>}
@@ -340,6 +443,19 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </p>}
         <Findings warnings={!question && !ready ? [...warnings].reverse() : warnings} {...{rules,tr}}/>
       </div>
+      <div className="space-y-2 rounded-lg border p-3" style={border}>
+        <label htmlFor="guide-change" className="text-sm font-medium">{tr("Affiner la demande","Refine your brief")}</label>
+        <div className="flex flex-wrap items-end gap-2">
+          <textarea id="guide-change" data-testid="guide-change" className={input+" flex-1 basis-52"} style={field} rows={2} maxLength={500}
+            placeholder={tr("Par exemple : 4 chambres et cour au fond à droite.","For example: 4 bedrooms and court rear right.")}
+            value={change} onChange={e=>setChange(e.target.value)}/>
+          <PrimaryBtn testId="guide-revise" disabled={busy || !change.trim()} onClick={revise}>
+            <ArrowUp size={15}/>{tr("Appliquer","Apply")}
+          </PrimaryBtn>
+        </div>
+        <p className="text-xs" style={muted}>{tr("Cotes du terrain, cour, façade sur rue ou nombre de chambres. Les autres demandes restent à traiter manuellement.",
+          "Plot or court dimensions, street façade or bedroom count. Other changes require manual review.")}</p>
+      </div>
     </>}
     <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
       {tr("Mode de recherche","Search mode")}
@@ -358,7 +474,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {c.label || tr("Variante ","Variant ")+(i+1)}
         </button>)}
       </div>}
-      <FloorSummary floors={choice.floors} fr={fr}/>
+      <Comparison choices={choices} fr={fr} tr={tr}/>
+      <FloorSummary floors={choice.floors} fr={fr} tr={tr}/>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1" data-testid="guide-confirm" checked={consent}
           onChange={e=>{invalidate();approve(e.target.checked);}}/>
@@ -379,6 +496,13 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
         <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
           label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
+        {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
+          data-testid="guide-section">
+          <summary className="cursor-pointer font-medium">{tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>
+          <p className="text-xs mb-2" style={muted}>{tr("Niveaux théoriques ; vérifier les hauteurs libres et les éléments constructifs.",
+            "Nominal levels only; check headroom and construction.")}</p>
+          <Drawing svg={preview.section_svg} tr={tr} zoomId="guide-section-zoom" label={tr("Niveaux indicatifs","Indicative levels")}/>
+        </details>}
         <div className="flex flex-wrap items-center gap-2">
           <span>{tr("Exporter ce niveau","Export this floor")}</span>
           {["pdf","dxf"].map(format=><GhostBtn key={format} testId={"guide-"+format} onClick={()=>download(format)}>

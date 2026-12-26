@@ -28,7 +28,7 @@ def _runs(rows, length, gap):
         start = end+gap
 
 
-def _options(rows, size):
+def _options(rows, size, gallery_multiplier=1.0):
     W, H, a, t, door = size
     w, h = W-2*a, H-2*a
     beds = [r for r in rows if r["role"] == "bedroom"]
@@ -62,7 +62,13 @@ def _options(rows, size):
         for width in range(max(900, door+50), 1401, 100):
             # Square inside corner shared by the two gallery segments.
             arm = y-width
-            foot = arm-round((target["corridor"]*scale-west*width)/width)
+            # Permit the gallery to use a different proportion of its
+            # existing ±5% area allowance when common scaling cannot reach
+            # the bedroom doorways. Exact polygons are still independently
+            # verified, including the resulting living-room remainder.
+            gallery_area = min(target["corridor"]*1.05,
+                               target["corridor"]*scale*gallery_multiplier)
+            foot = arm-round((gallery_area-west*width)/width)
             if foot < 1800 or arm-foot < 1900:
                 continue
             if any(min(end, y)-max(start, foot) < door+220 for _, start, end in spans):
@@ -194,6 +200,14 @@ def courtyards(rows, env, size, *, seats=4, blind=()):
     Do not count copies of the same allocation as distinct distributions.
     """
     options = list(islice(_options(rows, size), 6))
+    if not options:
+        # Preserve the previous candidate sequence for programmes it can
+        # solve. A proportional fit can otherwise leave the gallery just
+        # short of a bedroom threshold, even with spare toleranced area.
+        for multiplier in (1.02, 1.04, 1.06):
+            options = list(islice(_options(rows, size, multiplier), 6))
+            if options:
+                break
     alternatives = ("living", "gallery", "both")
     for offset in range(3):
         for index, option in enumerate(options):
