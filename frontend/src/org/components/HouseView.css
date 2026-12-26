@@ -1,0 +1,11 @@
+.smk-house { color:inherit; font-size:14px; line-height:1.5; min-width:0; }
+.smk-house nav,.smk-house .smk-tools,.smk-house label { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0; }
+.smk-house button { background:transparent; color:inherit; border:1px solid var(--org-border,#d4d2cb); border-radius:8px; font:inherit; font-weight:500; padding:7px 11px; min-height:38px; cursor:pointer; }
+.smk-house button[aria-pressed=true] { background:#294943; color:#fff; border-color:#294943; }
+.smk-house .smk-tools button { font-size:13px; }
+.smk-house input[type=range] { flex:1; min-width:115px; accent-color:#294943; }
+.smk-house canvas { display:block; width:100%; height:clamp(310px,57vh,690px); touch-action:none; border-radius:10px; cursor:grab; }
+.smk-house canvas:active { cursor:grabbing; }
+.smk-house p { margin:5px 0 0; }
+.smk-house .smk-summary { font-weight:500; }
+.smk-house .smk-note { color:var(--ink-muted,#625e56); font-size:12px; }

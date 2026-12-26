@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 import guide
 import guide_rules
+from guide_construction import construction_model
 
 PDF_LIMIT = 8*1024**2
 JSON_LIMIT = 768*1024
@@ -218,7 +219,8 @@ def serve(body, secret, scope, fmt):
                        all(p.get("level", {}).get("section") for p in stack) else None)
             return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang)) for p in stack],
                         warnings=result["warnings"], section_svg=section,
-                        space_model=_space_model(stack) if section else None)
+                        space_model=_space_model(stack) if section else None,
+                        construction_model=construction_model(stack) if section else None)
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:
         _gate.release()

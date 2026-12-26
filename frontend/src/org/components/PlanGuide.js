@@ -497,7 +497,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
         <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
           label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
-        {preview.space_model && <SpacePreview key={index} model={preview.space_model} fr={fr}/>}
+        {preview.space_model && <SpacePreview key={"model-"+index} model={preview.space_model} construction={preview.construction_model} fr={fr}/>}
         {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
           data-testid="guide-section">
           <summary className="cursor-pointer font-medium">{tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>

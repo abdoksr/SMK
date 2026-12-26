@@ -280,3 +280,27 @@ test("confirmed volumes stay optional, export offline without WebGL and disappea
   await click("guide-choice-1");
   expect(find("guide-spaces")).toBeNull();
 });
+
+test("construction for the approved floor stack is separate from the legacy space download",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(ready); await click("guide-start");
+  expect(find("house-json")).toBeNull();
+  await click("guide-confirm");
+  const space_model={unit:"mm",floors};
+  const construction_model={unit:"mm",schema:"smk.construction.1",floors:floors.map(f=>({...f,elements:[]}))};
+  response({...preview(floors),space_model,construction_model}); await click("guide-draw");
+  expect(find("spaces-toggle").textContent).toContain("maquette");
+  await click("house-json");
+  const [file,name]=downloadLocal.mock.calls[0];
+  expect(name).toBe("smk-construction.json");
+  const reader=new FileReader();
+  const body=new Promise(resolve=>{reader.onload=()=>resolve(reader.result);});
+  reader.readAsText(file);
+  expect(JSON.parse(await body)).toEqual(construction_model);
+  await click("spaces-toggle");
+  await click("house-switch");
+  expect(find("guide-spaces").textContent).toContain("Volumes indicatifs");
+  await click("guide-confirm");
+  expect(find("house-json")).toBeNull();
+});
