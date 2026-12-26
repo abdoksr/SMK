@@ -83,6 +83,7 @@ test("one sentence leads to one question. Options, variants, explicit review and
   response(preview(choice)); await click("guide-draw");
   const approved = {...answered,token:ready.token,confirmed:true,index:1};
   expect(latest()).toEqual([url+"preview",approved,{timeout:180000}]);
+  expect(find("guide-spaces")).toBeNull();
   expect(find("guide-preview").querySelector("svg text")).toBeNull();
   expect(find("guide-preview").querySelector("img").src).toBe("blob:local-test");
   await click("guide-zoom");
@@ -256,4 +257,26 @@ test("real model measurements are compared without inventing a quality rating",a
   await click("guide-draw");
   expect(find("guide-section").textContent).toContain("Coupe altimétrique indicative");
   expect(find("guide-section").querySelector("img").src).toBe("blob:local-test");
+});
+
+test("confirmed volumes stay optional, export offline without WebGL and disappear after a change",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(ready); await click("guide-start");
+  expect(find("guide-spaces")).toBeNull();
+  await click("guide-confirm");
+  const space_model = {unit:"mm",floors:floors.map(({label},i)=>({
+    label,elevation_mm:i*2800,height_mm:2800,
+    cells:[{name:"Séjour",role:"living",polygon:[[0,0],[4000,0],[4000,4000],[0,4000]]}]
+  }))};
+  response({...preview(floors),space_model}); await click("guide-draw");
+  expect(find("spaces-toggle").getAttribute("aria-expanded")).toBe("false");
+  await click("spaces-toggle");
+  expect(find("guide-spaces").textContent).toContain("Vue 3D indisponible");
+  expect(find("guide-preview").querySelector("img")).not.toBeNull();
+  await click("spaces-json");
+  expect(downloadLocal).toHaveBeenCalledWith(expect.any(Blob),"smk-espaces.json");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  await click("guide-choice-1");
+  expect(find("guide-spaces")).toBeNull();
 });

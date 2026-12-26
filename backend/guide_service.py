@@ -190,6 +190,16 @@ def revise(body, secret, scope):
         _gate.release()
 
 
+def _space_model(stack):
+    """Minimal geometry for the confirmed P12 sketch. Never include the brief or receipts."""
+    return dict(unit="mm", floors=[
+        dict(label=p["label"], elevation_mm=p["elevation_mm"], height_mm=p["height_mm"],
+             cells=[dict(name=c["name"], role=c["role"], polygon=c["polygon"])
+                    for c in p["cells"] if c["role"] != "terrace"])
+        for p in stack
+    ])
+
+
 def serve(body, secret, scope, fmt):
     import guide_files
     if not _gate.acquire(timeout=5):
@@ -207,7 +217,8 @@ def serve(body, secret, scope, fmt):
             section = (guide_files.section_svg(stack, body.lang) if len(stack) == 4 and
                        all(p.get("level", {}).get("section") for p in stack) else None)
             return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang)) for p in stack],
-                        warnings=result["warnings"], section_svg=section)
+                        warnings=result["warnings"], section_svg=section,
+                        space_model=_space_model(stack) if section else None)
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:
         _gate.release()

@@ -126,6 +126,26 @@ class Guided(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 worker(invalid)
 
+    def test_confirmed_space_model(self):
+        for balanced in (False, True):
+            d, r, variants = self.play(balanced=balanced)
+            self.assertNotIn("space_model", r)
+            for i, stack in enumerate(variants):
+                choice = Choice(**d, token=r["token"], confirmed=True, index=i)
+                model = serve(choice, self.secret, self.scope, "preview")["space_model"]
+                self.assertEqual(set(model), {"unit", "floors"})
+                self.assertEqual(model["unit"], "mm")
+                self.assertEqual(len(model["floors"]), 4)
+                for floor, p in zip(model["floors"], stack):
+                    self.assertEqual(set(floor), {"label", "elevation_mm", "height_mm", "cells"})
+                    for key in ("label", "elevation_mm", "height_mm"):
+                        self.assertEqual(floor[key], p[key])
+                    self.assertEqual(floor["cells"], [
+                        {k: c[k] for k in ("name", "role", "polygon")}
+                        for c in p["cells"] if c["role"] != "terrace"])
+            with self.assertRaises(HTTPException):
+                serve(choice.model_copy(update={"confirmed": False}), self.secret, self.scope, "preview")
+
     def test_preview_export_and_invalidation(self):
         d, r, _ = self.play()
         c = Choice(**d, token=r["token"], confirmed=True, index=0)

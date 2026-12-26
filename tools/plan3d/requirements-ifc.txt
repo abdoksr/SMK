@@ -1,0 +1,3 @@
+# Export IFC local facultatif. À installer dans un environnement séparé.
+ifcopenshell==0.8.5
+shapely==2.1.2

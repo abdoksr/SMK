@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
+import SpacePreview from "./SpacePreview";
 import { formatArea } from "./StudioPlan";
 import { downloadLocal } from "./studyFiles";
 
@@ -496,6 +497,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
         <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
           label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
+        {preview.space_model && <SpacePreview key={index} model={preview.space_model} fr={fr}/>}
         {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
           data-testid="guide-section">
           <summary className="cursor-pointer font-medium">{tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>
