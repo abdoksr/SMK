@@ -5,6 +5,8 @@ import unittest
 
 import ezdxf
 from fastapi import HTTPException
+from reportlab.lib.units import mm
+from export_validator import _pdf_text, _stream
 from shapely import Polygon
 import guide
 import guide_service as api
@@ -69,7 +71,13 @@ class HousingGuide(unittest.TestCase):
             self.assertTrue(poly.closed)
             self.assertTrue(cells.pop(poly.get_xdata("SMK")[0].value).equals(Polygon(poly.get_points("xy"))))
         self.assertFalse(cells)
-        self.assertTrue(get(r["token"],"pdf").startswith(b"%PDF"))
+        pdf = get(r["token"],"pdf")
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        marks = _pdf_text(_stream(pdf)[1])
+        rows = [float(point.split()[1])/mm for label, point, _ in marks
+                if label.startswith("Points à revoir dans SMK")]
+        self.assertEqual(len(rows),1)
+        self.assertGreaterEqual(rows[0],26.99)
 
     def test_duplex_summary_matches_actual_rooms(self):
         text = PLOT.replace("9 × 11","12 × 12").replace("de 9 m","de 12 m").replace("2 chambres","3 chambres")

@@ -360,7 +360,10 @@ def _sheet(sheet, plan, lang):
         details.append(tr(f"Passage libre minimal dessiné de {clear:g} mm.", f"Minimum drawn door clearance of {clear:g} mm."))
     details.extend(cad.fitting_notes(plan, lang))
     details.extend(guide.get("notes", ()))
-    step = min(7, (y-43)/len(details))
+    # Keep the last baseline at least 6 mm above the footer rule. The
+    # limitations heading, its three lines and optional review count follow.
+    reserved = 21 + 6 + 12 + 3*7 + (9 if plan.get("issues") else 0)
+    step = min(7, (y-reserved)/len(details))
     for detail in details:
         y -= step
         label(311, y, detail, 9.5)
