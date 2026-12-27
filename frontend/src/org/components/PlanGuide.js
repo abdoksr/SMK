@@ -146,7 +146,43 @@ function Comparison({choices,fr,tr}) {
   </div>;
 }
 
+function ResidentialSummary({ details, fr, tr }) {
+  if (!details) return null;
+  const d = details;
+  const facts = [];
+  const metres = mm=>(mm / 1000).toLocaleString(fr ? "fr-FR" : "en-GB",{maximumFractionDigits:3})+" m";
+  if (Number.isFinite(d.sedari_length_mm) && d.sedari_length_mm > 0) {
+    facts.push(tr("Longueur des sedaris","Sedari length")+" · "+metres(d.sedari_length_mm));
+  }
+  if (d.family_room === true) facts.push(tr("Salon familial séparé","Separate family room"));
+  if (d.kitchen === "semi") {
+    const width = Number.isFinite(d.kitchen_opening_mm) && d.kitchen_opening_mm > 0
+      ? tr(" · ouverture de "," · opening ")+metres(d.kitchen_opening_mm) : "";
+    facts.push(tr("Cuisine semi-ouverte","Semi-open kitchen")+width);
+  } else if (d.kitchen_closed === true) {
+    facts.push(d.kitchen_court_door === true
+      ? tr("Cuisine fermée avec porte sur cour","Closed kitchen with a courtyard door")
+      : tr("Cuisine fermée","Closed kitchen"));
+  } else if (d.kitchen_closed === false) {
+    facts.push(tr("Cuisine ouverte","Open kitchen"));
+  }
+  if (d.shop_independent_entry === true) facts.push(tr("Entrée indépendante du commerce","Separate shop entrance"));
+  if (typeof d.entrance_screened === "boolean") {
+    facts.push(d.entrance_screened
+      ? tr("Vue masquée dans l’axe de l’entrée depuis la rue","View screened along the street entrance axis")
+      : tr("Intimité à vérifier depuis la porte sur rue","Check privacy at the street entrance"));
+  }
+  if (!facts.length) return null;
+  return <div className="space-y-1 border-l-2 pl-3" style={accent} data-testid="guide-residential">
+    <h3 className="font-medium">{tr("Maison marocaine","Moroccan home")}</h3>
+    <ul className="ml-4 list-disc text-xs">{facts.map(f=><li key={f}>{f}</li>)}</ul>
+    <p className="text-xs" style={muted}>{tr("L’architecte doit encore vérifier les vues de biais et le vis-à-vis.",
+      "The architect still needs to check oblique views and overlooking.")}</p>
+  </div>;
+}
+
 function FloorSummary({ floors, fr, tr }) {
+  const directions = {west:tr("ouest","west"),east:tr("est","east"),south:tr("sud","south"),north:tr("nord","north")};
   return <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(190px,1fr))]" data-testid="guide-floors">
     {floors.map((f,i)=><div key={i} className="min-w-0 rounded-lg border p-3" style={border}>
       <h4 className="mb-1 font-semibold">{f.label}</h4>
@@ -160,6 +196,10 @@ function FloorSummary({ floors, fr, tr }) {
         {tr("Coupe indicative","Indicative section")} · +{formatArea(f.section.base_mm/1000,fr)} à +{formatArea(f.section.top_mm/1000,fr)} m
         {!!f.section.risers && <p>{f.section.risers} {tr("contremarches","risers")} · {formatArea(f.section.rise_mm/10,fr)} cm</p>}
         {!!f.quality?.court_window_rooms?.length && <p>{tr("Fenêtres sur cour","Court windows")} : {f.quality.court_window_rooms.join(", ")}</p>}
+        {directions[f.quality?.frontage] && !!f.quality.street_window_rooms?.length && <p>
+          {tr("Fenêtres sur rue","Street windows")} ({directions[f.quality.frontage]}) · {f.quality.street_window_rooms.join(", ")}
+          {f.quality.frontage!=="north" && tr(" · étudier l’ombrage"," · review shading")}
+        </p>}
       </div>}
     </div>)}
   </div>;
@@ -188,6 +228,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const [impactReading,readImpact] = useState(null);
   const [adjustments,setAdjustments] = useState({});
   const [change,setChange] = useState("");
+  const [awaitingReply,setAwaitingReply] = useState(false);
   const [history,remember] = useState([]);
   const [report,setReport] = useState(null);
   const [reply,write] = useState("");
@@ -202,6 +243,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const picker = useRef(null);
   const impactPicker = useRef(null);
   const current = useRef(null);
+  const errorBox = useRef(null);
   const endpoint = path+"/guide/";
   const question = report?.question;
   const rules = report?.rules ?? reading?.rules ?? [];
@@ -230,8 +272,13 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     }
   },[guided]);
   useEffect(()=>{
-    if (report) current.current?.focus();
-  },[report]);
+    if (!report) return;
+    current.current?.focus({preventScroll:true});
+    current.current?.scrollIntoView?.({block:"start"});
+  },[report,revision]);
+  useEffect(()=>{
+    if (error) errorBox.current?.scrollIntoView?.({block:"nearest"});
+  },[error]);
   function chooseFile(next) {
     if (!next) return;
     if (!/\.pdf$/i.test(next.name) || !next.size || next.size>maxBytes) {
@@ -247,7 +294,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         "Choose a non-empty PDF, PNG or JPEG up to 8 MiB.")); return;
     }
     toggle(true); attachImpact(next); readImpact(null); invalidate();
-    if (report) review(history.filter(a=>!["impact","impact_source","survey","void","corner","section","rooms","use"].includes(a.key)),
+    if (report) review(history.filter(a=>!["impact","impact_source","survey","void","corner","section","rooms","use","reception","kitchen","privacy"].includes(a.key)),
       balanced,"",next,null);
   }
   function perform(message,task) {
@@ -290,7 +337,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         im = result.data; readImpact(im);
       }
       const {data} = await api.post(endpoint+"review",payload(turns,mode,doc,im),{timeout});
-      invalidate(); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data);
+      invalidate(); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data); setAwaitingReply(false);
       setRevision(n=>n+1);
     });
   }
@@ -306,7 +353,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       const {data} = await api.post(endpoint+"revise",{...payload(),change:change.trim()},{timeout});
       if (!data?.report || !Array.isArray(data.answers) || !data.adjustments) throw new Error("Invalid revision");
       remember(data.answers.map(a=>history.find(h=>h.key===a.key && h.value===a.value) || a));
-      setAdjustments(data.adjustments); setReport(data.report); pick(0); write(""); setChange("");
+      const sameQuestion = !!question && question.key===data.report.question?.key;
+      setAwaitingReply(sameQuestion);
+      setAdjustments(data.adjustments); setReport(data.report); pick(0); setChange("");
+      if (!sameQuestion || question.prompt!==data.report.question.prompt) write("");
       setRevision(n=>n+1);
     });
   }
@@ -375,6 +425,11 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         <PrimaryBtn testId="guide-start" disabled={!canStart || busy} onClick={()=>review()}>
           <ArrowUp size={16}/>{tr("Démarrer le dialogue","Start a conversation")}
         </PrimaryBtn>
+        {!text.trim() && !file && !impactFile && <GhostBtn testId="guide-moroccan-example" onClick={()=>{
+          changeText(tr("Maison marocaine R+2 sur terrain 8 x 10 m, cour 3 x 4 m au fond à droite, 3 chambres.",
+            "Moroccan R+2 house on an 8 x 10 m site, courtyard 3 x 4 m at the rear right, 3 bedrooms."));
+          toggle(true); fail("");
+        }}>{tr("Maison marocaine R+2","Moroccan R+2 home")}</GhostBtn>}
         <GhostBtn testId="guide-attach" onClick={()=>picker.current?.click()}>
           <Paperclip size={15}/>{file ? tr("Changer de PDF","Replace PDF") : tr("Joindre un PDF","Attach PDF")}
         </GhostBtn>
@@ -416,6 +471,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           <Paperclip size={15}/>{impactFile ? tr("Changer le plan d’impact","Replace lot plan") : tr("Joindre le plan d’impact","Attach lot plan")}
         </GhostBtn>}
         {question && <div className="space-y-2 border-l-2 pl-3" style={accent}>
+          {awaitingReply && <p role="status" className="text-sm" data-testid="guide-awaiting-reply">
+            {tr("Modification prise en compte. Répondez à la question ci-dessous pour continuer.",
+              "Change applied. Answer the question below to continue.")}
+          </p>}
           <h3 className="font-semibold" data-testid="guide-question">{question.prompt}</h3>
           {question.hint && <p className="text-xs" style={muted}>{question.hint}</p>}
           {history.length>=16 ? <p role="alert">{tr("Limite de 16 réponses atteinte. Modifiez la demande.",
@@ -447,14 +506,17 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         <label htmlFor="guide-change" className="text-sm font-medium">{tr("Affiner la demande","Refine your brief")}</label>
         <div className="flex flex-wrap items-end gap-2">
           <textarea id="guide-change" data-testid="guide-change" className={input+" flex-1 basis-52"} style={field} rows={2} maxLength={500}
-            placeholder={tr("Par exemple : 4 chambres et cour au fond à droite.","For example: 4 bedrooms and court rear right.")}
-            value={change} onChange={e=>setChange(e.target.value)}/>
+            placeholder={tr("Je veux deux chambres et une cour de 3 × 4 m au fond à droite.","2 bedrooms and courtyard 3 × 4 m rear right.")}
+            value={change} onChange={e=>setChange(e.target.value)} onKeyDown={e=>{
+              if (e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); revise(); }
+            }}/>
           <PrimaryBtn testId="guide-revise" disabled={busy || !change.trim()} onClick={revise}>
             <ArrowUp size={15}/>{tr("Appliquer","Apply")}
           </PrimaryBtn>
         </div>
-        <p className="text-xs" style={muted}>{tr("Cotes du terrain, cour, façade sur rue ou nombre de chambres. Les autres demandes restent à traiter manuellement.",
-          "Plot or court dimensions, street façade or bedroom count. Other changes require manual review.")}</p>
+        <p className="text-xs" style={muted}>{tr(
+          "Pour un R+2, modifiez le terrain, la cour, la façade sur rue, les chambres, le salon, la cuisine ou l’intimité à l’entrée. Un garage ou des logements indépendants demandent une étude manuelle.",
+          "For R+2, change the plot, courtyard, street frontage, bedroom count, reception, kitchen or entry privacy. Garages and separate homes require manual design.")}</p>
       </div>
     </>}
     <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
@@ -475,6 +537,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </button>)}
       </div>}
       <Comparison choices={choices} fr={fr} tr={tr}/>
+      <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
       <FloorSummary floors={choice.floors} fr={fr} tr={tr}/>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1" data-testid="guide-confirm" checked={consent}
@@ -511,7 +574,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       </div>}
     </>}
     {pending && <p role="status" style={muted}>{pending}</p>}
-    {error && <p role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
+    {error && <p ref={errorBox} role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
     {guided && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>
       {!!history.length && <GhostBtn testId="guide-back" onClick={()=>{
         const previous = history[history.length-1];

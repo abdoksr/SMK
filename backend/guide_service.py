@@ -43,7 +43,8 @@ class Review(Input):
     answers: list[Reply] = Field(default_factory=list, max_length=16)
     document: Evidence | None = None
     impact: Evidence | None = None
-    adjustments: dict[Literal["site", "court", "side", "rooms", "street"], Annotated[str, StringConstraints(min_length=1, max_length=500)]] = Field(default_factory=dict, max_length=5)
+    adjustments: dict[Literal["site", "court", "side", "rooms", "street", "reception", "kitchen", "privacy"],
+                      Annotated[str, StringConstraints(min_length=1, max_length=500)]] = Field(default_factory=dict, max_length=8)
     balanced: bool = Field(default=False, strict=True)
     lang: Literal["fr", "en"] = "fr"
 

@@ -1125,6 +1125,10 @@ async def verify(app):
 async def run(app):
     if not selected():
         return
+    if os.getenv("SMK_PREVIEW_SUITE") == "residential":
+        from verify_p13 import preview
+        app.state.residential_check = asyncio.create_task(asyncio.to_thread(preview, log))
+        return
     requests = logging.getLogger("httpx")
     level = requests.level
     requests.setLevel(logging.WARNING)

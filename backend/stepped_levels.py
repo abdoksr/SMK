@@ -19,6 +19,7 @@ from extended_geometry import Drawing
 from levels_layout import BAY, FLIGHT, LANDING, _stairs
 from plan_geometry import reflect
 from plan_quality import audit
+from residential_geometry import draw_day, measure
 from wc_clearance import PAN_DEPTH, USE
 
 
@@ -38,6 +39,9 @@ class Site:
     commercial: bool
     bedrooms: int
     fr: bool
+    reception: str | None = None
+    kitchen: str = "open"
+    privacy: bool = False
 
     def text(self, fr, en):
         return fr if self.fr else en
@@ -270,7 +274,17 @@ class Plate(Drawing):
     def draw(self, layout, schedule):
         stairs = self.stair()
         short = self.roof or self.shop
-        if self.compact:
+        residential_day = self.site.reception and not (short or schedule)
+        direct = residential_day and self.site.kitchen == "courtyard"
+        if residential_day and (direct or self.compact):
+            # Maintain a second, independent door from the landing to the court.
+            end = self.right - self.t - 1100
+            if end >= self.corner + self.a + 1200:
+                self.hall_end = end
+                self.wall(end, self.low+self.t, end+self.t, self.recess)
+            elif direct:
+                raise ValueError("court_door")
+        elif self.compact:
             # Preserve a direct route to every door and the courtyard access.
             # The rightmost habitable room can then gain its own court-facing
             # bay, without sacrificing any existing room or opening.
@@ -284,7 +298,7 @@ class Plate(Drawing):
                 self.wall(end,self.low+self.t,end+self.t,self.lip)
         landing = box(self.a, self.low+self.t, self.core if short else self.hall_end, self.lip)
         if self.cut and not short and self.recess > self.lip:
-            landing = landing.union(box(self.corner+self.t, self.lip, self.right, self.recess))
+            landing = landing.union(box(self.corner+self.t, self.lip, self.hall_end, self.recess))
         hall = self.space("corridor", self.tr("Palier", "Landing"), landing)
         if self.roof:
             self.terrace(hall)
@@ -303,6 +317,8 @@ class Plate(Drawing):
                 if schedule:
                     self.wall(left, self.low, self.hall_end+self.t if self.hall_end<self.right else self.right, self.low+self.t)
                     self.night(hall, schedule, layout)
+                elif residential_day:
+                    draw_day(self, left, hall, layout)
                 else:
                     self.day(left, hall, layout, entry)
             self.services(access)
@@ -318,7 +334,7 @@ class Plate(Drawing):
         heights = self.site.heights
         level = dict(index=i, label=labels[i], elevation_mm=sum(heights[:i]),
                      stairs=stairs, landing_depth_mm=self.hall, landing_cell=hall)
-        plan.update(level=level, engine_version="P12", label=level["label"], elevation_mm=level["elevation_mm"],
+        plan.update(level=level, engine_version="P13" if self.site.reception else "P12", label=level["label"], elevation_mm=level["elevation_mm"],
                     height_mm=self.site.roof_height if self.roof else heights[i],
                     court_mm=None, footprint_area=self.outer.area/1e6)
         if self.cut:
@@ -420,7 +436,7 @@ def _validate_stack(site, plans):
             expected = [left, site.depth-site.court_depth, left+site.court_width, site.depth]
         if expected != p["court_mm"]:
             return False
-        court_doors = street_doors = 0
+        court_doors = street_doors = kitchen_doors = 0
         for o in p["openings"]:
             if o["a"] and o["b"]:
                 continue
@@ -437,7 +453,13 @@ def _validate_stack(site, plans):
                     street_doors += 1
                 elif o.get("court_access") and o["a"] == hall:
                     court_doors += 1
+                elif o.get("court_access") and any(c["number"] == o["a"] and c["role"] == "kitchen"
+                                                   for c in p["cells"]):
+                    kitchen_doors += 1
+                else:
+                    return False
         if (street_doors != (1+int(site.commercial) if index == 0 else 0)
+                or kitchen_doors != int(site.kitchen == "courtyard" and index == site.start)
                 or court_doors != int(index == site.start)):
             return False
         bedrooms += sum(c["role"] == "bedroom" for c in p["cells"])
@@ -493,7 +515,8 @@ def _option(site, layout, hall, lang, compact=False, niche=False):
     warnings.append(site.text(
         "Coupe de principe : cotes sol à sol uniquement ; dalle, hauteur libre et échappée d’escalier à valider.",
         "Indicative section: floor-to-floor levels only; slab, clear height and stair headroom require validation."))
-    return dict(floors=plans, warnings=warnings, usable_area=round(sum(p["usable_area"] for p in plans), 2),
+    measured = {"residential": measure(site, plans)} if site.reception else {}
+    return dict(floors=plans, warnings=warnings, **measured, usable_area=round(sum(p["usable_area"] for p in plans), 2),
                 section=[p["level"]["section"] for p in plans]), None
 
 
@@ -506,7 +529,7 @@ def _mm(value):
 
 def propose(*, width, depth, court_width, court_depth, side="left", start=0, commercial=False,
             heights=(3, 3, 3), wall=.2, partition=.1, laundry=9, roof_height=2.8, bedrooms=None,
-            balanced=False, lang="fr"):
+            balanced=False, lang="fr", profile=None):
     """Propose a programme from a rectangular lot in metres, never a compliance verdict.
 
     The drawing uses a validated common core, an upper wet stack and a front
@@ -532,12 +555,27 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
     if type(bedrooms) is not int or bedrooms not in ((1, 2) if commercial else (2, 3, 4)):
         return fail("Cette distribution accueille 1 à 2 chambres avec commerce, 2 à 4 sans commerce.",
                     "This layout supports 1–2 bedrooms with a shop, 2–4 otherwise.")
+    choices = {}
+    if profile is not None:
+        if (not isinstance(profile, dict) or profile.get("reception", "modern") not in ("moroccan","modern","both")
+                or profile.get("kitchen","open") not in ("open","closed","semi","courtyard")
+                or type(profile.get("privacy",False)) is not bool):
+            return fail("Vérifier les choix de réception, de cuisine et d’intimité.",
+                        "Check reception, kitchen and privacy choices.")
+        choices = dict(reception=profile.get("reception","modern"),
+                       kitchen=profile.get("kitchen","open"), privacy=profile.get("privacy",False))
+        if choices["reception"] == "both" and bedrooms >= (2 if commercial else 4):
+            return fail("Aucun espace libre pour le salon familial avec ce nombre de chambres dans ce modèle.",
+                        "No free space for the family room with this bedroom count in this layout family.")
+        if choices["kitchen"] == "courtyard" and start != int(commercial):
+            return fail("L’accès direct exige une cour qui débute au niveau de la cuisine.",
+                        "A direct courtyard door requires the court to start on the kitchen level.")
     try:
         if not isinstance(heights, (list, tuple)) or len(heights) != 3:
             raise ValueError("heights")
         site = Site(_mm(width), _mm(depth), _mm(court_width), _mm(court_depth), _mm(wall), _mm(partition),
                     tuple(map(_mm, heights)), _mm(roof_height), _mm(laundry)*1000,
-                    side == "left", start, commercial, bedrooms, fr)
+                    side == "left", start, commercial, bedrooms, fr, **choices)
     except (ValueError, ArithmeticError):
         return fail("Fournir les dimensions positives en mètres et trois hauteurs de sol à sol.",
                     "Provide positive dimensions in metres and three floor-to-floor heights.")
@@ -560,6 +598,14 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                     "La distribution proposée demande 3,55 m pour le mobilier et les accès.",
                     f"The front strip is at most {front/1000:g} m deep. This layout needs 3.55 m for furniture and access.")
     explanations = {
+        "profile": ("Les choix résidentiels ne sont pas tous vérifiés dans ce modèle.",
+                    "The layout could not satisfy all residential choices."),
+        "sedari": ("Recul insuffisant pour le sedari en L et sa zone d’usage de 80 cm.",
+                   "Insufficient clearance for the L-shaped seating and its 800 mm approach."),
+        "court_route": ("Accès de 80 cm aux deux portes sur cour non vérifié.",
+                        "Could not verify an 800 mm route to both court doors."),
+        "court_door": ("Cour trop étroite pour les deux accès depuis le palier et la cuisine.",
+                       "The court is too narrow for separate doors from the landing and kitchen."),
         "court": ("Profondeur de cour insuffisante pour la baie hors douche dans ce modèle.",
                   "The court depth does not accommodate a window away from the shower in this layout."),
         "day": ("Largeur insuffisante pour le séjour, la cuisine et la table.", "Too narrow for living, kitchen and dining."),

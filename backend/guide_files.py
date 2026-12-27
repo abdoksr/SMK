@@ -29,7 +29,13 @@ def _model(plan, lang):
         notes.append((f"Sol +{base} m / haut +{top} m · indicatif" if fr else
                       f"Floor +{base} m / top +{top} m · indicative"))
     if "court_mm" in plan:
-        guide["street"] = "RUE   /   Nord à préciser" if fr else "STREET   /   North unknown"
+        direction = plan.get("quality", {}).get("frontage")
+        if direction:
+            fr_direction = {"north":"nord","south":"sud","east":"est","west":"ouest"}[direction]
+            guide["street"] = (f"RUE   /   {fr_direction.upper()} déclaré" if fr else
+                               f"STREET   /   {direction.upper()} as stated")
+        else:
+            guide["street"] = "RUE   /   Nord à préciser" if fr else "STREET   /   North unknown"
         if plan.get("covered_area") is not None:
             name = "Emprise couverte" if fr else "Covered footprint"
             notes.append(f'{name} · {files._area(plan["covered_area"], lang)} m²')

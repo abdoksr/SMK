@@ -2,6 +2,7 @@
 import re
 
 from guide_rules import norm
+import residential_brief as residential
 
 NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?"
 PAIR = rf"({NUMBER})\s*m?\s*(?:x|\*|sur|by)\s*({NUMBER})\s*(?:m(?:etres?)?)?"
@@ -13,7 +14,7 @@ PREFIX = re.compile(r"^(?:svp[, ]+|je (?:veux|voudrais|souhaite|prefere|aimerais
                      r"(?:mets|mettre|passe|passer|change|changer|modifie|modifier|deplace|deplacer|"
                      r"agrandis|agrandir|reduis|reduire|choisis|choisir|ajuste|ajuster) +"
                      r"(?:(?:a|au|la|le|les|l') +)?|(?:change|move|set|make|use|i want|i'd like) +|"
-                     r"(?:la|le|les|the) +)")
+                     r"(?:la|le|les|the) +|(?:une?|a) +(?=cour\b|courtyard\b|terrain\b|cuisine\b|salon\b|entree\b|patio\b))")
 
 
 class InvalidReply(ValueError):
@@ -30,13 +31,15 @@ def canonical(groups):
 
 
 def validate_adjustments(values):
-    if not isinstance(values, dict) or set(values)-{"site","court","side","rooms","street"}:
+    if not isinstance(values, dict) or set(values)-{"site","court","side","rooms","street"}-residential.OPTIONS.keys():
         raise InvalidReply("Modifications non reconnues. / Unsupported changes.")
     clean = {}
     for key, value in values.items():
         if not isinstance(value, str) or not 1 <= len(value) <= 80:
             raise InvalidReply("Modification invalide. / Invalid change.")
-        if key in ("site", "court"):
+        if key in residential.OPTIONS and value in residential.OPTIONS[key]:
+            clean[key] = value
+        elif key in ("site", "court"):
             m = re.fullmatch(PAIR, norm(value))
             if not m or min(size_value(m.groups())) <= 0:
                 raise InvalidReply("Deux cotes positives sont requises. / Two positive dimensions required.")
@@ -55,7 +58,9 @@ def validate_adjustments(values):
 def parse_change(message, current_rooms=None):
     """Recognise complete clauses, so unsupported instructions cannot be lost."""
     result = {}
-    for clause in re.split(r"\s*(?:;|\n|\b(?:et|and)\b)\s*", norm(message.replace("\n", ";"))):
+    # Keep compound preferences together without swallowing trailing instructions.
+    for clause in re.split(r"\s*(?:;|,(?!\d)|\b(?:et|and)\b(?! (?:un )?(?:(?:salon|sejour|espace) familial|family room|acces direct)))\s*",
+                           norm(message.replace("\n", ";"))):
         s = clause.strip(" .,!?:")
         for _ in range(6):
             v = PREFIX.sub("", s, count=1).strip()
@@ -63,7 +68,7 @@ def parse_change(message, current_rooms=None):
                 break
             s = v
         s = re.sub(r"\s+(?:stp|svp|s'il te plait|please)$", "", s).strip()
-        item = {}
+        item = residential.edit(s)
         relative = re.fullmatch(r"(ajoute|ajouter|rajoute|rajouter|retire|retirer|supprime|supprimer|add|remove) +"
                                 r"(\d{1,2}|"+"|".join(WORDS)+r") +(?:chambres?|bedrooms?)", s)
         room = re.fullmatch(r"(?:(?:nombre de chambres?|chambres?|bedrooms?)"+CONNECT+r")?(\d{1,2}|"
@@ -89,7 +94,8 @@ def parse_change(message, current_rooms=None):
                                rf"({NUMBER})\s*m?", s):
             item["street"] = m[1].replace(",", ".")
         if not item or any(k in result and result[k] != v for k, v in item.items()):
-            raise InvalidReply("Consigne non reconnue ou contradictoire. Exemples : « 2 chambres », "
-                               "« déplacer la cour au fond à droite », « terrain 8 × 10 m ».")
+            raise InvalidReply(residential.unsupported(s, lambda fr, en: fr) or
+                               "Consigne non reconnue ou contradictoire. Essayez « 2 chambres », "
+                               "« une cour de 3 × 4 m au fond à droite » ou « cuisine fermée ».")
         result.update(item)
     return validate_adjustments(result)

@@ -257,3 +257,104 @@ test("real model measurements are compared without inventing a quality rating",a
   expect(find("guide-section").textContent).toContain("Coupe altimétrique indicative");
   expect(find("guide-section").querySelector("img").src).toBe("blob:local-test");
 });
+
+test("the Moroccan sample is editable before sending and profile replies follow the selected drawing",async()=>{
+  await mount();
+  await click("guide-moroccan-example");
+  const sample = find("design-text").value;
+  expect(sample).toContain("Maison marocaine R+2");
+  expect(api.post).not.toHaveBeenCalled();
+  const text = sample.replace("3 chambres","2 chambres");
+  await field("design-text",text);
+  expect(find("guide-moroccan-example")).toBeNull();
+  const questions = [
+    ["reception","both","Salon marocain et salon familial"],
+    ["kitchen","courtyard","Cuisine fermée avec porte sur cour"],
+    ["privacy","yes","Préserver l’intimité"],
+  ];
+  const answers = [];
+  for (const [key,value,label] of questions) {
+    response({...start,question:{key,prompt:key,options:[{label,value}]}});
+    await click(answers.length ? "guide-option-0" : "guide-start");
+    expect(latest()[1]).toMatchObject({text,answers:[...answers]});
+    expect(find("guide-option-0").textContent).toBe(label);
+    expect(find("guide-residential")).toBeNull();
+    answers.push({key,value});
+  }
+  const details = {sedari_length_mm:4850,kitchen_closed:true,kitchen_court_door:true,
+    family_room:true,entrance_screened:true,shop_independent_entry:false};
+  response({...ready,choices:ready.choices.map((c,i)=>({...c,residential:i ? {...details,sedari_length_mm:4420} : details}))});
+  await click("guide-option-0");
+  expect(latest()[1]).toMatchObject({text,answers});
+  const facts = ()=>find("guide-residential").textContent;
+  expect(facts()).toContain("4,85 m");
+  expect(facts()).toContain("Cuisine fermée avec porte sur cour");
+  expect(facts()).toContain("Salon familial séparé");
+  expect(facts()).toContain("dans l’axe");
+  expect(facts()).not.toContain("commerce");
+  await click("guide-confirm");
+  await click("guide-choice-1");
+  expect(facts()).toContain("4,42 m");
+  expect(facts()).not.toContain("4,85 m");
+  expect(find("guide-confirm").checked).toBe(false);
+});
+
+test("a refinement does not answer a pending question or erase its draft, and focuses the next step",async()=>{
+  const change = "Je veux deux chambres et une cour de 3 × 4 m au fond à droite.";
+  const adjustments = {rooms:"2",court:"3 × 4 m",side:"right"};
+  const pending = {...start,question:{key:"street",prompt:"Quelle façade donne sur la rue ?"}};
+  await mount();
+  await field("design-text",text);
+  response(pending); await click("guide-start");
+  await field("guide-reply","8");
+  await field("guide-change",change);
+  const target = find("guide-question").closest('[aria-live="polite"]');
+  target.scrollIntoView = jest.fn();
+  find("guide-change").focus();
+  response({report:{...pending},answers:[],adjustments});
+  await act(async()=>find("guide-change").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})));
+  expect(latest()[0]).toBe(url+"revise");
+  expect(latest()[1]).toMatchObject({change,answers:[]});
+  expect(find("guide-awaiting-reply").textContent).toContain("Répondez");
+  expect(find("guide-reply").value).toBe("8");
+  expect(find("guide-change").value).toBe("");
+  expect(document.activeElement).toBe(target);
+  expect(target.scrollIntoView).toHaveBeenCalledWith({block:"start"});
+  response(start); await click("guide-send");
+  expect(latest()[1]).toMatchObject({adjustments,answers:[{key:"street",value:"8"}]});
+  expect(find("guide-awaiting-reply")).toBeNull();
+  expect(find("guide-question").textContent).toBe(question.prompt);
+});
+
+test("English residential details display only reported measurements and no implied approval",async()=>{
+  await mount("en");
+  await click("guide-moroccan-example");
+  expect(find("design-text").value).toContain("Moroccan R+2");
+  response({...ready,choices:[{...ready.choices[0],residential:{sedari_length_mm:0,shop_independent_entry:true,
+    kitchen_closed:false,entrance_screened:false}},ready.choices[1]]});
+  await click("guide-start");
+  const facts = find("guide-residential").textContent;
+  expect(facts).toContain("Separate shop entrance");
+  expect(facts).toContain("Open kitchen");
+  expect(facts).toContain("Check privacy");
+  expect(facts).not.toContain("sedari");
+  expect(find("guide-confirm").checked).toBe(false);
+  await click("guide-choice-1");
+  expect(find("guide-residential")).toBeNull();
+});
+
+test("the opening width and street windows describe only the selected variant",async()=>{
+  await mount();
+  await click("guide-moroccan-example");
+  const streetFloor = {...floors[0],section:{base_mm:0,top_mm:3000},
+    quality:{frontage:"west",street_window_rooms:["Chambre"]}};
+  response({...ready,choices:[{label:"A",floors:[streetFloor,...floors.slice(1)],
+    residential:{kitchen:"semi",kitchen_closed:false,kitchen_opening_mm:1250}},ready.choices[1]]});
+  await click("guide-start");
+  expect(find("guide-residential").textContent).toContain("Cuisine semi-ouverte · ouverture de 1,25 m");
+  expect(find("guide-residential").textContent).not.toContain("Cuisine ouverte");
+  expect(find("guide-floors").textContent).toContain("Fenêtres sur rue (ouest) · Chambre · étudier l’ombrage");
+  await click("guide-choice-1");
+  expect(find("guide-floors").textContent).not.toContain("Fenêtres sur rue");
+  expect(find("guide-residential")).toBeNull();
+});
