@@ -178,14 +178,19 @@ def annotate_frontage(conv, floors):
 def collect(conv, bedrooms, commercial):
     t = conv.t
     values, conflicts, active = read(conv.phrase, conv.adjustments)
-    if not active:
+    if not conv.profile_requested:
         return None
     if conflicts:
         fields = ", ".join(t(*TITLES[k]) for k in sorted(conflicts))
         conv.block(t("Préférences contradictoires. Précisez un choix pour ", "Conflicting preferences. Specify one option for ")+fields)
-    conv.say(t("Habitat marocain · logement familial" if not commercial else "Habitat marocain · commerce et logement",
-               "Moroccan house · family home" if not commercial else "Moroccan house · shop and home"))
+    if conv.units == "family":
+        conv.say(t("Habitat marocain · logement familial" if not commercial else "Habitat marocain · commerce et logement",
+                   "Moroccan house · family home" if not commercial else "Moroccan house · shop and home"))
+    else:
+        conv.say(t("Habitat marocain · logements indépendants", "Moroccan housing · independent homes"))
     for key, options in OPTIONS.items():
+        if conv.units != "family":
+            options = {k:v for k,v in options.items() if k not in ("both","courtyard")}
         if key not in values:
             reply = conv.ask(key, t(*QUESTIONS[key]), [(v, t(*label)) for v, label in options.items()], t(*HINTS[key]))
             value = norm(reply)
@@ -195,7 +200,7 @@ def collect(conv, bedrooms, commercial):
         choice = values[key]
         conv.require(choice in options, t("Choisissez une des options proposées pour ", "Choose a listed option for ")+t(*TITLES[key]))
         conv.say(t(*options[choice]))
-        if choice == "both" and bedrooms > (1 if commercial else 3):
+        if choice == "both" and bedrooms > (1 if commercial or conv.garage else 3):
             conv.block(t(f"Le séjour familial et {bedrooms} chambres dépassent la capacité de cette distribution. "
                          "Conservez les chambres avec un seul salon ou reprenez le programme détaillé.",
                          f"The family room and {bedrooms} bedrooms exceed this layout. Choose a single living room or use a detailed brief."))

@@ -358,3 +358,29 @@ test("the opening width and street windows describe only the selected variant",a
   expect(find("guide-floors").textContent).not.toContain("Fenêtres sur rue");
   expect(find("guide-residential")).toBeNull();
 });
+
+test("P14 reports only the selected home's access, parking, dwelling and climate data",async()=>{
+  await mount();
+  await click("guide-parking-example");
+  expect(find("design-text").value).toContain("garage double");
+  expect(api.post).not.toHaveBeenCalled();
+  const a = {...ready.choices[0],ground:{count:1,connections:["Rue ↔ Entrée"],specific:[]},
+    climate:{city:"Marrakech",lines:["Cour au R+1"]},
+    residential:{garage_spaces:2,garage_clear_mm:5200,unit_count:2,
+      dwellings:[{id:"A",levels:[1],bedrooms:1},{id:"B",levels:[2],bedrooms:1}]}};
+  response({...ready,choices:[a,ready.choices[1]]});
+  await click("guide-start");
+  expect(find("guide-residential").textContent).toContain("5,2 m");
+  expect(find("guide-residential").textContent).toContain("Logement B · R+2");
+  expect(find("guide-links").textContent).toContain("Mêmes liaisons");
+  expect(find("guide-climate").textContent).toContain("Cour au R+1");
+  await click("guide-choice-1");
+  for (const key of ["guide-links","guide-climate","guide-residential"]) expect(find(key)).toBeNull();
+});
+
+test("P14 mixed-use example is editable and does not submit automatically",async()=>{
+  await mount();
+  await click("guide-units-example");
+  expect(find("design-text").value).toContain("un appartement indépendant par étage");
+  expect(api.post).not.toHaveBeenCalled();
+});

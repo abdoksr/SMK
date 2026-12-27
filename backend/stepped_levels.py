@@ -20,6 +20,7 @@ from levels_layout import BAY, FLIGHT, LANDING, _stairs
 from plan_geometry import reflect
 from plan_quality import audit
 from residential_geometry import draw_day, measure
+from residential_services import compact_services, align_laundry
 from wc_clearance import PAN_DEPTH, USE
 
 
@@ -126,6 +127,8 @@ class Plate(Drawing):
         return stair
 
     def services(self, access):
+        if self.site.reception and compact_services(self, access):
+            return
         x, y, r, u = self.core+self.t, self.lip+self.t, self.corner, self.top
         shape = box(x, y, r, u)
         door_x = x+120
@@ -167,6 +170,8 @@ class Plate(Drawing):
 
     def terrace(self, hall):
         """Separate the roof access from actual outdoor surface and laundry."""
+        if self.site.reception and align_laundry(self, hall):
+            return
         x, r, u = self.core + self.t, self.corner, self.top
         if self.site.laundry < (r-x)*1800:
             r = min(r-self.t-1000, x+self.site.laundry//2000)
@@ -334,7 +339,7 @@ class Plate(Drawing):
         heights = self.site.heights
         level = dict(index=i, label=labels[i], elevation_mm=sum(heights[:i]),
                      stairs=stairs, landing_depth_mm=self.hall, landing_cell=hall)
-        plan.update(level=level, engine_version="P13" if self.site.reception else "P12", label=level["label"], elevation_mm=level["elevation_mm"],
+        plan.update(level=level, engine_version="P14" if self.site.reception else "P12", label=level["label"], elevation_mm=level["elevation_mm"],
                     height_mm=self.site.roof_height if self.roof else heights[i],
                     court_mm=None, footprint_area=self.outer.area/1e6)
         if self.cut:
@@ -451,7 +456,8 @@ def _validate_stack(site, plans):
             if o["kind"] == "door":
                 if street:
                     street_doors += 1
-                elif o.get("court_access") and o["a"] == hall:
+                elif (o.get("court_access") and o["a"] == level.get("court_landing_cell", hall)
+                      and any(c["number"] == o["a"] and c["role"] == "corridor" for c in p["cells"])):
                     court_doors += 1
                 elif o.get("court_access") and any(c["number"] == o["a"] and c["role"] == "kitchen"
                                                    for c in p["cells"]):
@@ -477,10 +483,13 @@ def _validate_stack(site, plans):
     return bedrooms == site.bedrooms
 
 
-def _option(site, layout, hall, lang, compact=False, niche=False):
+def _option(site, layout, hall, lang, compact=False, niche=False, *,
+            plate_cls=Plate, schedule_fn=_schedule, measure_fn=measure, alternate_route=False):
     plans, warnings = [], []
-    for index, schedule in enumerate(_schedule(site, layout)):
-        plan = Plate(site, index, hall, compact, niche).draw(layout, schedule)
+    for index, schedule in enumerate(schedule_fn(site, layout)):
+        plate = plate_cls(site, index, hall, compact, niche)
+        plate.alternate_route = alternate_route and index == 0
+        plan = plate.draw(layout, schedule)
         findings = audit(plan, lang)+review(plan, lang)
         # A new courtyard-facing bay must itself be reachable (not merely a
         # disconnected strip of usable area obstructed by existing furniture).
@@ -515,7 +524,7 @@ def _option(site, layout, hall, lang, compact=False, niche=False):
     warnings.append(site.text(
         "Coupe de principe : cotes sol à sol uniquement ; dalle, hauteur libre et échappée d’escalier à valider.",
         "Indicative section: floor-to-floor levels only; slab, clear height and stair headroom require validation."))
-    measured = {"residential": measure(site, plans)} if site.reception else {}
+    measured = {"residential": measure_fn(site, plans)} if site.reception else {}
     return dict(floors=plans, warnings=warnings, **measured, usable_area=round(sum(p["usable_area"] for p in plans), 2),
                 section=[p["level"]["section"] for p in plans]), None
 
@@ -608,6 +617,8 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                        "The court is too narrow for separate doors from the landing and kitchen."),
         "court": ("Profondeur de cour insuffisante pour la baie hors douche dans ce modèle.",
                   "The court depth does not accommodate a window away from the shower in this layout."),
+        "day_route": ("Accès au salon ou à la cuisine insuffisant pour un passage de 80 cm.",
+                      "Insufficient clearance for an 800 mm route to the living room or kitchen."),
         "day": ("Largeur insuffisante pour le séjour, la cuisine et la table.", "Too narrow for living, kitchen and dining."),
         "sleep": ("La façade ne permet pas deux chambres dans ce schéma.", "The front is too narrow for this bedroom layout."),
         "stair": ("Le giron ou le palier ne tient pas dans la profondeur disponible.",
@@ -621,10 +632,15 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                    if (not c or compact_possible) and (not n or niche_possible)]
     for layout in range(3):
         halls = (1000, 1100) if balanced else (1100, 1000)
-        for hall, compact, niche in [(h,c,n) for c,n in refinements for h in halls]:
+        # Try the service connection / screened guest route first. Keep the
+        # original distribution available if a tighter plate cannot fit it.
+        alternate = (site.reception and not site.commercial and
+                     (layout == 2 or layout == 1 and site.kitchen in ("closed", "courtyard")))
+        routes = (True, False) if alternate else (False,)
+        for reroute, hall, compact, niche in [(r,h,c,n) for r in routes for c,n in refinements for h in halls]:
             result["attempts"] += 1
             try:
-                option, reason = _option(site, layout, hall, lang, compact, niche)
+                option, reason = _option(site, layout, hall, lang, compact, niche, alternate_route=reroute)
             except (ValueError, ArithmeticError, GEOSException) as error:
                 pair = explanations.get(str(error), ("Géométrie non vérifiée.", "Unverified geometry."))
                 option, reason = None, site.text(*pair)

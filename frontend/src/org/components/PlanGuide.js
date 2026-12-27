@@ -167,6 +167,19 @@ function ResidentialSummary({ details, fr, tr }) {
     facts.push(tr("Cuisine ouverte","Open kitchen"));
   }
   if (d.shop_independent_entry === true) facts.push(tr("Entrée indépendante du commerce","Separate shop entrance"));
+  if (d.garage_spaces > 0 && Number.isFinite(d.garage_clear_mm)) {
+    facts.push(tr("Garage au RDC","Ground-floor garage")+" · "+d.garage_spaces+
+      tr(" place(s), passage du portail de "," bay(s), clear gate width ")+metres(d.garage_clear_mm));
+    facts.push(tr("Entrée piétonne indépendante. Vérifier la manœuvre depuis la rue.",
+      "Separate pedestrian entry. Verify the turn from the street."));
+  }
+  if (d.unit_count > 1 && Array.isArray(d.dwellings)) {
+    const level = i=>i ? "R+"+i : tr("RDC","Ground");
+    d.dwellings.forEach(u=>facts.push(tr("Logement ","Home ")+u.id+" · "+u.levels.map(level).join(" + ")+
+      " · "+u.bedrooms+tr(" ch."," bed")));
+  }
+  if (d.guest_door) facts.push(tr("Porte directe entre entrée et salon","Direct door between entry and living room"));
+  if (d.service_door) facts.push(tr("Porte directe entre cuisine et salon","Direct kitchen to living room door"));
   if (typeof d.entrance_screened === "boolean") {
     facts.push(d.entrance_screened
       ? tr("Vue masquée dans l’axe de l’entrée depuis la rue","View screened along the street entrance axis")
@@ -179,6 +192,29 @@ function ResidentialSummary({ details, fr, tr }) {
     <p className="text-xs" style={muted}>{tr("L’architecte doit encore vérifier les vues de biais et le vis-à-vis.",
       "The architect still needs to check oblique views and overlooking.")}</p>
   </div>;
+}
+
+function SiteReview({ choice, tr }) {
+  const { ground, climate } = choice;
+  return <>
+    {ground?.count > 0 && <details className="rounded-lg border p-2 text-xs" style={border} data-testid="guide-links">
+      <summary className="cursor-pointer font-medium">
+        {tr("Accès directs au RDC","Direct ground-floor connections")+" · "+
+          (ground.count === 1 ? tr("Mêmes liaisons entre les variantes","Same connections across options")
+            : ground.count+tr(" distributions distinctes"," distinct layouts"))}
+      </summary>
+      <p className="mt-1">{ground.connections.join(" · ")}</p>
+      <p className="mt-1" style={muted}>{ground.specific.length
+        ? tr("Liaisons qui varient selon le plan · ","Connections that vary by plan · ")+ground.specific.join(" · ")
+        : tr("Toutes ces liaisons sont communes aux variantes proposées.",
+          "These connections are shared by the proposed options.")}</p>
+    </details>}
+    {!!climate?.lines?.length && <details className="rounded-lg border p-2 text-xs" style={border} data-testid="guide-climate">
+      <summary className="cursor-pointer font-medium">{tr("Soleil, cour et règles du lot","Sun, courtyard and lot rules")}
+        {climate.city && " · "+climate.city}</summary>
+      <ul className="mt-2 ml-4 list-disc space-y-1">{climate.lines.map((line,i)=><li key={i}>{line}</li>)}</ul>
+    </details>}
+  </>;
 }
 
 function FloorSummary({ floors, fr, tr }) {
@@ -430,6 +466,18 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
             "Moroccan R+2 house on an 8 x 10 m site, courtyard 3 x 4 m at the rear right, 3 bedrooms."));
           toggle(true); fail("");
         }}>{tr("Maison marocaine R+2","Moroccan R+2 home")}</GhostBtn>}
+        {!text.trim() && !file && !impactFile && <>
+          <GhostBtn testId="guide-parking-example" onClick={()=>{
+            changeText(tr("Maison marocaine R+2 à Marrakech, terrain 9 × 11 m, façade sur rue orientée ouest, cour 3 × 4 m au fond à droite, garage double, salon marocain, cuisine fermée et 2 chambres.",
+              "Moroccan R+2 house in Marrakech, site 9 × 11 m, street frontage facing west, courtyard 3 × 4 m rear right, double garage, Moroccan salon, closed kitchen and 2 bedrooms."));
+            toggle(true); fail("");
+          }}>{tr("Maison avec garage","Home with garage")}</GhostBtn>
+          <GhostBtn testId="guide-units-example" onClick={()=>{
+            changeText(tr("Maison marocaine R+2, terrain 12 × 12 m, cour 3 × 4 m au fond à gauche, commerce au RDC et un appartement indépendant par étage au-dessus, 2 chambres au total, séjour moderne, cuisine ouverte.",
+              "Moroccan R+2 house, site 12 × 12 m, courtyard 3 × 4 m rear left, shop on the ground floor and one independent apartment per floor above, 2 bedrooms total, modern living room and open kitchen."));
+            toggle(true); fail("");
+          }}>{tr("Commerce et logements","Shop and apartments")}</GhostBtn>
+        </>}
         <GhostBtn testId="guide-attach" onClick={()=>picker.current?.click()}>
           <Paperclip size={15}/>{file ? tr("Changer de PDF","Replace PDF") : tr("Joindre un PDF","Attach PDF")}
         </GhostBtn>
@@ -515,8 +563,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           </PrimaryBtn>
         </div>
         <p className="text-xs" style={muted}>{tr(
-          "Pour un R+2, modifiez le terrain, la cour, la façade sur rue, les chambres, le salon, la cuisine ou l’intimité à l’entrée. Un garage ou des logements indépendants demandent une étude manuelle.",
-          "For R+2, change the plot, courtyard, street frontage, bedroom count, reception, kitchen or entry privacy. Garages and separate homes require manual design.")}</p>
+          "Pour un R+2, modifiez le terrain, la cour, la façade sur rue, les chambres, le salon, la cuisine ou l’intimité à l’entrée. Précisez « garage simple », « garage double » ou « sans garage ». Pour changer de type de logement, reprenez la demande initiale.",
+          "For R+2, change the plot, courtyard, street frontage, bedroom count, reception, kitchen or entry privacy. Specify single garage, double garage or no garage. Edit the original brief to change dwelling type.")}</p>
       </div>
     </>}
     <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
@@ -538,6 +586,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       </div>}
       <Comparison choices={choices} fr={fr} tr={tr}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
+      <SiteReview choice={choice} tr={tr}/>
       <FloorSummary floors={choice.floors} fr={fr} tr={tr}/>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1" data-testid="guide-confirm" checked={consent}

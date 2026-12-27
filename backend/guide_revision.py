@@ -31,13 +31,15 @@ def canonical(groups):
 
 
 def validate_adjustments(values):
-    if not isinstance(values, dict) or set(values)-{"site","court","side","rooms","street"}-residential.OPTIONS.keys():
+    if not isinstance(values, dict) or set(values)-{"site","court","side","rooms","street","garage"}-residential.OPTIONS.keys():
         raise InvalidReply("Modifications non reconnues. / Unsupported changes.")
     clean = {}
     for key, value in values.items():
         if not isinstance(value, str) or not 1 <= len(value) <= 80:
             raise InvalidReply("Modification invalide. / Invalid change.")
         if key in residential.OPTIONS and value in residential.OPTIONS[key]:
+            clean[key] = value
+        elif key == "garage" and value in ("0", "1", "2"):
             clean[key] = value
         elif key in ("site", "court"):
             m = re.fullmatch(PAIR, norm(value))
@@ -69,6 +71,12 @@ def parse_change(message, current_rooms=None):
             s = v
         s = re.sub(r"\s+(?:stp|svp|s'il te plait|please)$", "", s).strip()
         item = residential.edit(s)
+        if re.fullmatch(r"(?:(?:un|a) )?(?:garage simple|single garage)",s):
+            item["garage"] = "1"
+        elif re.fullmatch(r"(?:(?:un|a) )?(?:garage double|double garage)",s):
+            item["garage"] = "2"
+        elif residential.WITHOUT_CAR.fullmatch(s):
+            item["garage"] = "0"
         relative = re.fullmatch(r"(ajoute|ajouter|rajoute|rajouter|retire|retirer|supprime|supprimer|add|remove) +"
                                 r"(\d{1,2}|"+"|".join(WORDS)+r") +(?:chambres?|bedrooms?)", s)
         room = re.fullmatch(r"(?:(?:nombre de chambres?|chambres?|bedrooms?)"+CONNECT+r")?(\d{1,2}|"

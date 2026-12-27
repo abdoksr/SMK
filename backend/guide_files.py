@@ -39,6 +39,11 @@ def _model(plan, lang):
         if plan.get("covered_area") is not None:
             name = "Emprise couverte" if fr else "Covered footprint"
             notes.append(f'{name} · {files._area(plan["covered_area"], lang)} m²')
+        unit = plan.get("quality", {}).get("unit_id")
+        if unit:
+            notes.append(("Logement " if fr else "Dwelling ")+unit)
+        if any(o.get("vehicle_access") for o in plan["openings"]):
+            notes.append("Garage · virage depuis la rue à vérifier." if fr else "Garage · check turn from street.")
         if plan.get("outdoor"):
             notes.append(("Terrasse non couverte" if fr else "Open terrace")
                          + f' · {files._area(plan["outdoor"], lang)} m²')
