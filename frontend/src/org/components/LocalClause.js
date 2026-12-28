@@ -1,4 +1,5 @@
 import {useEffect, useState} from "react";
+import {zoningOf,changedZone,zoneError} from "./ZoningReview";
 import api from "@/org/lib/api";
 import { GhostBtn } from "./kit";
 
@@ -17,7 +18,7 @@ const input="rounded-lg border p-2 w-full text-sm";
 const style={borderColor:"var(--org-border)",color:"var(--ink)",background:"var(--surface)"};
 const danger={color:"var(--danger)"};
 const plotOf=draft=>Object.fromEntries(fields.map(k=>[k,(draft[k]||"").trim()]));
-export const outdated=draft=>draft.links?.some(link=>fields.some(k=>link.plot[k]!==plotOf(draft)[k]));
+export const outdated=draft=>draft.links?.some(link=>changedZone(draft.zoning,link)||fields.some(k=>link.plot[k]!==plotOf(draft)[k]));
 
 export function LocalClause({endpoint,tr,row,draft,update,fingerprint}) {
   const {proof,targets,unit}=row.local;
@@ -26,11 +27,12 @@ export function LocalClause({endpoint,tr,row,draft,update,fingerprint}) {
   const [error,fail]=useState("");
   const [active,setActive]=useState(null);
   const plot=plotOf(draft);
-  const current=JSON.stringify(plot);
+  const zoning=zoningOf(draft.zoning);
+  const current=JSON.stringify([plot,zoning]);
   const {target,edition,readback,checked}=state;
   const list=draft.links || [];
   const done=list.some(l=>l.target===target && l.fingerprint===fingerprint && l.page===row.page && l.line===row.line);
-  const ready=Object.values(plot).every(Boolean);
+  const ready=Object.values(plot).every(Boolean)&&!zoneError(draft,tr)&&(!row.zone||zoning);
   const set=patch=>{edit({...state,checked:false,...patch});fail("");};
   useEffect(()=>{
     const job=new AbortController();
@@ -43,7 +45,7 @@ export function LocalClause({endpoint,tr,row,draft,update,fingerprint}) {
     if (!job || job.signal.aborted || !checked) return;
     wait(true);fail("");
     try {
-      const {data}=await api.post(endpoint+"regulations/link",{...state,plot,proof},
+      const {data}=await api.post(endpoint+"regulations/link",{...state,plot,proof,...(zoning?{zoning}:{})},
         {timeout:15000,signal:job.signal});
       if (!job.signal.aborted) update([...list,data]);
     } catch(e) {
@@ -54,8 +56,8 @@ export function LocalClause({endpoint,tr,row,draft,update,fingerprint}) {
   return <details className="my-2 rounded-lg border p-2" style={style}>
     <summary className="cursor-pointer font-medium">{done ? tr("Seuil lié au lot","Limit linked") :
       tr("Comparer ce seuil à l’esquisse","Compare this limit with the sketch")}</summary>
-    {!ready ? <p>{tr("Complétez la parcelle, la référence du plan et la note de renseignements avant la liaison.",
-      "Enter parcel, planning reference and information note first.")}</p> :
+    {!ready ? <p>{tr("Complétez la parcelle et la note. Pour un tableau, ouvrez « Vérifier le plan et la note du lot ».",
+      "Complete the parcel and note. For a table, check the plan and parcel note first.")}</p> :
     <fieldset disabled={busy} className="mt-2 space-y-2">
       <p>{Object.values(plot).join(" · ")}</p>
       <label className="block">{tr("Mesure sur l’esquisse","Drawing measurement")}
@@ -92,6 +94,7 @@ export function LinkedClauses({draft,update,tr}) {
     <strong>{tr("Seuils locaux relus","Reviewed local limits")} · {draft.links.length}/12</strong>
     {draft.links.map((r,i)=><div key={r.receipt} className="border-t pt-2" style={style}>
       <p>{tr(...names[r.target])} · {r.value} {r.unit} · {r.edition} · {r.article} · p. {r.page} · l. {r.line} · PDF {r.fingerprint.slice(0,16)}</p>
+      {r.table&&<p dir="auto">{r.table.header} · {tr("colonne","column")} {r.table.column}</p>}
       <p dir="auto">{r.excerpt}</p>
       <GhostBtn onClick={()=>update(draft.links.filter((_,j)=>i!==j))}>{tr("Retirer le lien","Remove link")}</GhostBtn>
     </div>)}

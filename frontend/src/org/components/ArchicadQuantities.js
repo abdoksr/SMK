@@ -2,10 +2,31 @@ import { useState } from "react";
 import { useAuth } from "@/org/context/AuthContext";
 import { types, validReport } from "./ArchicadReport";
 
+// Every floor must occur once. Equal totals cannot rescue a duplicated
+// level, missing reference or a CAD summary attached to a different floor.
+export function distinctFloors(floors) {
+  if (!Array.isArray(floors) || !floors.length) return false;
+  const references=new Set(), labels=new Set();
+  let previous=-Infinity;
+  const levels=floors.some(f=>f?.cad?.level);
+  return floors.every(f=>{
+    const cad=f?.cad;
+    const label=f?.label?.trim();
+    if (!label || labels.has(label) || !cad?.id || references.has(cad.id)) return false;
+    if (levels) {
+      const level=cad.level;
+      if (level?.label!==label || !Number.isFinite(level.elevation_mm) || level.elevation_mm<=previous) return false;
+      previous=level.elevation_mm;
+    }
+    labels.add(label); references.add(cad.id);
+    return true;
+  });
+}
+
 // The bridge counts the entire native model, never just the displayed floor.
 // Do not extrapolate a partial area, even if it happens to match the sketch.
 export function compareCounts(floors,report) {
-  if (!floors?.length || !validReport(report)) return null;
+  if (!distinctFloors(floors) || !validReport(report)) return null;
   const total={Door:0,Window:0,Zone:0,area_m2:0};
   for (const {cad} of floors) {
     const q=cad?.quantities;
@@ -23,12 +44,16 @@ export function compareCounts(floors,report) {
   });
 }
 
-export default function ArchicadQuantities({floors,fr}) {
+export default function ArchicadQuantities({floors,fr,activeId}) {
   const auth=useAuth();
   const [row,setRow]=useState(null);
   const [state,setState]=useState("initial");
   const [scope,confirmScope]=useState(false);
-  if (auth?.user?.role!=="direction" || floors.some(f=>!f.cad?.quantities)) return null;
+  if (auth?.user?.role!=="direction" || floors.some(f=>!f?.cad?.quantities)) return null;
+  if (!distinctFloors(floors) || !floors.some(f=>f.cad.id===activeId)) return <p style={{color:"var(--danger)"}}>
+    {fr ? "Niveaux absents, incohérents ou en double. Aucune quantité comparée." :
+      "Missing, inconsistent or duplicate floors. Quantities not compared."}
+  </p>;
 
   const tr=(a,b)=>fr?a:b;
   const number=n=>n===null?"—":n.toLocaleString(tr("fr-FR","en-GB"),{maximumFractionDigits:4});

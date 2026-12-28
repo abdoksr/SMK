@@ -11,6 +11,8 @@ from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from guide_rules import norm
 import regulation_catalog
+import regulation_tables
+import regulation_zoning as zoning
 
 PLOT = ("city", "zone", "phase", "lot", "usage", "reference", "note")
 # Exact, narrow vocabulary. Keep mixed definitions outside the numeric workflow.
@@ -74,11 +76,11 @@ def _scope_labels(text):
     found = {}
     for raw in text.splitlines():
         m = re.fullmatch(
-            r"\s*(commune|zone|tranche|lot|جماعة|المنطقة|الشطر|القطعة)\s*(?:[:：]| de | d[’\x27])\s*(.{1,80}?)\s*",
+            r"\s*(commune|zone|tranche|lot|جماعة|المنطقة|الشطر|القطعة)(?:\s*[:：]\s*| de | d[’\x27]|\s+)(.{1,80}?)\s*",
             raw,
             re.I,
         )
-        if m:
+        if m and not re.search(r"[|│;؛\t]", raw):
             key = {
                 "commune": "city",
                 "tranche": "phase",
@@ -87,8 +89,41 @@ def _scope_labels(text):
                 "الشطر": "phase",
                 "القطعة": "lot",
             }.get(m[1].lower(), m[1].lower())
-            found.setdefault(key, set()).add(norm(m[2]))
+            clean = norm if key == "city" else zoning.code
+            found.setdefault(key, set()).add(clean(m[2].strip().rstrip(".")))
     return {k: sorted(values) for k, values in found.items()}
+
+
+def _zoned_rows(page, scope, fingerprint, key):
+    """Retain the original header, row and column alongside signed evidence."""
+    text = page["text"]
+    rows = regulation_tables.parse_tables(text, source=page["source"])
+    if not rows:
+        return []
+    article = None
+    for n, line in enumerate(text.splitlines()[:rows[0]["header_line"]-1], 1):
+        marker = regulation_catalog.marker(line.strip())
+        if marker:
+            article = (n, marker[1]) if marker[0] == "article" else None
+    for row in rows:
+        if not article:
+            row["warnings"].append("Article absent ou incertain.")
+        if "zone" in scope and scope["zone"] != [zoning.code(row["zone"])]:
+            row["warnings"].append("La ligne contredit la zone indiquée en dehors du tableau.")
+        if row["warnings"]:
+            continue
+        row["nearby_article"] = article[1]
+        cols = {k: row[k] for k in ("zone", "header", "header_line", "column")}
+        proposal = dict(
+            targets=[row["target"]], fingerprint=fingerprint, page=page["page"],
+            acts=zoning.declared_act(text), line=row["line"], article=article[1], article_line=article[0],
+            excerpt=row["excerpt"], scope=dict(scope, zone=[zoning.code(row["zone"])]),
+            value=row["value"], unit=row["unit"], table=cols,
+        )
+        proof = _pack(key, proposal)
+        if len(proof) <= 6000:
+            row["local"] = dict(targets=proposal["targets"], unit=row["unit"], proof=proof)
+    return rows
 
 
 def decorate(batch, key):
@@ -98,6 +133,22 @@ def decorate(batch, key):
         if page["source"] != "text":
             continue
         scope = _scope_labels(page["text"])
+        text = page["text"]
+        cautions = regulation_tables.page_cautions(text)
+        # An unapproved instrument is not a dimensional limit.
+        if re.search(r"\b(?:projet de (?:plan|reglement)|enquete publique|abroge[es]*|caduc|"
+                     r"caduque|non homologue[es]*|مشروع تصميم|البحث العلني|ملغى)\b", norm(text)):
+            cautions.append("Statut du document incertain. Vérifier la version en vigueur.")
+        if len(zoning.declared_act(text)) > 1:
+            cautions.append("Plusieurs actes sur la page. Vérifiez la version applicable.")
+        if cautions:
+            page["link_cautions"] = cautions
+            continue
+        if re.search(r"[|│\t]|[؛;](?= *[^\n\r ])", text):
+            page["zone_rows"] = _zoned_rows(page, scope, batch["fingerprint"], key)
+            if not page["zone_rows"]:
+                page["link_cautions"] = ["Tableau ou séparation incertaine. Vérifier les lignes et les unités."]
+            continue
         for hint in page["prescriptions"]:
             if hint["warnings"] or not hint["nearby_article"] or hint["source"] != "text":
                 continue
@@ -129,7 +180,7 @@ def decorate(batch, key):
             if not DECIMAL.fullmatch(format(value, "f")):
                 continue
             proposal = dict(
-                targets=keys,
+                targets=keys, acts=zoning.declared_act(text),
                 fingerprint=batch["fingerprint"],
                 page=page["page"],
                 line=hint["line"],
@@ -154,7 +205,9 @@ def bind(form, read_key, approval_key):
             422, "Vérifiez la définition et l’année de l’édition. / Verify definition and edition year."
         )
     plot = {k: getattr(form.plot, k) for k in PLOT}
-    if not all(plot.values()) or any(v != [norm(plot[k])] for k, v in item["scope"].items()):
+    if not all(plot.values()) or any(
+        v != [(norm if k == "city" else zoning.code)(plot[k])] for k, v in item["scope"].items()
+    ):
         raise HTTPException(
             422,
             "Parcelle incomplète, différente ou ambiguë sur la page. / Incomplete, conflicting or ambiguous parcel.",
@@ -166,7 +219,27 @@ def bind(form, read_key, approval_key):
             422, "La valeur relue diffère de l’extrait. Vérifiez l’unité. / Check value and unit."
         )
     record = dict(item, plot=plot, edition=form.edition, target=form.target)
-    return dict(record, receipt=_pack(approval_key, record))
+    review = getattr(form, "zoning", None)
+    years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", form.edition)]
+    today = zoning.today_local()
+    if any(y > today.year for y in years):
+        raise HTTPException(422, "Édition future à vérifier. / Future edition.")
+    quoted = zoning.declared_act(form.edition)
+    acts = item.get("acts") or []
+    if acts or quoted:
+        if not review or any(a not in zoning.declared_act(review.act) for a in acts+quoted):
+            raise HTTPException(422, "Vérifiez le numéro de l’acte cité. / Verify cited instrument.")
+    if item.get("table") and not review:
+        raise HTTPException(422, "Vérifiez le plan et la note avant de lier le tableau. / Review zoning first.")
+    if review:
+        zoning.verify(review, plot)
+        if max(years) > int(review.checked_on[:4]):
+            raise HTTPException(422, "Édition postérieure à la vérification. / Edition after review.")
+        record["zoning"] = review.model_dump()
+    receipt = _pack(approval_key, record)
+    if len(receipt) > 6000:
+        raise HTTPException(422, "Références trop longues. Abrégez les libellés. / Shorten the references.")
+    return dict(record, receipt=receipt)
 
 
 def resolve(receipts, territory, approval_key):
@@ -178,6 +251,10 @@ def resolve(receipts, territory, approval_key):
                 422,
                 "Parcelle modifiée. Retirez les règles liées et relisez leur source. / Parcel changed. Review linked rules.",
             )
+        if item.get("zoning") != territory.get("zoning"):
+            raise HTTPException(422, "Plan ou note modifiés. Relire les pièces. / Recheck changed zoning.")
+        if item.get("zoning"):
+            zoning.verify(item["zoning"], item["plot"])
         records.append(item)
     return records
 
@@ -205,6 +282,12 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
             k: item[k]
             for k in ("fingerprint", "article", "page", "line", "excerpt", "value", "unit", "edition", "plot")
         }
+
+        if item.get("table"):
+            provenance["table"] = item["table"]
+            source += f" · zone {item['table']['zone']} · col. {item['table']['column']}"
+        if item.get("zoning"):
+            provenance["zoning"] = item["zoning"]
 
         def add(status, detail, variant=None, blocking=False):
             row = dict(

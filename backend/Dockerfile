@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY *.py ./
 COPY regulations_ma.json ./
 COPY logo-smk.png ./
-COPY tests/levels1.txt tests/levels2.txt tests/design29.json tests/bench212.json tests/circulation.json tests/appartement_b.txt tests/appartement_76.txt tests/studio.txt tests/villa_p10.txt tests/verification_a.txt tests/verification_b.txt ./tests/
+COPY tests/levels1.txt tests/levels2.txt tests/design29.json tests/bench212.json tests/circulation.json tests/appartement_b.txt tests/appartement_76.txt tests/studio.txt tests/villa_p10.txt tests/verification_a.txt tests/verification_b.txt tests/zoning19.json ./tests/
 USER smk
 # An explicit, non-secret commit ID enables the preproduction acceptance run.
 # No downloaded file, account, token or connection string enters the image.

@@ -85,12 +85,18 @@ def run(commit):
     for row in observed_housing():
         results["housing"].append(row)
         if len(results["housing"]) % 20 == 0:
-            print("P18 housing", len(results["housing"]), flush=True)
+            print("P19 housing", len(results["housing"]), flush=True)
     results["edits"] = list(verify_edits16.edits())
-    print("P18 revisions", len(results["edits"]), flush=True)
+    print("P19 revisions", len(results["edits"]), flush=True)
     from verify_local18 import exercise
     results["linked_rules"] = list(exercise())
-    print("P18 local documents", sum(x["passed"] for x in results["linked_rules"]), flush=True)
+    print("P19 local documents", sum(x["passed"] for x in results["linked_rules"]), flush=True)
+    from verify_zoning19 import exercise as zoning_exercise
+    from verify_zoning_flow19 import exercise as zone_drawings
+    results["zoning19"] = zoning_exercise()
+    results["zone_drawings"] = list(zone_drawings())
+    print("P19 zoning pages", results["zoning19"]["total"], flush=True)
+    print("P19 zoning PDF", sum(x["passed"] for x in results["zone_drawings"]), flush=True)
     end = monotonic() + 540
     for record in regulation_catalog.items():
         key = record["id"]
@@ -100,9 +106,9 @@ def run(commit):
             data = fetch(key, record["url"])
             rows = [verify_p16.document(key, data, mode) for mode in (False, True)]
             results["records"][key] = {r["mode"]: r for r in rows}
-            print("P18 reference", key, [r["read"] for r in rows], flush=True)
+            print("P19 reference", key, [r["read"] for r in rows], flush=True)
         except Exception as exc:
-            print("P18 reference pending", key, type(exc).__name__, flush=True)
+            print("P19 reference pending", key, type(exc).__name__, flush=True)
     REPORT.write_text(json.dumps(results), encoding="utf-8")
 
 

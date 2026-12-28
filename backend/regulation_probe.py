@@ -65,6 +65,7 @@ def arm(app, pin):
         auth(request)
         return dict(busy=busy or building, records=records, housing=list(housing),
                     builder=builder, edits=report.get("edits", []), built=bool(report),
+                    zoning19=report.get("zoning19", {}), zone_drawings=report.get("zone_drawings", []),
                     linked_rules=report.get("linked_rules", []))
 
     @app.post("/api/_preview/regulations", include_in_schema=False, status_code=202)

@@ -148,6 +148,9 @@ def assess(context, result, plans, doc, survey, lang='fr', *, local_rules=()):
     ctx = context or {}
     city, zone, lot, phase, usage, ref, note = (
         _text(ctx.get(k)) for k in ('city','zone','lot','phase','usage','reference','note'))
+    if ctx.get('zoning'):
+        from regulation_zoning import assessment
+        assessment(ctx, lang, add)
     raw = ctx.get('measurements') or {}
     fields = ('court_width','court_depth','road_width','max_height',*_SETBACKS)
     coverage = ctx.get('max_coverage_pct')

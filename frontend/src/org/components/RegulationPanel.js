@@ -1,3 +1,4 @@
+import {ZoningReview,zoneError,zoningOf,zoneMatch} from "./ZoningReview";
 import {LocalClause, LinkedClauses, outdated} from "./LocalClause";
 import { useEffect, useRef, useState } from "react";
 import {Clues, useLocalPdf} from "./RegulationClues";
@@ -32,7 +33,8 @@ function metres(raw) {
 export function territoryPayload(draft) {
   const data = {};
   for (const key of [...plotKeys,"note"]) if (draft[key]?.trim()) data[key] = draft[key].trim();
-  if (outdated(draft)) return null;
+  if (outdated(draft) || zoneError(draft,fr=>fr)) return null;
+  if (draft.zoning?.plan) data.zoning=zoningOf(draft.zoning);
   if (draft.links?.length) data.local_rules=draft.links.map(r=>r.receipt);
   if (draft.source_ids?.length) data.source_ids = draft.source_ids;
   for (const [key,raw] of Object.entries(draft.measurements || {})) {
@@ -304,6 +306,19 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite,draft,upda
           target="_blank" rel="noopener noreferrer">{tr("Ouvrir l’original","Open original")} · p. {d.page}</a>}
         {d.reason && <p style={danger}>{unreadable(d.reason,tr)}</p>}
         <div className="max-h-72 space-y-2 overflow-y-auto">
+          {d.link_cautions?.map(line=><p key={line} style={danger} data-testid="reg-caution">{tr(line,"Cross-reference, condition or uncertain document. Check the original page.")}</p>)}
+          {!!d.zone_rows?.length && <div className="my-1 space-y-2 break-words" data-testid="reg-grid">
+            <p><strong>{tr("Tableau de zones","Zoning table")} · {draft.zone || tr("Zone à préciser","Enter zone")}</strong></p>
+            <p dir="auto">{d.zone_rows[0].header}</p>
+            {!d.zone_rows.some(r=>zoneMatch(r.zone,draft.zone)) &&
+              <p style={danger}>{tr("Aucune ligne pour cette zone. Vérifiez la note.","No matching zone. Check the note.")}</p>}
+            {d.zone_rows.filter(r=>zoneMatch(r.zone,draft.zone)).map(r=><div key={r.line+"-"+r.column} className="border-t pt-1" style={border}>
+              <p dir="auto">{r.excerpt}</p>
+              <strong>{r.nearby_article} · l. {r.line} · col. {r.column} · {r.value} {r.unit}</strong>
+              {r.warnings.map(w=><p key={w} style={danger}>{tr(w,"Check the source and scope.")}</p>)}
+              {r.local && <LocalClause endpoint={endpoint} tr={tr} row={{...r,page:d.page}} draft={draft} update={update} fingerprint={reading.fingerprint}/>}
+            </div>)}
+          </div>}
           <Clues page={d} tr={tr} border={border} muted={muted} citation={citation}/>
           {!!d.rows?.length && <div data-testid={"reg-rows-"+d.page} className="space-y-2">
             <p style={muted}>{tr(
@@ -344,7 +359,8 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
     court_width:tr("Largeur de cour","Court width"),court_depth:tr("Profondeur de cour","Court depth"),
     front_setback:tr("Recul rue min.","Min. front setback"),back_setback:tr("Recul fond min.","Min. rear setback"),
     left_setback:tr("Recul gauche min.","Min. left setback"),right_setback:tr("Recul droit min.","Min. right setback")};
-  const set = patch=>change({...draft,confirmed:false,...patch});
+  const set = patch=>change({...draft,confirmed:false,
+    ...(draft.zoning?.plan && [...plotKeys,"note"].some(k=>k in patch)?{zoning:{...draft.zoning,confirmed:false}}:{}),...patch});
   const update=links=>change({...draft,links});
   const identified = plotKeys.every(key=>draft[key]?.trim());
   const textField = key=><label key={key} className="min-w-0">{labels[key]}
@@ -375,6 +391,7 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
         </label>
         {["reference","note"].map(textField)}
       </div>
+      <ZoningReview {...{draft,tr,endpoint,set}}/>
       <details className="border-t pt-2" style={border}>
         <summary className="cursor-pointer font-medium">{tr("Cotes du plan approuvé","Approved plan dimensions")}</summary>
         <div className="my-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -414,7 +431,7 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
     </details>
     {outdated(draft) && <p role="alert" style={danger}>{tr("La parcelle ou la source a changé. Retirez les liens précédents et vérifiez les extraits à nouveau.",
       "Parcel or source changed. Remove previous links and recheck excerpts.")}</p>}
-    {!valid && !outdated(draft) && <p role="alert" style={danger}>{tr("Vérifiez les cotes du plan. Valeurs positives limitées à 1 000 m ou 100 %, avec trois décimales au plus.",
+    {!valid && !outdated(draft) && <p role="alert" style={danger}>{zoneError(draft,tr)||tr("Vérifiez les cotes du plan. Valeurs positives limitées à 1 000 m ou 100 %, avec trois décimales au plus.",
       "Check plan dimensions. Use positive values up to 1,000 m or 100%, with at most three decimals.")}</p>}
     {dirty && <PrimaryBtn testId="reg-apply" disabled={!valid} onClick={apply}>
       {tr("Actualiser l’analyse de la parcelle","Refresh lot review")}</PrimaryBtn>}
@@ -437,7 +454,9 @@ export function RegulationFindings({checks,index,label,tr}) {
     </span>
     <p>{c.detail}</p>
     {c.evidence && <details><summary className="cursor-pointer">{tr("Relire le justificatif","Review evidence")}</summary>
+      {c.evidence.table&&<p dir="auto">{c.evidence.table.header} · l. {c.evidence.table.header_line}</p>}
       <p dir="auto">{c.evidence.excerpt}</p>
+      {c.evidence.zoning&&<p>{c.evidence.zoning.act} · {tr("Relecture du ","Reviewed on ")}{c.evidence.zoning.checked_on}</p>}
       <p>{Object.values(c.evidence.plot).join(" · ")}</p>
       <p>SHA-256 · {c.evidence.fingerprint}</p></details>}
     {c.source && <p style={muted}>{tr("Source","Source")} · {c.source}</p>}

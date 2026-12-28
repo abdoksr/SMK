@@ -12,7 +12,7 @@ import regulation_reader
 from regulation_clauses import (ARTICLE, _CES, _NUM, _UNIT, directory_header, directory_line,
                                 heading as marker, prescriptions)
 
-REVISION = "2026-12-28-P18"
+REVISION = "2026-12-28-P19"
 _ROWS = json.loads(Path(__file__).with_name("regulations_ma.json").read_text("utf8"))
 IDS = frozenset(d["id"] for d in _ROWS)
 _DIGESTS = {r["sha256"]: r["id"] for r in reversed(_ROWS) if r.get("sha256")}

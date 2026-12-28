@@ -1,6 +1,6 @@
 """Screen synthetic DXFs through the actual browser readers without Archicad.
 
-python scripts/archicad_roundtrip.py [--baseline /path/to/a/trusted/P17-checkout]
+python scripts/archicad_roundtrip.py [--baseline /path/to/a/trusted/P18-checkout]
 Only the optional trusted JS reader from the old checkout is executed. Both
 readers see the same floor references, DXF bytes and perturbations. No uploads.
 """
@@ -69,6 +69,14 @@ def mutations(text):
             entity.translate(17, 0, 0)
             yield layer, write()
             entity.translate(-17, 0, 0)
+    label = next(e for e in model.query('TEXT[layer=="SMK-TEXTES"]') if not e.dxf.text.isnumeric())
+    old = label.dxf.text
+    label.dxf.text = old + "é"
+    yield "label", write()
+    label.dxf.text = old
+    label.translate(2, 0, 0)
+    yield "label_position", write()
+    label.translate(-2, 0, 0)
     model_strokes = [e for e in model if e.dxftype() in ("LWPOLYLINE", "LINE")]
     for e in model_strokes:
         e.translate(120, -90, 0)
@@ -76,6 +84,35 @@ def mutations(text):
     for e in model_strokes:
         e.transform(Matrix44.z_rotate(1.5707963267948966))
     yield "turn", write()
+
+    # Test CAD rewrites without moving any edges or losing the closure flag.
+    doc = ezdxf.read(io.StringIO(text))
+    model = doc.modelspace()
+    room = next(iter(model.query('LWPOLYLINE[layer=="SMK-SURFACES"]')))
+    pts = list(room.get_points("xy"))
+    a, b = pts[:2]
+    room.set_points([a, ((a[0]+b[0])/2, (a[1]+b[1])/2), *pts[1:]], format="xy")
+    yield "collinear", write()
+    room.closed = False
+    yield "open_room", write()
+    room.closed = True
+    room.set_points(pts, format="xy")
+    # Split an open leaf/swing path into model-space LINEs. Never explode
+    # a closed contour. Deliberate defects affect just one segment.
+    path = next((e for e in model.query('LWPOLYLINE[layer=="SMK-PORTES"]') if not e.closed), None)
+    if path is not None:
+        segments = list(path.explode())
+        yield "exploded", write()
+        first = segments[0]
+        first.translate(0, 0.1, 0)
+        yield "shift_segment", write()
+        first.translate(0, -0.1, 0)
+        model.add_line(first.dxf.start, first.dxf.end, dxfattribs={"layer":"SMK-PORTES"})
+        yield "extra_segment", write()
+        model.delete_entity(segments[-1])
+        yield "gap_equal_count", write()
+        model.delete_entity(first)
+        yield "gap", write()
 
 
 def benchmark(root, baseline, examples):

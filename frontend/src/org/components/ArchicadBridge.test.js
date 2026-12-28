@@ -322,3 +322,108 @@ test("a wrong return prevents a receipt and the recheck cannot inherit confirmat
   await review();
   expect(find("receipt").disabled).toBe(false);
 });
+
+const lineCodes=(a,b,layer="SMK-FENETRES")=>[0,"LINE",8,layer,10,a[0],20,a[1],11,b[0],21,b[1]].join("\n");
+const replacedWindow=segments=>richDrawing().replace(lineCodes(...windowLine),
+  segments.map(([a,b])=>lineCodes(a,b)).join("\n"));
+
+test("return accepts exact splits only, and rejects missing, shifted or duplicated ink",()=>{
+  const [a,b]=windowLine, c=[1680,50], d=[1679.999,50], off=[1680,50.001];
+  const split=replacedWindow([[b,c],[a,c]]);
+  expect(checkDrawing(split,enhanced)).toBe("mismatch");
+  const result=inspectDrawing(split,enhanced,true);
+  expect(result.status).toBe("ok");
+  expect(result.rows.find(r=>r.key==="windows")).toMatchObject({split:true,expected:1,actual:2});
+  for (const segments of [
+    [[a,c],[d,b]], [[a,d],[c,b]], [[a,off],[off,b]], [[a,c],[c,b],[a,c]], [[a,c],[c,c],[c,b]],
+  ]) expect(checkDrawing(replacedWindow(segments),enhanced,true)).not.toBe("ok");
+  const cut=richDrawing().replace([0,"LWPOLYLINE",8,"SMK-PORTES",70,0,90,door.length,
+    ...door.flatMap(([x,y])=>[10,x,20,y])].join("\n"),
+    [lineCodes(door[1],door[0],"SMK-PORTES"),lineCodes(door[1],door[2],"SMK-PORTES")].join("\n"));
+  expect(checkDrawing(cut,enhanced,true)).toBe("ok");
+  expect(checkDrawing(cut.replace("1800","1801"),enhanced,true)).toBe("mismatch");
+});
+
+test("a split contour may keep collinear vertices but must remain a single closed polyline",()=>{
+  const extra=entity("SMK-SURFACES",[surface[0],[1000,200],...surface.slice(1)]).join("\n");
+  const split=sample.replace(entity("SMK-SURFACES",surface).join("\n"),extra);
+  expect(checkDrawing(split,drawn)).toBe("mismatch");
+  expect(checkDrawing(split,drawn,true)).toBe("ok");
+  expect(checkDrawing(split.replace("1000\n20\n200","1000\n20\n200.001"),drawn,true)).toBe("mismatch");
+  expect(checkDrawing(split.replace("SMK-SURFACES\n70\n1","SMK-SURFACES\n70\n0"),drawn,true)).toBe("invalid");
+  const edges=surface.map((p,i)=>lineCodes(p,surface[(i+1)%4],"SMK-SURFACES")).join("\n");
+  expect(checkDrawing(split.replace(extra,edges),drawn,true)).toBe("invalid");
+});
+
+const annotated=richDrawing().replace("0\nENDSEC\n0\nEOF",
+  [0,"TEXT",8,"SMK-TEXTES",10,300,20,345,1,"Séjour",0,"ENDSEC",0,"EOF"].join("\n"));
+test("compare DXF accents, text position, layer and multiplicity without losing the geometry diagnosis",()=>{
+  const original=inspectDrawing(annotated,enhanced);
+  expect(original.labels).toHaveLength(1);
+  expect(inspectDrawing(annotated.normalize("NFD"),enhanced,true,original).labelCheck).toBe(true);
+  for (const raw of [annotated.replace("Séjour","Sejour"),annotated.replace("345","346"),
+    annotated.replace("SMK-TEXTES","OTHER"),richDrawing()]) {
+    const result=inspectDrawing(raw,enhanced,true,original);
+    expect(result.status).toBe("annotations");
+    expect(result.rows.every(r=>r.ok)).toBe(true);
+  }
+  expect(inspectDrawing(annotated.replace("7000","7001").replace("Séjour","Room"),enhanced,true,original).status)
+    .toBe("mismatch");
+});
+
+test("a duplicate, changed label, or unconfirmed translator cannot document a distinct return", async()=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,"crypto");
+  // Use the Node implementation in this DOM-only test. In the browser the
+  // fingerprint is computed by Web Crypto over the actual local file bytes.
+  Object.defineProperty(globalThis,"crypto",{value:require("crypto").webcrypto,configurable:true});
+  try {
+    const load=async(picker,raw)=>act(async()=>{
+      const pickerNode=find(picker);
+      const file={name:picker+".dxf",size:raw.length,text:async()=>raw,arrayBuffer:async()=>Buffer.from(raw)};
+      Object.defineProperty(pickerNode,"files",{configurable:true,value:[file]});
+      pickerNode.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    const ready=async(picker)=>{
+      for(let i=0;i<30 && find(picker).dataset.state==="reading";i++) await tick();
+    };
+    const review=async()=>{for (const k of ["layers","openings","annotations"]) await act(async()=>find("review-"+k).click());};
+    useAuth.mockReturnValue({user:{role:"direction"}});
+    await act(async()=>root.render(<ArchicadTest plan={{...enhanced,id:"0000000000000001"}} fr/>));
+    await load("dxf",annotated); await ready("dxf-result");
+    await input("width","7000"); await input("depth","5000"); await input("version","28");
+    await load("return",annotated.replace(/\n/g,"\r\n")); await ready("return-result");
+    expect(find("return-result").dataset.state).toBe("duplicate");
+    await review();
+    expect(find("record").dataset.state).toBe("manual");
+    await load("return",annotated.replace("Séjour","Sejour")); await ready("return-result");
+    expect(find("return-result").dataset.state).toBe("annotations");
+    await review();
+    expect(find("receipt").disabled).toBe(true);
+    const [a,b]=windowLine, c=[1680,50];
+    await load("return",annotated.replace(lineCodes(a,b),[lineCodes(a,c),lineCodes(c,b)].join("\n")));
+    await ready("return-result"); await review();
+    expect(find("record").dataset.state).toBe("manual");
+    await input("translator","DXF local");
+    await act(async()=>find("confirm-return").click());
+    expect(find("record").dataset.state).toBe("compared");
+    await input("translator","Nouveau traducteur");
+    expect(find("record").dataset.state).toBe("manual");
+    expect(find("confirm-return").checked).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.get).not.toHaveBeenCalled();
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis,"crypto",descriptor);
+    else delete globalThis.crypto;
+  }
+});
+
+test("a duplicate or inconsistent storey cannot contribute to the whole-building BIM comparison",()=>{
+  const levels=floors.map((f,i)=>({...f,cad:{...f.cad,level:{label:f.label,elevation_mm:i*3100}}}));
+  const first=levels[0], second=levels[1];
+  const different=(id,label,elevation_mm)=>({...second,cad:{...second.cad,id,level:{label,elevation_mm}}});
+  expect(compareCounts(levels,report)).toBeTruthy();
+  for (const invalid of [first, different(first.cad.id,"R+1",3100), different("2","RDC",3100),
+    different("2","R+1",0), different("2","R+1",-3100),floors[1]]) {
+    expect(compareCounts([first,invalid],report)).toBeNull();
+  }
+});

@@ -6,15 +6,19 @@ if (!files.length) throw new Error("No synthetic drawings");
 for (const name of ["baseline","current"]) {
   if (!fs.existsSync(name+".mjs")) continue;
   const reader=await import("./"+name+".mjs");
-  const modes=[{},{}], failures=[];
+  const modes=[{},{}], failures=[], originals=new Map();
   for (const file of files) {
     const [id,scenario]=file.split(".");
     const mode=modes[Number(id.split("-")[1])];
     const text=fs.readFileSync(file,"utf8");
     const plan=JSON.parse(fs.readFileSync(id+".json"));
-    const rt=scenario!=="original", clean=!rt || scenario==="reserialized";
-    const ok=reader.checkDrawing(text,plan,rt)==="ok";
+    const rt=scenario!=="original", clean=!rt || ["reserialized","collinear","exploded"].includes(scenario);
+    if (!originals.has(id)) originals.set(id,reader.inspectDrawing(fs.readFileSync(id+".original.dxf","utf8"),plan));
+    const report=reader.inspectDrawing(text,plan,rt,rt ? originals.get(id) : null);
+    const ok=report.status==="ok";
     let correct=ok===clean;
+    if (name==="current" && scenario.startsWith("label")) correct=report.status==="annotations";
+    if (name==="current" && clean && rt) correct=correct && report.labelCheck===true;
     if (name==="current" && ["offset","turn"].includes(scenario)) {
       const motion=reader.inspectDrawing(text,plan,true).motion;
       const [dx,dy,degrees]=scenario==="turn"?[90,120,90]:[120,-90,0];

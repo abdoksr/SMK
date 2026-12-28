@@ -1,4 +1,18 @@
-# Essai du DXF et lecture Archicad · SMK 2.8
+# Essai du DXF et lecture Archicad · SMK P19
+
+## Essai de Khaoula en cinq étapes
+
+1. Dans **Organisation → Projets → Assistant plans**, utiliser une étude fictive. Afficher un niveau, noter sa référence et télécharger son PDF et son DXF. Ouvrir **Tester le DXF sur le poste**. Sélectionner le fichier SMK original.
+2. Ouvrir ce dessin dans un document vierge d’Archicad avec un traducteur en millimètres. Mesurer largeur et profondeur entre les faces extérieures dans le modèle. Saisir les deux mesures et la version. Pour l’essai D01, variante A au R+1 en mode équilibré, vérifier 8 000 × 10 000 mm, six contours et la baie de 900 mm du palier sur cour.
+3. Afficher **SMK-SURFACES**. Réexporter le même niveau dans **un deuxième DXF texte** de 2 Mo au maximum, sans modifier le repère. Conserver les calques SMK et les contours fermés. Charger le deuxième fichier dans **Comparer une copie DXF réexportée**.
+4. Déplier **Contrôle des tracés et des textes**. Vérifier les écarts. Si la comparaison aboutit, indiquer le traducteur ou le profil utilisé, sans nom de client, et confirmer la réexportation seulement si elle a été réalisée. Comparer visuellement au PDF les ouvertures, les cotes, les accents, le mobilier, l’orientation et la trémie.
+5. Télécharger la **Fiche d’essai locale** avant de changer de niveau. Pour documenter l’essai, la fiche doit mentionner un retour distinct comparé, la référence du niveau, les deux empreintes SHA-256, le profil et les mesures. Garder les deux DXF avec la fiche sur le poste du studio.
+
+En cas d’écart géométrique, de déplacement de texte ou d’unité incorrecte, le téléchargement reste bloqué jusqu’à une nouvelle vérification. Une copie identique, même renommée ou avec d’autres fins de ligne, ne documente aucun aller-retour. Une vérification sans retour, sans référence, sans empreintes ou sans attestation conserve une simple fiche déclarative. L’empreinte relie la fiche à un fichier précis. Elle ne prouve ni l’identité du logiciel ni l’auteur de l’essai.
+
+Le contrôle compare les objets TEXT des calques SMK-TEXTES et SMK-COUR entre les fichiers choisis. Il tient compte du contenu, des accents, du nombre d’occurrences, de l’alignement, de la rotation et de l’ancrage au micromètre. L’architecte contrôle la présentation et le contenu de l’original à partir du PDF. Les objets MTEXT ou en blocs exigent une reprise du traducteur. Les traits ouverts des portes, fenêtres et limites peuvent être découpés en lignes si chaque portion est retrouvée au même endroit et autant de fois. Un polygone fermé peut acquérir des points colinéaires intermédiaires en conservant son contour et sa fermeture explicite. Aucune transformation pour faire coïncider les plans n’est appliquée.
+
+Pour la maquette native, vérifier séparément que le relevé correspond à la variante complète. Une référence répétée, un étage incohérent ou un ordre d’altitudes incorrect bloque la comparaison. La sélection du bon bâtiment et de la bonne version reste déclarative.
 
 L’essai se fait dans **Organisation → Projets → Assistant plans** avec le compte de direction. Utiliser un projet fictif, une copie de travail et des fichiers sans données de client.
 
@@ -34,7 +48,7 @@ Le DXF 2D et les quantités d’une maquette BIM sont deux contrôles distincts.
 
 Les contrôles automatisés utilisent des programmes fictifs, des exports du moteur et un serveur local de test. Ils ne prouvent pas l’ouverture du DXF dans Archicad ni la compatibilité du poste Windows. Les deux vérifications restent à effectuer sur le poste équipé.
 
-## P18 · Vérification par niveau du parcours guidé
+## Vérification par niveau du parcours guidé
 
 Après confirmation et tracé dans **Assistant plans**, ouvrir **Tester le DXF sur le poste** sous les exports du niveau affiché. Changer de variante ou d’étage efface les contrôles de la vue précédente. Utiliser exclusivement une étude fictive pour la recette.
 
@@ -45,7 +59,7 @@ Après confirmation et tracé dans **Assistant plans**, ouvrir **Tester le DXF s
 5. Si une translation ou un quart de tour commun explique tous les tracés, SMK montre la rotation et les décalages en mm. Le contrôle reste en échec. Corriger le repère dans la copie, réexporter et refaire la comparaison. SMK ne transforme jamais les fichiers à la place de l’architecte.
 6. Vérifier visuellement les cotes, le mobilier, les textes et les débattements. Télécharger la fiche locale avant de passer à l’étage suivant. Sans retour DXF la fiche mentionne explicitement ce contrôle manquant.
 
-Le contrôle de retour accepte les changements d’ordre, les parcours inversés et un premier sommet différent sur les contours fermés. Il arrondit les coordonnées au micromètre. Toute conversion en blocs, arcs, lignes éclatées, hachures seules ou entités 3D peut rendre un tracé non comparable. Il ne vérifie ni le mobilier en blocs ni l’identité du logiciel, ni les attributs BIM. Des étages de géométrie identique restent indiscernables à partir des seuls traits.
+Le contrôle de retour accepte les changements d’ordre, les parcours inversés et un premier sommet différent sur les contours fermés. Il arrondit les coordonnées au micromètre. Toute conversion en blocs, arcs, contours fermés éclatés, hachures seules ou entités 3D peut rendre un tracé non comparable. Il ne vérifie ni le mobilier en blocs ni l’identité du logiciel, ni les attributs BIM. Des étages de géométrie identique restent indiscernables à partir des seuls traits.
 
 ### Rapprocher une maquette native complète
 
@@ -55,22 +69,22 @@ La colonne Δ donne le relevé Archicad moins la référence SMK. Les quantités
 
 ### Rejouer les contrôles hors ligne
 
-Depuis la racine, avec les dépendances du backend et Node installées, lancer les commandes suivantes. Le dossier P17 indiqué doit contenir une copie de confiance du commit `d175ed3705b8306fa362cf2b55ed57e133dfa8b9`. Omettre l’option `--baseline` pour tester uniquement le lecteur courant.
+Depuis la racine, avec les dépendances du backend et Node installées, lancer les commandes suivantes. Le dossier de référence indiqué doit contenir une copie de confiance de la P18 au commit `5fa7ceb9e2ed7aa05f68692efecc55ca673a2ed9`. Omettre l’option `--baseline` pour tester uniquement le lecteur courant.
 
 ```sh
-python scripts/archicad_roundtrip.py --baseline ../base18
+python scripts/archicad_roundtrip.py --baseline ../base19
 (cd backend && python -m unittest discover -s tests -p 'test_archicad*.py')
 (cd frontend && CI=true npm test -- --watchAll=false --runInBand Archicad PlanGuide)
 ```
 
-Le banc génère les cas I01 et I02, les deux modes, trois variantes et quatre niveaux. Chaque lecteur traite les mêmes 48 originaux, 48 réécritures par ezdxf et 468 copies volontairement altérées. Par mode, 18 niveaux sur 24 comportent des fenêtres. Un trait par calque présent est déplacé de 17 mm, de façon indépendante. Les essais suivants modifient séparément la déclaration d’unité, l’origine ou le repère. Pour le lecteur P18, le banc exige également la rotation et les décalages exacts.
+Le banc génère les séries I01 et I02, les deux modes, trois variantes et quatre niveaux. Chaque lecteur reçoit les mêmes 48 originaux et 948 copies. La sélection de I01 ne vaut pas validation architecturale de sa cour. Pour chaque niveau, le banc produit une réécriture ordinaire, un sommet colinéaire supplémentaire et un tracé de porte ouvert converti en lignes. Il modifie ensuite séparément les calques, l’unité, le repère, la fermeture d’une pièce, les segments de porte et les textes.
 
-| Mesure par mode | P17 | P18 |
+| Mesure sur les deux modes | P18 | P19 |
 | --- | ---: | ---: |
-| Originaux et réécritures acceptés | 48/48 | 48/48 |
-| Déplacements détectés sur murs, cloisons et surfaces | 72/72 | 72/72 |
-| Déplacements détectés sur portes, fenêtres, cour et limites | 0/90 | 90/90 |
-| Unités et changements de repère rejetés | 72/72 | 72/72 |
-| Ensemble des copies altérées rejetées | 144/234 | 234/234 |
+| Originaux et réécritures ordinaires acceptés | 96/96 | 96/96 |
+| Sommets colinéaires ou découpage sans écart acceptés | 0/96 | 96/96 |
+| Déplacements, unités et repères erronés rejetés | 468/468 | 468/468 |
+| Contours ouverts et défauts de segments rejetés | 240/240 | 240/240 |
+| Textes modifiés ou décalés rejetés | 0/96 | 96/96 |
 
-Résultats identiques en Standard et Équilibré. La référence P17 représente son lecteur testé directement sur les fichiers, même si son interface guidée ne proposait pas ce contrôle. Ce banc vérifie les lecteurs avec des exports SMK. La recette sur un poste doté d’Archicad et la comparaison des nomenclatures avec Khaoula restent à faire.
+Dans chacun des modes, 96 fichiers géométriquement conservés et 402 fichiers dégradés sont contrôlés. Ces essais hors ligne utilisent des retours synthétiques produits par ezdxf. L’ouverture et les mesures dans Archicad restent à vérifier sur le poste équipé.

@@ -14,5 +14,6 @@
 !tests/circulation.json
 !tests/verification_a.txt
 !tests/verification_b.txt
+!tests/zoning19.json
 
 !regulations_ma.json

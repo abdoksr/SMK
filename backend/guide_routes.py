@@ -10,6 +10,7 @@ from studio_ops import director
 import guide_service as service
 import regulation_catalog
 import regulation_reader
+import regulation_zoning
 
 router = APIRouter(prefix="/api/org/projects/{pid}/design/guide")
 
@@ -28,7 +29,8 @@ async def bounded(request, media_type, limit):
 @router.get("/regulations")
 async def regulations(pid: str, user=Depends(director)):
     await access(pid, user)
-    return dict(items=regulation_catalog.items(), revision=regulation_catalog.REVISION)
+    return dict(items=regulation_catalog.items(), revision=regulation_catalog.REVISION,
+                plans=list(regulation_zoning.PLANS.values()))
 
 
 @router.post("/regulations/read")

@@ -9,6 +9,23 @@ const border = { borderColor:"var(--org-border)" };
 const input = "min-w-0 w-full rounded-lg border px-2 py-2 text-sm";
 const field = { ...border, backgroundColor:"var(--surface)", color:"var(--ink)" };
 
+// Local association of source and returned bytes. Never infer which program
+// wrote a file. Browsers without Web Crypto keep the manual workflow.
+async function inspectFile(file,plan,original=null) {
+  if (!/\.dxf$/i.test(file.name) || !file.size || file.size>2000000) return {status:"invalid"};
+  const raw=await file.text();
+  const result=inspectDrawing(raw,plan,!!original,original);
+  if (result.status!=="ok") return result;
+  const canonical=raw.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/).map(s=>s.trim()).join("\n");
+  if (original?.canonical===canonical) return {...result,status:"duplicate"};
+  let digest="";
+  if (file.arrayBuffer && window.crypto?.subtle) {
+    const bytes=await window.crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+    digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  return {...result,digest,canonical:original ? null : canonical};
+}
+
 function measurements(report,tr) {
   if (!report?.rows) return [];
   const labels={
@@ -28,6 +45,11 @@ function measurements(report,tr) {
   }
   for (const r of report.rows) {
     if (!r.expected && !r.actual) continue;
+    if (r.split) {
+      lines.push("✓ "+labels[r.key]+" · "+r.expected+" → "+r.actual+
+        tr(" tracés · même géométrie après découpage"," strokes · same geometry after splitting"));
+      continue;
+    }
     const extras = r.actual-r.matched;
     lines.push((r.ok?"✓ ":"⚠ ")+labels[r.key]+" · "+r.matched+"/"+r.expected+
       (extras ? tr(" · tracés non reconnus "," · unmatched strokes ")+extras : ""));
@@ -37,6 +59,9 @@ function measurements(report,tr) {
         lines.push(tr("Contours à revoir · ","Check contours · ")+r.missing.join(", "));
     }
   }
+  if (report.labelCheck!==null) lines.push((report.labelCheck ? "✓ " : "⚠ ")+
+    tr("Textes, accents et positions","Text, accents and positions")+" · "+report.labels.length);
+  if (report.digest) lines.push("SHA-256 · "+report.digest);
   return lines;
 }
 
@@ -44,7 +69,7 @@ function Checks({report,tr}) {
   const lines=measurements(report,tr);
   if (!lines.length) return null;
   return <details open={report.status!=="ok"} className="rounded-lg border p-2 text-sm" style={border}>
-    <summary className="cursor-pointer">{tr("Tracés identiques par calque","Matching strokes by layer")}</summary>
+    <summary className="cursor-pointer">{tr("Contrôle des tracés et des textes","Stroke and text checks")}</summary>
     <ul className="mt-1 space-y-1">{lines.map((line,i)=><li className="break-words" key={i}>{line}</li>)}</ul>
   </details>;
 }
@@ -60,6 +85,11 @@ function Workstation({ plan, fr }) {
   const [width, setWidth] = useState("");
   const [depth, setDepth] = useState("");
   const [version, setVersion] = useState("");
+  const [translator, setTranslator] = useState("");
+  const [returnedHere, confirmReturn] = useState(false);
+  function resetReturn() {
+    setTranslator(""); confirmReturn(false); setChecks({}); setComparison(null);
+  }
   const [checks, setChecks] = useState({});
   const expected = [plan.width, plan.depth].map(n => Math.round(1000*n));
   const measured = [width, depth];
@@ -79,7 +109,10 @@ function Workstation({ plan, fr }) {
     "I checked the floor label and the alignment of the stair opening.")]);
   const reviewed = checklist.every(([key]) => checks[key]);
   const match = scale === "ok" && status === "ok";
-  const finished = match && reviewed && validVersion && ["ok","pending"].includes(returned);
+  const recorded = returned==="ok" && !!original?.digest && !!comparison?.digest &&
+    comparison.digest!==original.digest && comparison.labelCheck===true &&
+    translator.trim().length>=2 && returnedHere && !!reference;
+  const finished = match && reviewed && validVersion && ["ok","pending","duplicate"].includes(returned);
   const dxfLabels = {
     pending: tr("Choisissez le DXF original de l’esquisse affichée.", "Select the original DXF of the displayed sketch."),
     reading: tr("Vérification locale…", "Checking locally…"),
@@ -103,11 +136,10 @@ function Workstation({ plan, fr }) {
     const file = event.target.files[0];
     if (!file) return;
     event.target.value = "";
-    setReturned("pending"); setStatus("reading"); setOriginal(null); setComparison(null);
-    setChecks({}); setWidth(""); setDepth(""); setVersion("");
+    setReturned("pending"); setStatus("reading"); setOriginal(null); resetReturn();
+    setWidth(""); setDepth(""); setVersion("");
     try {
-      const eligible = /\.dxf$/i.test(file.name) && file.size > 0 && file.size <= 2000000;
-      const result=eligible ? inspectDrawing(await file.text(), plan) : {status:"invalid"};
+      const result=await inspectFile(file,plan);
       setOriginal(result); setStatus(result.status);
     } catch {
       setStatus("invalid");
@@ -117,16 +149,19 @@ function Workstation({ plan, fr }) {
     const file=e.target.files?.[0];
     e.target.value="";
     if(!file) return;
-    setReturned("reading");setComparison(null);setChecks({});
+    setReturned("reading");resetReturn();
     try {
-      if(!/\.dxf$/i.test(file.name) || file.size>2000000) throw new Error();
-      const result=inspectDrawing(await file.text(),plan,true);
+      const result=await inspectFile(file,plan,original);
       setComparison(result); setReturned(result.status);
     } catch {setReturned("invalid");}
   }
   const returnMessage={
     pending:tr("Retour DXF non testé.","Returned DXF not tested."),
     reading:tr("Comparaison locale…","Comparing locally…"),
+    duplicate:tr("Même contenu que l’original. Réexportez sous un autre nom depuis le logiciel testé. Aller-retour non établi.",
+      "The content matches the original file. Re-export a new file from your CAD software. Round trip not established."),
+    annotations:tr("Géométrie conservée, mais un texte, un accent ou sa position diffère. Vérifiez les calques SMK-TEXTES et SMK-COUR.",
+      "Geometry retained, but text, accents or placement changed. Check SMK-TEXTES and SMK-COUR."),
     invalid:tr("DXF de retour non comparable. Conserver les polylignes fermées 2D et les calques SMK.",
       "Cannot compare. Keep the closed 2D polylines and SMK layers."),
     units:tr("Unité modifiée ou absente. Vérifiez l’export en millimètres.","Missing or changed units. Check the millimetre export."),
@@ -140,6 +175,12 @@ function Workstation({ plan, fr }) {
     const lines = [
       tr("SMK • Essai déclaré sur le poste", "SMK • Self-reported workstation check"),
       new Date().toISOString(), software+" "+version,
+      ...(recorded ? [
+        tr("Retour DXF distinct comparé · réexport déclaré sur ce poste",
+           "Distinct DXF return compared · self-reported workstation export"),
+        tr("Traducteur ou profil","Translator or profile")+" · "+translator.trim(),
+      ] : [tr("Déclaration manuelle seule · aller-retour non documenté",
+              "Manual declaration only · round trip not documented")]),
       ...(plan.level ? [plan.level.label+" · "+plan.level.elevation_mm+" mm"] : []),
       ...(reference ? [tr("Variante", "Option")+" · "+reference] : []),
       tr("Référence SMK", "SMK reference")+" · "+dimensions,
@@ -171,7 +212,7 @@ function Workstation({ plan, fr }) {
       <label className="flex flex-wrap items-center gap-2">{tr("Logiciel testé", "Application tested")}
         <select data-testid="cad-software" className="rounded-lg border p-2" style={field} value={software}
           disabled={status==="reading" || returned==="reading"} onChange={e=>{
-            selectSoftware(e.target.value); setComparison(null); setReturned("pending"); setChecks({});setWidth("");setDepth("");setVersion("");
+            selectSoftware(e.target.value); resetReturn(); setReturned("pending");setWidth("");setDepth("");setVersion("");
           }}>
           <option value="Archicad">Archicad</option>
           <option value="AutoCAD">AutoCAD</option>
@@ -200,12 +241,12 @@ function Workstation({ plan, fr }) {
             .map(([title,value,set,key],i) => <label key={key} className="min-w-0">{title} · mm
               <input data-testid={"archicad-"+key} className={input} style={field} value={value} inputMode="decimal"
                 maxLength={15} autoComplete="off" aria-invalid={!!value && measuredMm(value)!==expected[i]}
-                onChange={event => {set(event.target.value); setChecks({});}}/>
+                onChange={event => {set(event.target.value); setChecks({}); confirmReturn(false);}}/>
             </label>)}
           <label className="min-w-0">{tr("Version "+software, software+" version")}
             <input data-testid="archicad-version" className={input} style={field} value={version} inputMode="numeric"
               maxLength={autocad?4:2} autoComplete="off" placeholder={autocad ? tr("Année","Year") : tr("Deux chiffres", "Two digits")}
-              aria-invalid={!!version && !validVersion} onChange={e => {if (validVersion) setChecks({}); setVersion(e.target.value);}}/>
+              aria-invalid={!!version && !validVersion} onChange={e => {if (validVersion) setChecks({}); confirmReturn(false); setVersion(e.target.value);}}/>
           </label>
         </div>
         <p data-testid="archicad-scale" data-state={scale} role="status" style={["ok","pending"].includes(scale) ? muted : {color:"var(--danger)"}}>
@@ -219,6 +260,21 @@ function Workstation({ plan, fr }) {
             "Optional. Enable SMK-SURFACES before re-exporting a 2D drawing in millimetres. Keep the SMK layers, lines and polylines. Counts refer to strokes, not individual doors or windows.")}</p>
           <p role="status" data-testid="archicad-return-result" data-state={returned}>{returnMessage[returned]}</p>
           <Checks report={comparison} tr={tr}/>
+          {returned==="ok" && (comparison.labelCheck && reference && comparison.digest && original.digest ?
+            <div className="space-y-1">
+              <label className="block">{tr("Traducteur ou profil DXF utilisé","DXF translator or profile used")}
+                <input data-testid="archicad-translator" value={translator} maxLength={80} className={input}
+                  style={field} onChange={e=>{setTranslator(e.target.value); confirmReturn(false);}}/>
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-1" data-testid="archicad-confirm-return"
+                  checked={returnedHere} disabled={!match || !validVersion || translator.trim().length<2}
+                  onChange={e=>confirmReturn(e.target.checked)}/>
+                {tr("J’ai ouvert l’original et réexporté ce même niveau depuis ",
+                    "I opened the original and re-exported this same floor from ")}{software} {version}.
+              </label>
+            </div> : <p style={muted}>{tr("Référence, empreintes ou textes absents. Fiche déclarative uniquement.",
+              "Missing reference, file hashes or text. Manual record only.")}</p>)}
         </div>
         {match && <>
           <h5 className="font-medium">{tr("3. Comparer au PDF", "3. Compare with the PDF")}</h5>
@@ -230,6 +286,11 @@ function Workstation({ plan, fr }) {
           {!validVersion && <p style={muted}>{autocad ?
             tr("Indiquez l’année de la version AutoCAD.", "Enter the AutoCAD release year.") :
             tr("Indiquez le numéro de version Archicad.", "Enter the Archicad version number.")}</p>}
+          <p data-testid="archicad-record" data-state={finished && recorded ? "compared" : "manual"}>
+            {recorded && finished
+              ? tr("Fiche avec retour distinct comparé et traducteur déclaré.","Record with a distinct compared return and declared translator.")
+              : tr("Fiche déclarative uniquement. Aller-retour non documenté.","Manual record only. Round trip not documented.")}
+          </p>
           <PrimaryBtn testId="archicad-receipt" disabled={!finished} onClick={receipt}>
             <Download size={15}/>{tr("Fiche d’essai locale", "Local check record")}
           </PrimaryBtn>
@@ -252,6 +313,6 @@ export default function ArchicadTest({ plan, fr, floors }) {
     <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.level?.label,plan.level?.elevation_mm,plan.geometry,plan.cells.map(c=>[c.name,c.polygon])])}
       plan={plan} fr={fr}/>
     {!!floors?.length && <ArchicadQuantities key={JSON.stringify(floors.map(f=>f.cad?.id))}
-      floors={floors} fr={fr}/>}
+      floors={floors} fr={fr} activeId={plan.id}/>}
   </>;
 }

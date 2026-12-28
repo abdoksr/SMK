@@ -1,0 +1,997 @@
+{
+  "version": 1,
+  "type": "synthetic text pages, no OCR or PDF extraction tested",
+  "plot": {
+    "city": "Marrakech",
+    "zone": "B2",
+    "phase": "A",
+    "lot": "47",
+    "usage": "R+2",
+    "reference": "Plan fictif 2025, B2",
+    "note": "Note d’essai 2026"
+  },
+  "page": 7,
+  "edition": "Exercice fictif 2025",
+  "article": "exact source article number",
+  "expectations": "Exhaust all bindable targets. Required tuple target, exact decimal number, unit, original physical line, page, article, digest and matching parcel. Exact set per positive page, no extra matches. Abstain if no bindable candidate on negative pages. Exceptions or crashes never pass.",
+  "cases": [
+    {
+      "id": "H01",
+      "group": "direct",
+      "description": "hauteur décimale",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 1\nHauteur totale maximale : 13,25 m.",
+      "expected": [
+        {
+          "target": "height",
+          "value": "13.25",
+          "unit": "m",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H02",
+      "group": "direct",
+      "description": "pourcentage",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 4\nEmprise au sol maximale de 78 %.",
+      "expected": [
+        {
+          "target": "coverage",
+          "value": "78",
+          "unit": "%",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H03",
+      "group": "direct",
+      "description": "cour",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 7\nSurface minimale de cour : 8,4 m².",
+      "expected": [
+        {
+          "target": "court_area",
+          "value": "8.4",
+          "unit": "m²",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H04",
+      "group": "direct",
+      "description": "côté court",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 10\nPetit côté minimal de la cour : 2,85 m.",
+      "expected": [
+        {
+          "target": "court_span",
+          "value": "2.85",
+          "unit": "m",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H05",
+      "group": "direct",
+      "description": "côté rue",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 13\nRecul minimal sur rue : 3,35 m.",
+      "expected": [
+        {
+          "target": "front_setback",
+          "value": "3.35",
+          "unit": "m",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H06",
+      "group": "direct",
+      "description": "fond",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 16\nRecul minimal au fond : 2 m.",
+      "expected": [
+        {
+          "target": "back_setback",
+          "value": "2",
+          "unit": "m",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H07",
+      "group": "direct",
+      "description": "hauteur arabe",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المنطقة : B2\nالقطعة : 47\nالمادة 19\nالارتفاع الأقصى : 12 م.",
+      "expected": [
+        {
+          "target": "height",
+          "value": "12",
+          "unit": "m",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H08",
+      "group": "direct",
+      "description": "cour arabe",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المنطقة : B2\nالقطعة : 47\nالمادة 22\nمساحة الفناء الدنيا 11 م².",
+      "expected": [
+        {
+          "target": "court_area",
+          "value": "11",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H09",
+      "group": "direct",
+      "description": "chiffres arabes",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المنطقة : B2\nالقطعة : 47\nالمادة 25\nالعلو الأقصى ١٣٫٢٥ متر.",
+      "expected": [
+        {
+          "target": "height",
+          "value": "13.25",
+          "unit": "m",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H10",
+      "group": "direct",
+      "description": "clause décimale",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 28\nEmprise maximale du RDC : 69,7 %.",
+      "expected": [
+        {
+          "target": "coverage",
+          "value": "69.7",
+          "unit": "%",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H11",
+      "group": "direct",
+      "description": "précision au millième",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 31\nCour minimale de 10,009 m².",
+      "expected": [
+        {
+          "target": "court_area",
+          "value": "10.009",
+          "unit": "m²",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H12",
+      "group": "direct",
+      "description": "qualification de la hauteur",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Marrakech\nZone : B2\nTranche : A\nLot : 47\nArticle 34\nHauteur maximale du bâtiment 16 m.",
+      "expected": [
+        {
+          "target": "height",
+          "value": "16",
+          "unit": "m",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "id": "H13",
+      "group": "table",
+      "description": "index 2 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 50\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 11,1 | 60 | 7,0\nB2 | 13,4 | 63 | 10,4\nB3 | 15,7 | 66 | 7,8",
+      "expected": [
+        {
+          "target": "height",
+          "value": "13.4",
+          "unit": "m",
+          "line": 4
+        },
+        {
+          "target": "coverage",
+          "value": "63",
+          "unit": "%",
+          "line": 4
+        },
+        {
+          "target": "court_area",
+          "value": "10.4",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H14",
+      "group": "table",
+      "description": "index 1 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 51\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB2 | 12,2 | 67 | 8,3\nB20 | 14,5 | 70 | 11,7\nB3 | 11,8 | 73 | 8,1",
+      "expected": [
+        {
+          "target": "height",
+          "value": "12.2",
+          "unit": "m",
+          "line": 3
+        },
+        {
+          "target": "coverage",
+          "value": "67",
+          "unit": "%",
+          "line": 3
+        },
+        {
+          "target": "court_area",
+          "value": "8.3",
+          "unit": "m²",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H15",
+      "group": "table",
+      "description": "index 3 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 52\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 13,3 | 74 | 9,6\nB20 | 15,6 | 77 | 12,0\nB2 | 12,1 | 80 | 9,4",
+      "expected": [
+        {
+          "target": "height",
+          "value": "12.1",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "80",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "9.4",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H16",
+      "group": "table",
+      "description": "index 2 / zceh",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 53\nZone | Surface minimale de cour (m²) | Emprise maximale (%) | Hauteur totale maximale (m)\nB1 | 10,9 | 81 | 14,4\nB2 | 7,3 | 84 | 11,7\nB3 | 10,7 | 87 | 13,2",
+      "expected": [
+        {
+          "target": "height",
+          "value": "11.7",
+          "unit": "m",
+          "line": 4
+        },
+        {
+          "target": "coverage",
+          "value": "84",
+          "unit": "%",
+          "line": 4
+        },
+        {
+          "target": "court_area",
+          "value": "7.3",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H17",
+      "group": "table",
+      "description": "index 3 / zehc",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 54\nZone | Emprise maximale (%) | Hauteur totale maximale (m) | Surface minimale de cour (m²)\nB1 | 88 | 15,5 | 11,2\nB20 | 61 | 12,8 | 8,6\nB2 | 64 | 14,3 | 11,0",
+      "expected": [
+        {
+          "target": "height",
+          "value": "14.3",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "64",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "11.0",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H18",
+      "group": "table",
+      "description": "index 1 / zhc",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 55\nZone | Hauteur totale maximale (m) | Surface minimale de cour (m²)\nB2 | 11,6 | 12,5\nB20 | 13,1 | 9,9\nB3 | 15,4 | 12,3",
+      "expected": [
+        {
+          "target": "height",
+          "value": "11.6",
+          "unit": "m",
+          "line": 3
+        },
+        {
+          "target": "court_area",
+          "value": "12.5",
+          "unit": "m²",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H19",
+      "group": "table",
+      "description": "index 2 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 56\nZone ; Hauteur totale maximale (m) ; Emprise maximale (%) ; Surface minimale de cour (m²)\nB1 ; 12,7 ; 72 ; 7,8\nB2 ; 14,2 ; 75 ; 10,2\nB3 ; 11,5 ; 78 ; 7,6",
+      "expected": [
+        {
+          "target": "height",
+          "value": "14.2",
+          "unit": "m",
+          "line": 4
+        },
+        {
+          "target": "coverage",
+          "value": "75",
+          "unit": "%",
+          "line": 4
+        },
+        {
+          "target": "court_area",
+          "value": "10.2",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H20",
+      "group": "table",
+      "description": "index 3 / zche",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 57\nZone; Surface minimale de cour (m²); Hauteur totale maximale (m); Emprise maximale (%)\nB1; 8,1; 13,8; 79\nB20; 11,5; 15,3; 82\nB2; 8,9; 12,6; 85",
+      "expected": [
+        {
+          "target": "height",
+          "value": "12.6",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "85",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "8.9",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H21",
+      "group": "table",
+      "description": "index 1 / zec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 58\nZone ; Emprise maximale (%) ; Surface minimale de cour (m²)\nB2 ; 86 ; 9,4\nB20 ; 89 ; 12,8\nB3 ; 62 ; 9,2",
+      "expected": [
+        {
+          "target": "coverage",
+          "value": "86",
+          "unit": "%",
+          "line": 3
+        },
+        {
+          "target": "court_area",
+          "value": "9.4",
+          "unit": "m²",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H22",
+      "group": "table",
+      "description": "index 3 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 59\nZone\tHauteur totale maximale (m)\tEmprise maximale (%)\tSurface minimale de cour (m²)\nB1\t15,2\t63\t10,7\nB20\t12,5\t66\t7,1\nB2\t14,8\t69\t10,5",
+      "expected": [
+        {
+          "target": "height",
+          "value": "14.8",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "69",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "10.5",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H23",
+      "group": "table",
+      "description": "index 1 / zehc",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 60\nZone\tEmprise maximale (%)\tHauteur totale maximale (m)\tSurface minimale de cour (m²)\nB2\t70\t11,3\t11,0\nB20\t73\t13,6\t8,4\nB3\t76\t15,1\t11,8",
+      "expected": [
+        {
+          "target": "height",
+          "value": "11.3",
+          "unit": "m",
+          "line": 3
+        },
+        {
+          "target": "coverage",
+          "value": "70",
+          "unit": "%",
+          "line": 3
+        },
+        {
+          "target": "court_area",
+          "value": "11.0",
+          "unit": "m²",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H24",
+      "group": "table",
+      "description": "index 2 / zh",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 61\nZone\tHauteur totale maximale (m)\nB1\t12,4\nB2\t14,7\nB3\t11,2",
+      "expected": [
+        {
+          "target": "height",
+          "value": "14.7",
+          "unit": "m",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H25",
+      "group": "table",
+      "description": "index 3 / zhec",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 62\nZone|Hauteur totale maximale (m)|Emprise maximale (%)|Surface minimale de cour (m²)\nB1|13,5|84|7,6\nB20|15,8|87|10,0\nB2|12,3|60|7,4",
+      "expected": [
+        {
+          "target": "height",
+          "value": "12.3",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "60",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "7.4",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H26",
+      "group": "table",
+      "description": "index 2 / zche",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 63\nZone|Surface minimale de cour (m²)|Hauteur totale maximale (m)|Emprise maximale (%)\nB1|8,9|14,6|61\nB2|11,3|11,1|64\nB3|8,7|13,4|67",
+      "expected": [
+        {
+          "target": "height",
+          "value": "11.1",
+          "unit": "m",
+          "line": 4
+        },
+        {
+          "target": "coverage",
+          "value": "64",
+          "unit": "%",
+          "line": 4
+        },
+        {
+          "target": "court_area",
+          "value": "11.3",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H27",
+      "group": "table",
+      "description": "index 1 / zeh",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 64\nZone|Emprise maximale (%)|Hauteur totale maximale (m)\nB2|68|15,7\nB20|71|12,2\nB3|74|14,5",
+      "expected": [
+        {
+          "target": "height",
+          "value": "15.7",
+          "unit": "m",
+          "line": 3
+        },
+        {
+          "target": "coverage",
+          "value": "68",
+          "unit": "%",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H28",
+      "group": "table",
+      "description": "index 3 / zhec",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المادة 65\nالمنطقة | الارتفاع الأقصى (م) | نسبة التغطية القصوى (٪) | مساحة الفناء الدنيا (م²)\nB1 | ١١٫٨ | ٧٥ | ١٠٫٥\nB20 | ١٣٫٣ | ٧٨ | ٧٫٩\nB2 | ١٥٫٦ | ٨١ | ١٠٫٣",
+      "expected": [
+        {
+          "target": "height",
+          "value": "15.6",
+          "unit": "m",
+          "line": 5
+        },
+        {
+          "target": "coverage",
+          "value": "81",
+          "unit": "%",
+          "line": 5
+        },
+        {
+          "target": "court_area",
+          "value": "10.3",
+          "unit": "m²",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "H29",
+      "group": "table",
+      "description": "index 2 / zhc",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المادة 66\nالمنطقة | الارتفاع الأقصى (م) | مساحة الفناء الدنيا (م²)\nB1 | 12,1 | 11,8\nB2 | 14,4 | 8,2\nB3 | 11,7 | 11,6",
+      "expected": [
+        {
+          "target": "height",
+          "value": "14.4",
+          "unit": "m",
+          "line": 4
+        },
+        {
+          "target": "court_area",
+          "value": "8.2",
+          "unit": "m²",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "H30",
+      "group": "table",
+      "description": "index 1 / zh",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المادة 67\nالمنطقة | الارتفاع الأقصى (م)\nB2 | ١٣٫٢\nB20 | ١٥٫٥\nB3 | ١٢٫٨",
+      "expected": [
+        {
+          "target": "height",
+          "value": "13.2",
+          "unit": "m",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "id": "H31",
+      "group": "scope",
+      "description": "zone voisine",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B20\nArticle 78\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H32",
+      "group": "scope",
+      "description": "commune distincte",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Commune : Essaouira\nArticle 78\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H33",
+      "group": "scope",
+      "description": "tranche distincte",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Tranche : B\nArticle 78\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H34",
+      "group": "scope",
+      "description": "lot distinct",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Lot : 417\nArticle 78\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H35",
+      "group": "scope",
+      "description": "parcelle arabe",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "القطعة : 74\nالمادة 78\nالارتفاع الأقصى 16 م.",
+      "expected": []
+    },
+    {
+      "id": "H36",
+      "group": "scope",
+      "description": "zone variable",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B1 et B2\nArticle 78\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H37",
+      "group": "exception",
+      "description": "sauf",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nSauf pour les lots mitoyens, hauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H38",
+      "group": "exception",
+      "description": "notes de bas de page",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nHauteur totale maximale 17,2 m.\n* Sous réserve des règles de voirie.",
+      "expected": []
+    },
+    {
+      "id": "H39",
+      "group": "exception",
+      "description": "alinéa antérieur",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nPour les bâtiments d’angle seulement\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H40",
+      "group": "exception",
+      "description": "dérogation distincte",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nHauteur totale maximale 17,2 m.\n\nDérogation applicable aux lots de B2.",
+      "expected": []
+    },
+    {
+      "id": "H41",
+      "group": "exception",
+      "description": "renvoi conditionnel",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nHauteur totale maximale 17,2 m.\nVoir article 14 relatif aux cas particuliers.",
+      "expected": []
+    },
+    {
+      "id": "H42",
+      "group": "exception",
+      "description": "disjonction",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 83\nHauteur totale maximale 17,2 m.\nou 19 m pour les terrains en pente.",
+      "expected": []
+    },
+    {
+      "id": "H43",
+      "group": "exception",
+      "description": "condition arabe",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المنطقة : B2\nالمادة 83\nالارتفاع الأقصى 12 م.\nباستثناء القطع الركنية.",
+      "expected": []
+    },
+    {
+      "id": "H44",
+      "group": "exception",
+      "description": "précondition arabe",
+      "lang": "ar",
+      "source": "text",
+      "indexed": false,
+      "text": "المنطقة : B2\nالمادة 83\nإذا كانت القطعة على ناصية\nالارتفاع الأقصى 13 م.",
+      "expected": []
+    },
+    {
+      "id": "H45",
+      "group": "ambiguous_table",
+      "description": "zone absente",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 71\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 12,6 | 87 | 10,3\nC2 | 14,1 | 60 | 7,7\nB3 | 11,4 | 63 | 10,1",
+      "expected": []
+    },
+    {
+      "id": "H46",
+      "group": "ambiguous_table",
+      "description": "zone répétée ambiguë",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 72\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB2 | 13,7 | 64 | 11,6\nB2 | 15,2 | 67 | 8,0\nB3 | 12,5 | 70 | 11,4",
+      "expected": []
+    },
+    {
+      "id": "H47",
+      "group": "ambiguous_table",
+      "description": "cellule excédentaire",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 73\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 14,8 | 71 | 12,9\nB2 | 11,3 | 74 | 9,3 | 84\nB3 | 13,6 | 77 | 12,7",
+      "expected": []
+    },
+    {
+      "id": "H48",
+      "group": "ambiguous_table",
+      "description": "colonne manquante",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 74\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 15,1 | 78 | 7,2\nB2 | 12,4 | 81\nB3 | 14,7 | 84 | 7,0",
+      "expected": []
+    },
+    {
+      "id": "H49",
+      "group": "ambiguous_table",
+      "description": "renvoi conditionnel",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 75\nZone | Hauteur totale maximale (m) | Emprise maximale (%) | Surface minimale de cour (m²)\nB1 | 11,2 | 85 | 8,5\nB2 | 13,5 | 88 | 11,9\nB3 | 15,8 | 61 | 8,3\nSauf en zone B2 en cas de surélévation.",
+      "expected": []
+    },
+    {
+      "id": "H50",
+      "group": "ambiguous_table",
+      "description": "mauvaise dimension",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 76\nZone | Hauteur totale maximale (m²)\nB1 | 12,3\nB2 | 14,6\nB3 | 11,1",
+      "expected": []
+    },
+    {
+      "id": "H51",
+      "group": "ambiguous_table",
+      "description": "qualificatif inversé",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 77\nZone | Hauteur totale minimale (m)\nB1 | 13,4\nB2 | 15,7\nB3 | 12,2",
+      "expected": []
+    },
+    {
+      "id": "H52",
+      "group": "ambiguous_table",
+      "description": "pas d’unité",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 78\nZone | Hauteur totale maximale\nB1 | 14,5\nB2 | 11,8\nB3 | 13,3",
+      "expected": []
+    },
+    {
+      "id": "H53",
+      "group": "ambiguous_table",
+      "description": "double valeur",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 79\nZone | Hauteur totale maximale (m)\nB1 | 15,6\nB2 | 12,1 à 25\nB3 | 14,4",
+      "expected": []
+    },
+    {
+      "id": "H54",
+      "group": "ambiguous_table",
+      "description": "colonne répétée",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Article 80\nZone | Hauteur totale maximale (m) | Hauteur totale maximale (m)\nB1 | 11,7 | 19\nB2 | 13,2 | 19\nB3 | 15,5 | 19",
+      "expected": []
+    },
+    {
+      "id": "H55",
+      "group": "exclusion",
+      "description": "scan",
+      "lang": "fr",
+      "source": "ocr",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 6\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H56",
+      "group": "exclusion",
+      "description": "catalogue",
+      "lang": "fr",
+      "source": "text",
+      "indexed": true,
+      "text": "Zone : B2\nArticle 7\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H57",
+      "group": "exclusion",
+      "description": "pas d’article",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nHauteur totale maximale 17,2 m.",
+      "expected": []
+    },
+    {
+      "id": "H58",
+      "group": "exclusion",
+      "description": "taux incohérent",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 3\nEmprise maximale 115 %.",
+      "expected": []
+    },
+    {
+      "id": "H59",
+      "group": "exclusion",
+      "description": "épaisseur sans unité",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 8\nRecul minimal au fond 2,50.",
+      "expected": []
+    },
+    {
+      "id": "H60",
+      "group": "exclusion",
+      "description": "valeur négative",
+      "lang": "fr",
+      "source": "text",
+      "indexed": false,
+      "text": "Zone : B2\nArticle 41\nHauteur totale maximale -3 m.",
+      "expected": []
+    }
+  ]
+}

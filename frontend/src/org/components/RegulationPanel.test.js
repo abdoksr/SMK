@@ -194,3 +194,50 @@ test("only a reviewed source is linked, editing the lot suspends use",async()=>{
   await act(async()=>find("linked").querySelector("button").click());
   expect(find("linked")).toBeNull();
 });
+
+test("a zone grid requires an independent note check and only offers the matching row",async()=>{
+  const plot={city:"Marrakech",usage:"R+2",zone:"B2",phase:"B",lot:"42",reference:"Dessin",note:"Note"};
+  for(const [key,value] of Object.entries(plot)) await field(key,value);
+  const doc=result(1);
+  const row={target:"coverage",zone:"B2",column:2,unit:"%",line:5,header_line:3,header:"Zone | Emprise maximale (%)",
+    nearby_article:"Article 12",value:"85",warnings:[],excerpt:"B2 | 85",local:{targets:["coverage"],proof:"cell",unit:"%"}};
+  doc.data.pages[0].zone_rows=[{...row,zone:"B1",excerpt:"B1 | 20",value:"20"},row];
+  api.post.mockResolvedValueOnce(doc);
+  await click("read");
+  expect(find("grid").textContent).not.toContain("B1 | 20");
+  expect(find("grid").textContent).toContain("B2 | 85");
+  expect(find("link")).toBeNull();
+  const {parentElement}=find("zone-review");
+  const plan={plan:"77",label:"Ouest",act:"2.26.155",city:"Marrakech",approved_on:"2026-03-24",url:"https://aum.docurbainonline.com/consultation.php?document=77"};
+  api.get.mockResolvedValueOnce({data:{plans:[plan]}});
+  await act(async()=>{parentElement.open=true;parentElement.dispatchEvent(new Event("toggle"));});
+  await field("z-plan","77");
+  expect(find("z-source").textContent).toContain(plan.act);
+  const zoning={plan:"77",act:"2.26.155",approved_on:"2026-03-24",note_lot:"42",note_zone:"B1",note_date:"2026-06-10",checked_on:"2026-12-20"};
+  for (const [key,value] of Object.entries(zoning)) await field("z-"+key,value);
+  expect(find("z-confirm").disabled).toBe(true);
+  await field("z-note_zone","B2");
+  await click("z-confirm");
+  await field("edition","Décret 2026");
+  await field("readback","85");
+  await click("checked");
+  const z={...zoning,note_zone:"B2",confirmed:true};
+  const linked={...row,plot,edition:"Décret 2026",article:"Article 12",fingerprint:doc.data.fingerprint,receipt:"signed",zoning:z,page:1};
+  api.post.mockResolvedValueOnce({data:linked});
+  await click("link");
+  expect(api.post.mock.calls[1][1]).toMatchObject({zoning:z,proof:"cell",readback:"85",target:"coverage"});
+  expect(find("linked").textContent).toContain("B2 | 85");
+  expect(territoryPayload({...plot,links:[linked],zoning:z}).territory.zoning).toEqual(z);
+  await field("z-note_date","2026-06-11");
+  expect(host.textContent).toContain("La parcelle ou la source a changé");
+  expect(territoryPayload({...plot,links:[linked]})).toBeNull();
+});
+
+test("a page with a cross-reference displays the caveat without allowing automatic linking",async()=>{
+  const doc=result(1);
+  doc.data.pages[0].link_cautions=["Renvoi vers un autre article."];
+  api.post.mockResolvedValueOnce(doc);
+  await click("read");
+  expect(find("caution").textContent).toContain("autre article");
+  expect(find("link")).toBeNull();
+});

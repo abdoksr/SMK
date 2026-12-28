@@ -22,6 +22,7 @@ import guide_rules
 import regulation_catalog
 import regulation_checks
 import regulation_local
+from regulation_zoning import Zoning
 from archicad_reference import drawing_reference
 
 PDF_LIMIT = 8*1024**2
@@ -62,6 +63,7 @@ ClauseToken = Annotated[str, StringConstraints(min_length=1, max_length=6000)]
 
 
 class LinkClause(Input):
+    zoning: Zoning | None = None
     plot: ParcelContext
     proof: ClauseToken
     edition: str = Field(min_length=3, max_length=120)
@@ -71,6 +73,7 @@ class LinkClause(Input):
 
 
 class Territory(ParcelContext):
+    zoning: Zoning | None = None
     local_rules: list[ClauseToken] = Field(default_factory=list, max_length=12)
     source_ids: list[Annotated[str, StringConstraints(pattern=r"^(0[1-9]|[12][0-9]|3[0-6])$")]] = Field(
         default_factory=list, max_length=36)
