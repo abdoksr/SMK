@@ -1,3 +1,4 @@
+import FieldReview from "./FieldReview";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
@@ -125,6 +126,17 @@ function ImpactFacts({data,comparison,filename,tr}) {
   </details>;
 }
 
+function QualityRow({q,tr,fr}) {
+  const num = n=>n==null ? "—" : n.toLocaleString(fr ? "fr-FR" : "en-GB",{maximumFractionDigits:2});
+  const merits = [q.best_privacy && tr("moins de vues","fewest sightlines"),
+    q.best_light && tr("meilleur minimum de baie","highest minimum window ratio"),
+    q.best_circulation && tr("part de circulation minimale","lowest circulation share")].filter(Boolean);
+  return <div style={muted}>
+    <p>{q.views.length} {tr("pièce(s) exposée(s)","exposed room(s)")} · {tr("Baies min.","Min. windows")} {num(q.light_min_cm_m2)} cm/m² · {tr("Paliers et escaliers","Landings and stairs")} {num(q.circulation_pct)} %</p>
+    {!!merits.length && <p>{merits.join(" · ")}</p>}
+  </div>;
+}
+
 function GuideMeasures({choice,choices,prior,tr,fr}) {
   const now = choice.measures;
   if (!now) return null;
@@ -141,11 +153,26 @@ function GuideMeasures({choice,choices,prior,tr,fr}) {
     </div>}
     <details>
       <summary className="cursor-pointer">{tr("Comparaison des accès","Access comparison")} · {better.join(" / ")}</summary>
-      <p className="mt-1">{tr("SMK privilégie l’axe d’entrée protégé, puis la porte directe cuisine-salon, puis les paliers et escaliers les plus compacts, terrasse comprise.",
-        "Preference order: screened entrance axis, then a direct kitchen-to-living door, then smallest landing and stair area including the roof level.")}</p>
-      {choices.map(c=>c.measures && <p key={c.label} className="mt-1"><b>{c.label}</b> · {c.measures.screened ? tr("axe protégé","screened axis") : tr("axe à revoir","review entrance")} · {c.measures.service ? tr("porte cuisine-salon","kitchen-to-living door") : tr("sans porte cuisine-salon","no kitchen-to-living door")} · {fmt(c.measures.circulation_m2)}</p>)}
-      <p style={muted}>{tr("L’architecte vérifie les vues obliques et la qualité d’usage.","The architect reviews oblique views and usability.")}</p>
+      <p className="mt-1">{tr("Le choix de référence favorise une entrée protégée, le service cuisine-salon et des circulations compactes. SMK le remplace seulement si aucun indicateur ne recule.",
+        "The reference favours a screened entrance, kitchen service and compact circulation. A replacement must preserve every measured criterion.")}</p>
+      {choices.map(c=>c.measures && <div key={c.label} className="mt-2">
+        <p><b>{c.label}</b> · {c.measures.screened ? tr("axe protégé","screened axis") : tr("axe à revoir","review entrance")} · {c.measures.service ? tr("porte cuisine-salon","kitchen-to-living door") : tr("sans porte cuisine-salon","no kitchen-to-living door")} · {fmt(c.measures.circulation_m2)}</p>
+        {c.measures.quality && <QualityRow q={c.measures.quality} {...{tr,fr}}/>}
+      </div>)}
+      <p className="mt-2" style={muted}>{tr("Les vues sont recherchées portes ouvertes. La largeur de baie par m² des chambres et salons donne un indice en plan. L’éclairement réel et l’intimité restent à vérifier sur place.",
+        "Sightlines assume open doors. Window width per m² is a plan indicator for bedrooms and living rooms. Verify actual daylight and privacy on site.")}</p>
     </details>
+    {now.quality && <details data-testid="guide-quality">
+      <summary className="cursor-pointer">{tr("Vues et lumière","Sightlines and light")} · {choice.label} · {now.quality.views.length} {tr("pièce(s) exposée(s)","exposed room(s)")}</summary>
+      <QualityRow q={now.quality} {...{tr,fr}}/>
+      {now.quality.night_offsets?.map((v,i)=><p key={i}>{v.level} · {v.room} · {tr("porte décalée de","door shifted by")} {v.shift_mm} mm {tr("pour réduire le vis-à-vis avec l’escalier","to reduce exposure to the stairs")}</p>)}
+      {now.quality.views.map((v,i)=><p key={i}>{v.level} · {v.from_room} → {v.room} · {v.angle_deg}°</p>)}
+      {now.quality.blind.map((v,i)=><p key={i}>{v.level} · {v.room} · {tr("baie extérieure à vérifier","check exterior window")}</p>)}
+      {!!now.quality.light_weakest && <p>{tr("Baie la plus faible par m²","Lowest window width per m²")} · {now.quality.light_weakest}</p>}
+      <p style={muted}>{tr("Rayons témoins portes ouvertes. La largeur des baies ne mesure pas les lux. Vérifier aussi les masques extérieurs.",
+        "Sample rays with open doors. Window width does not measure lux. Check external obstructions as well.")}</p>
+    </details>}
+
   </div>;
 }
 
@@ -678,6 +705,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
       </div>}
     </>}
+    <FieldReview tr={tr} balanced={balanced} index={index} drawn={!!preview && ready}
+      blocked={!!report && !ready && !question && !dirty}/>
     {pending && <p role="status" style={muted}>{pending}</p>}
     {error && <p ref={errorBox} role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
     {guided && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>

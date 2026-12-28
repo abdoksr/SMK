@@ -98,3 +98,70 @@ test("positive metric and percentage constraints require explicit reconfirmation
     .toEqual({territory:{measurements:{front_setback:1.25},max_coverage_pct:85.5}});
   expect(territoryPayload({max_coverage_pct:"0"})).toBeNull();
 });
+
+test("a long read stops after 12 pages, resumes, reloads an older page without moving the cursor",async()=>{
+  await click("long");
+  api.post.mockImplementation(async(_,file,{params:{start}})=>{
+    const {data}=result(start,start===2 ? "unreadable" : "ocr");
+    if(start===15) data.next=null;
+    return {data};
+  });
+  await click("read");
+  expect(api.post).toHaveBeenCalledTimes(12);
+  expect(find("index").options.length).toBe(12);
+  expect(find("next").textContent).toContain("13");
+  await field("index","2");
+  expect(api.post).toHaveBeenCalledTimes(12);
+  expect(find("retry")).toBeTruthy();
+  api.post.mockResolvedValueOnce(result(2));
+  await click("retry");
+  expect(find("retry")).toBeNull();
+  expect(find("index").options.length).toBe(12);
+  expect(find("next").textContent).toContain("13");
+  await click("next");
+  expect(find("index").options.length).toBe(15);
+  expect(find("next")).toBeNull();
+  expect(find("rows-15")).toBeTruthy();
+  await field("index","1");
+  expect(api.post.mock.calls.at(-1)[2].params).toEqual({start:1,count:1,ocr_lang:"fra+ara"});
+  expect(find("rows-1")).toBeTruthy();
+  expect(find("index").options.length).toBe(15);
+  expect(find("next")).toBeNull();
+});
+
+test("long reading respects the transfer ceiling and a changed file cannot replace earlier results",async()=>{
+  await act(async()=>{
+    const el=find("file");
+    Object.defineProperty(el,"files",{value:[{name:"large.pdf",size:16*1024*1024}],configurable:true});
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await click("long");
+  api.post.mockResolvedValueOnce(result(1)).mockResolvedValueOnce(result(2))
+    .mockResolvedValueOnce(result(3,"text","b".repeat(64)));
+  await click("read");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  await click("next");
+  expect(host.querySelector('[role="alert"]').textContent).toContain("page 3");
+  expect(find("rows-2")).toBeTruthy();
+  expect(find("index").options.length).toBe(2);
+  expect(find("next").textContent).toContain("3");
+});
+
+test("numeric clues and uncertain Arabic headers stay literal and require human confirmation",async()=>{
+  const response=result(1);
+  response.data.pages[0].prescriptions=[{
+    line:3,field:"coverage",header:"المنطقة | نسبة التغطية",excerpt:"<b>س</b> | ٥٥",
+    warnings:["HEADER_UNIT","TABLE","OCR"],value:"٥٥",unit:"٪",nearby_article:"المادة ٤",
+  }];
+  api.post.mockResolvedValueOnce(response);
+  await click("read");
+  const clues=find("clues-1");
+  for(const s of ["المادة ٤","<b>س</b>","Vérifier les colonnes","Vérifier le scan","Aucun seuil appliqué"]) {
+    expect(clues.textContent).toContain(s);
+  }
+  expect(clues.querySelector("b")).toBeNull();
+  await act(async()=>clues.querySelector("button").click());
+  expect(find("reference").value).toBe("PDF aaaaaaaaaaaaaaaa · p. 1 · l. 3");
+  expect(find("coverage").value).toBe("");
+  expect(find("confirm").checked).toBe(false);
+});

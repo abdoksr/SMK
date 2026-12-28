@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 from shapely import Polygon, box
 
+measurement_log = ContextVar("preproduction_measurements", default=None)
 target_m2 = ContextVar("living_target", default=0.0)
 second_front = ContextVar("lateral_street", default="")
 
@@ -49,7 +50,10 @@ def snapshot(stack):
     court = next((p['court_mm'] for p in stack if p.get('court_mm')), None)
     side = ''
     if court:
-        side = 'left' if court[0] == 0 else 'right' if court[2] == round(stack[0]['width']*1000) else 'center'
+        if stack[0].get("parcel",{}).get("shoulder"):
+            side = 'left' if stack[0]['parcel']['left'] else 'right'
+        else:
+            side = 'left' if court[0] == 0 else 'right' if court[2] == round(stack[0]['width']*1000) else 'center'
     return dict(salon_m2=round(Polygon(living[0]['polygon']).area / 1e6, 4) if len(living)==1 else None,
                 rooms=sum(c['role']=='bedroom' for c in cells), side=side,
                 court=','.join(str(round(v)) for v in (court or [])),
@@ -75,12 +79,16 @@ def mismatch(stack, changes, t):
 
 def compare(choices, stacks):
     """A transparent preference order, never a compliance rating."""
-    scores = []
+    import residential_quality17 as quality
+    measures = []
     for item, stack in zip(choices, stacks):
         facts = snapshot(stack)
         profile = item['residential']
         facts.update(screened=profile['entrance_screened'], service=profile['service_door'])
+        facts["quality"] = quality.assess(stack)
         item['measures'] = facts
-        scores.append((not facts['screened'], not facts['service'], facts['circulation_m2']))
-    for choice, score in zip(choices, scores):
-        choice['measures']['preferred'] = score == min(scores)
+        measures.append(facts)
+    quality.recommend(measures)
+    capture = measurement_log.get()
+    if capture is not None:
+        capture.append((measures, stacks))

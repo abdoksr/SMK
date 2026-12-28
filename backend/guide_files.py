@@ -44,7 +44,7 @@ def _model(plan, lang):
             notes.append(("Logement " if fr else "Dwelling ")+unit)
         if any(o.get("vehicle_access") for o in plan["openings"]):
             notes.append("Garage · virage depuis la rue à vérifier." if fr else "Garage · check turn from street.")
-        if plan.get("outdoor"):
+        if plan.get("outdoor") and not (plan.get("parcel") and plan["level"]["stairs"]["up"]):
             notes.append(("Terrasse non couverte" if fr else "Open terrace")
                          + f' · {files._area(plan["outdoor"], lang)} m²')
             notes.append("Périmètre de terrasse · acrotère indicatif." if fr
@@ -59,8 +59,19 @@ def _model(plan, lang):
         valid = (profile.get("rect") == plan["court_mm"] and 0 < x < width/2 < right < width
                  and 0 < y < depth/2 < top < depth) if patio else (
                     0 <= x < right <= width and 0 <= y < top == depth and (x == 0 or right == width))
+        mask_area = width*depth-court.area
+        if plan.get("parcel"):
+            from parcel_geometry import shell, Parcel
+            from plan_quality import audit
+            s = Parcel(**plan["parcel"])
+            mask_area = shell(plan)[0].area
+            if any(item["severity"]=="critical" for item in audit(plan,lang)):
+                raise ValueError("Unverified parcel")
+            if s.shoulder:
+                valid = (top == depth and (x == s.inset if s.left else right == s.core))
+            notes.append(("Terrain calculé" if fr else "Plot outline")+f" · {s.plot.area/1e6:g} m²")
         if (not valid
-                or abs((width*depth-court.area)/1e6-plan["footprint_area"]) > .000001
+                or abs(mask_area/1e6-plan["footprint_area"]) > .000001
                 or any(court.intersection(Polygon(c["polygon"])).area for c in plan["cells"])):
             raise ValueError("Invalid open courtyard")
         # Keep the label away from the two native notch dimensions. The

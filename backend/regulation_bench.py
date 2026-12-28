@@ -49,16 +49,41 @@ def summary(result):
                                    "seconds", "corpus")}
 
 
+def observed_housing():
+    """Read aggregates for the selected drawings, keeping frozen tests unchanged."""
+    from residential_edit import measurement_log
+    from verify_quality17 import opposed_doors
+    capture = []
+    token = measurement_log.set(capture)
+    try:
+        for row in verify_p16.housing():
+            result = summary(row)
+            if capture and len(capture[-1][0]) == row["variants"]:
+                stats = []
+                for measures, stack in zip(*capture[-1], strict=True):
+                    q = measures["quality"]
+                    stats.append(dict(
+                        chosen=measures["preferred"], opposed=opposed_doors(stack), exposed=len(q["views"]),
+                        blind=len(q["blind"]), light=q["light_min_cm_m2"],
+                        circulation=q["circulation_pct"], night=len(q["night_offsets"]),
+                        service=measures["service"], screened=measures["screened"]))
+                result["comparison"] = stats
+            capture.clear()
+            yield result
+    finally:
+        measurement_log.reset(token)
+
+
 def run(commit):
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("A pinned preproduction revision is required")
     results = {"commit": commit, "housing": [], "records": {}}
-    for row in verify_p16.housing():
-        results["housing"].append(summary(row))
+    for row in observed_housing():
+        results["housing"].append(row)
         if len(results["housing"]) % 20 == 0:
-            print("P16 housing", len(results["housing"]), flush=True)
+            print("P17 housing", len(results["housing"]), flush=True)
     results["edits"] = list(verify_edits16.edits())
-    print("P16 revisions", len(results["edits"]), flush=True)
+    print("P17 revisions", len(results["edits"]), flush=True)
     end = monotonic() + 540
     for record in regulation_catalog.items():
         key = record["id"]
@@ -68,9 +93,9 @@ def run(commit):
             data = fetch(key, record["url"])
             rows = [verify_p16.document(key, data, mode) for mode in (False, True)]
             results["records"][key] = {r["mode"]: r for r in rows}
-            print("P16 reference", key, [r["read"] for r in rows], flush=True)
+            print("P17 reference", key, [r["read"] for r in rows], flush=True)
         except Exception as exc:
-            print("P16 reference pending", key, type(exc).__name__, flush=True)
+            print("P17 reference pending", key, type(exc).__name__, flush=True)
     REPORT.write_text(json.dumps(results), encoding="utf-8")
 
 

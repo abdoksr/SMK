@@ -20,6 +20,7 @@ from levels_layout import BAY, FLIGHT, LANDING, _stairs
 from plan_geometry import reflect
 from plan_quality import audit
 from residential_geometry import draw_day, measure
+import residential_night
 from residential_services import compact_services, align_laundry
 from wc_clearance import PAN_DEPTH, USE
 
@@ -276,6 +277,9 @@ class Plate(Drawing):
                 raise ValueError("sleep")
             shape = box(l, self.a, r, self.low)
             n = self.space(role, name, self.extend_right(shape) if r==self.right else shape)
+            if role == "bedroom" and residential_night.offset(self, n, hall, l, r):
+                self.frontage(n, l, r)
+                continue
             self.hinged(n, hall, l+100, self.low, -1)
             self.frontage(n, l, r)
             if r==self.right:
@@ -515,7 +519,11 @@ def _validate_stack(site, plans):
     return bedrooms == site.bedrooms
 
 
-def _option(site, layout, hall, lang, compact=False, niche=False, *,
+def _option(*args, **kwargs):
+    return residential_night.checked_option(_checked_option, *args, **kwargs)
+
+
+def _checked_option(site, layout, hall, lang, compact=False, niche=False, *, night_edits,
             plate_cls=Plate, schedule_fn=_schedule, measure_fn=measure, alternate_route=False):
     plans, warnings = [], []
     for index, schedule in enumerate(schedule_fn(site, layout)):
@@ -524,6 +532,7 @@ def _option(site, layout, hall, lang, compact=False, niche=False, *,
             from mixed_residential import ServicePlate
             cls = ServicePlate
         plate = cls(site, index, hall, compact, niche)
+        plate.night_edits = night_edits
         plate.alternate_route = alternate_route and index == 0
         plan = plate.draw(layout, schedule)
         findings = audit(plan, lang)+review(plan, lang)

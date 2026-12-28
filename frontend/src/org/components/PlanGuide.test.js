@@ -523,3 +523,21 @@ test("guided edit uses the selected variant, shows real delta and restores witho
   expect(find("guide-confirm").checked).toBe(false);
   expect(find("guide-choice-1").getAttribute("aria-pressed")).toBe("true");
 });
+
+test("P17 separates variant sightlines, minimum window ratio and provisional assessment", async()=>{
+  await mount();
+  await field("design-text",text);
+  response({...ready,choices:ready.choices.map((c,i)=>({...c,measures:{
+    preferred:i===1,circulation_m2:15,quality:{
+      light_min_cm_m2:5.1+i,light_weakest:"Étage",circulation_pct:23,
+      best_light:i===1,views:i ? [] : [{level:"RDC",room:"WC",from_room:"Salon",angle_deg:13}],blind:[]
+    }
+  }}))});
+  await click("guide-start");
+  expect(find("guide-quality").textContent).toContain("Salon → WC");
+  await click("guide-choice-1");
+  expect(find("guide-quality").textContent).not.toContain("Salon → WC");
+  expect(find("guide-quality").textContent).toContain("6,1 cm/m²");
+  expect(find("guide-quality").textContent).toContain("lux");
+  expect(find("guide-confirm").checked).toBe(false);
+});

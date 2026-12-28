@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import {Clues, useLocalPdf} from "./RegulationClues";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 
@@ -109,6 +110,9 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
   const [start,page] = useState("1");
   const [end,finish] = useState("");
   const [reading,setReading] = useState(null);
+  const [long,sequence] = useState(false);
+  const [review,focus] = useState("");
+  const url = useLocalPdf(file);
   const [lang,ocr] = useState("fra+ara");
   const [error,fail] = useState("");
   const [loading,wait] = useState(false);
@@ -117,10 +121,10 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
   const task = useRef(null);
   useEffect(()=>()=>{ task.current?.abort(); task.current=null; },[]);
   function reset() {
-    setReading(null); filter(""); fail(""); status("");
+    setReading(null); focus(""); filter(""); fail(""); status("");
   }
   function pick(file) {
-    select(null); reset(); page("1"); finish("");
+    select(null); reset(); sequence(false); page("1"); finish("");
     if (!file) return;
     if (!/\.pdf$/i.test(file.name) || !file.size || file.size>pdfLimit) {
       fail(tr("Choisissez un PDF non vide de 16 Mio maximum.","Choose a non-empty PDF up to 16 MiB."));
@@ -129,20 +133,25 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
   const valid = /^\d+$/.test(start) && Number(start)>0 && Number(start)<=2000 &&
     (!end || (/^\d+$/.test(end) && Number(end)>=Number(start) &&
       Number(end)<=Math.min(Number(start)+11,2000)));
-  async function read(first,last=null,resume=false) {
+  async function read(first,last=null,resume=false,revisit=false) {
     if (!file || task.current) return;
     const controller = new AbortController();
     task.current = controller;
     let cursor = first;
-    let accumulated = resume ? reading : null;
-    if (!resume) {
+    let accumulated = resume || revisit ? reading : null;
+    // Each POST uploads the original file. Long reads stay opt-in and
+    // bounded by both pages and uploaded bytes per user action.
+    let sent = 0;
+    const stop = long && last ? Math.min(first+11,last) : last;
+    const overview = p=>({page:p.page,source:p.source,clues:p.prescriptions?.length || 0});
+    if (!resume && !revisit) {
       reset(); page(String(first));
       if (last===null) finish("");
     }
     wait(true); fail(""); status("");
     try {
       do {
-        const count = last===null ? 3 : Math.min(3,last-cursor+1);
+        const count = stop===null ? 3 : Math.min(3,stop-cursor+1);
         const {data} = await api.post(endpoint+"regulations/read",file,{
           params:{start:cursor,count,ocr_lang:lang},timeout:150000,headers:{"Content-Type":"application/pdf"},
           signal:controller.signal,
@@ -153,16 +162,27 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
         if (!Array.isArray(received) || !received.length || received.length>count ||
             !Number.isInteger(data.total) || data.total<following-1 || data.total>2000 ||
             received.some((item,i)=>item.page!==cursor+i) ||
+            (long && !/^[0-9a-f]{64}$/.test(data.fingerprint || "")) ||
             (accumulated && (data.total!==accumulated.total || data.fingerprint!==accumulated.fingerprint)) ||
             (last!==null && (data.next ?? null)!==(following<=data.total ? following : null))) {
           throw new Error();
         }
-        const pages = [...(accumulated?.pages || []),...received];
-        accumulated = {...data,pages,goal:last,partial:last===null ? data.partial :
-          pages.some(item=>item.source==="unreadable") || following<=Math.min(last,data.total)};
+        if (revisit) {
+          const seen=accumulated.seen.map(p=>p.page===first ? overview(received[0]) : p);
+          const pages=[...accumulated.pages.filter(p=>p.page!==first),received[0]].slice(-12);
+          setReading({...accumulated,pages,seen,partial:seen.some(p=>p.source==="unreadable") || !!accumulated.next});
+          filter(""); focus(String(first)); return;
+        }
+        const seen = [...(accumulated?.seen || []),...received.map(overview)];
+        const pages = [...(accumulated?.pages || []),...received].slice(-12);
+        accumulated = {...data,pages,seen,goal:last,partial:last===null ? data.partial :
+          seen.some(item=>item.source==="unreadable") || following<=Math.min(last,data.total)};
+        if (long) focus(String(following-1));
         setReading(accumulated);
         cursor = following;
-        if (last===null || !data.next || cursor>last) break;
+        sent += file.size;
+        if (stop===null || !data.next || cursor>stop) break;
+        if (long && sent+file.size>32*1024*1024) break;
       } while (!controller.signal.aborted);
     } catch (e) {
       if (!controller.signal.aborted) {
@@ -177,7 +197,9 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
   }
   const normalized = v=>v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f\u064b-\u065f]/g,"");
   const search = normalized(query.trim());
-  const visible = reading?.pages.filter(p=>!search || normalized(p.text || "").includes(search));
+  const visible = reading?.pages.filter(p=>(!long || String(p.page)===review) &&
+    (!search || normalized(p.text || "").includes(search)));
+  const focusPage = reading?.seen.find(p=>String(p.page)===review);
   const resume = reading?.goal && reading.next && reading.next<=reading.goal;
   const source = reading?.matches?.[0];
   function citation(d,row) {
@@ -204,11 +226,11 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
           <input type="number" min={1} max={2000} step={1} value={start} onChange={e=>{reset();page(e.target.value);}}
             className={input+" max-w-28"} style={field} data-testid="reg-page"/>
         </label>
-        <label>{tr("Jusqu’à (facultatif)","End page (optional)")}
+        {!long && <label>{tr("Jusqu’à (facultatif)","End page (optional)")}
           <input type="number" min={Number(start)||1} max={Math.min(Number(start)+11,2000)} step={1}
             value={end} onChange={e=>{reset();finish(e.target.value);}} className={input+" max-w-28"} style={field}
             data-testid="reg-end"/>
-        </label>
+        </label>}
         <label>{tr("Langue du scan","Scan language")}
           <select data-testid="reg-ocr" value={lang} onChange={e=>{ocr(e.target.value);reset();}}
             className={input+" max-w-52"} style={field}>
@@ -218,7 +240,15 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
           </select>
         </label>
         <GhostBtn testId="reg-read" disabled={!valid}
-          onClick={()=>read(Number(start),end ? Number(end) : null)}>{tr("Lire","Read")}</GhostBtn>
+          onClick={()=>read(Number(start),long ? 2000 : end ? Number(end) : null)}>{tr("Lire","Read")}</GhostBtn>
+        <label className="flex w-full items-start gap-2">
+          <input type="checkbox" className="mt-1" data-testid="reg-long" checked={long}
+            onChange={e=>{reset(); finish(""); sequence(e.target.checked);}}/>
+          {tr("Document long · poursuivre par lots jusqu’à la fin","Long document · continue in batches to the end")}
+        </label>
+        {long && <p style={muted}>{tr(
+          "Pause après 12 pages ou 32 Mio transférés. L’index garde les numéros de page et le nombre de repères. Relire une page hors des 12 dernières renvoie le fichier au serveur.",
+          "Pause after 12 pages or 32 MiB uploaded. The index keeps page numbers and clue counts. Reopening an older page sends the file again.")}</p>}
       </div>}
       {file && !valid && <p role="alert" style={danger}>{tr("Plage invalide. Choisissez de 1 à 12 pages dans l’ordre, entre 1 et 2 000.",
         "Choose 1 to 12 consecutive pages, numbered between 1 and 2,000.")}</p>}
@@ -233,28 +263,49 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
     {notice && <p role="status" style={muted}>{notice}</p>}
     {reading && <div className="mt-2 space-y-2 [overflow-wrap:anywhere]" data-testid="reg-reading">
       <p style={muted}>{tr("Extraits indicatifs à vérifier dans l’original.","Check these indicative excerpts against the original.")}</p>
-      <p>{tr("Pages reçues","Pages received")} · {reading.pages.map(d=>d.page).join(", ")} / {reading.total}
+      <p>{tr("Pages reçues","Pages received")} · {long ? reading.seen.length : reading.pages.map(d=>d.page).join(", ")} / {reading.total}
         {reading.fingerprint && <span style={muted}> · PDF {reading.fingerprint.slice(0,16)}</span>}</p>
-      {reading.goal>reading.total && <p style={muted}>{tr("Fin du document à la page ","Document ends at page ")}{reading.total}.</p>}
+      {!long && reading.goal>reading.total && <p style={muted}>{tr("Fin du document à la page ","Document ends at page ")}{reading.total}.</p>}
       {reading.partial && !loading && <p style={danger}>{tr("Lecture partielle. Poursuivez à la page indiquée ou vérifiez les erreurs ci-dessous.","Partial reading.")}</p>}
       {source && <div className="flex flex-wrap items-center gap-2">
         <p>{tr("Textes possibles","Possible matches")} · {reading.matches.map(m=>m.id+" · "+m.title).join(" / ")}</p>
         <GhostBtn disabled={loading || selected.includes(source.id)} onClick={()=>choose(source.id)}>
           {selected.includes(source.id) ? tr("À relire","For review") : tr("Ajouter aux textes à relire","Add to review list")}</GhostBtn>
       </div>}
-      <label className="block">{tr("Chercher dans les pages reçues","Search received pages")}
+      {long && <div className="flex flex-wrap items-end gap-2">
+        <label>{tr("Index de lecture","Page index")}
+          <select className={input+" max-w-60"} style={field} data-testid="reg-index" disabled={loading} value={review}
+            onChange={e=>{
+              const n=Number(e.target.value);
+              if (reading.pages.some(p=>p.page===n)) {filter("");focus(String(n));}
+              else read(n,n,false,true);
+            }}>
+            {reading.seen.map(p=><option key={p.page} value={p.page}>p. {p.page} · {p.source==="unreadable"
+              ? tr("à relire","retry") : p.clues+" "+tr("repère(s)","clue(s)")}</option>)}
+          </select>
+        </label>
+        {focusPage?.source==="unreadable" && <GhostBtn testId="reg-retry" disabled={loading}
+          onClick={()=>read(focusPage.page,focusPage.page,false,true)}>{tr("Relire cette page","Retry page")}</GhostBtn>}
+      </div>}
+      <label className="block">{long ? tr("Chercher sur cette page","Search this page") : tr("Chercher dans les pages reçues","Search received pages")}
         <input type="search" value={query} data-testid="reg-query" className={input} style={field}
           onChange={e=>filter(e.target.value)}/>
       </label>
       {!visible.length && <p>{tr("Aucun extrait trouvé.","No matching excerpt.")}</p>}
       {visible.map(d=><details key={d.page} className="rounded-lg border p-2" style={border}>
         <summary className="cursor-pointer">p. {d.page} / {reading.total} · {method(d.source,tr)}</summary>
+        {url && <a className="underline underline-offset-2" href={url+"#page="+d.page}
+          target="_blank" rel="noopener noreferrer">{tr("Ouvrir l’original","Open original")} · p. {d.page}</a>}
         {d.reason && <p style={danger}>{unreadable(d.reason,tr)}</p>}
         <div className="max-h-72 space-y-2 overflow-y-auto">
+          <Clues page={d} tr={tr} border={border} muted={muted} citation={citation}/>
           {!!d.rows?.length && <div data-testid={"reg-rows-"+d.page} className="space-y-2">
             <p style={muted}>{tr(
               "Lignes et clauses possibles. Vérifiez les colonnes, les titres et les unités sur l’original. Citer ajoute seulement un renvoi, sans recopier de seuil.",
               "Possible rows and clauses. Verify columns, headings and units against the original. A citation adds only a reference, without transferring a limit.")}</p>
+            {d.rows.some(r=>r.kind==="directory") && <p style={muted}>{tr(
+              "Liste administrative. Les lignes signalent les autorités repérées. Vérifiez les communes et les cellules fusionnées sur l’original.",
+              "Administrative list. Lines identify local authorities. Check municipalities and merged cells on the original.")}</p>}
             {d.rows.map(r=><div key={r.offset} className="border-t pt-1" style={border}>
               <strong>{tr("Ligne ","Line ")}{r.line}</strong>
               {r.nearby_article && <span style={muted}> · {tr("Repère précédent","Previous marker")} · {r.nearby_article}</span>}

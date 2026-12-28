@@ -50,6 +50,12 @@ def _void(stack):
     site_d = _mm(stack[start].get('depth'))
     if (site_w is None or site_d is None or not (0 <= x < right <= site_w and 0 <= y < back <= site_d)):
         return None
+    if stack[start].get("parcel",{}).get("shoulder"):
+        from parcel_geometry import Parcel
+        polygon = Parcel(**stack[start]["parcel"])
+        if back != site_d or (x != polygon.inset if polygon.left else right != polygon.core):
+            return None
+        return start, right-x, back-y, polygon.side
     if x and y and right < site_w and back < site_d:
         return start, right-x, back-y, 'center'
     if back != site_d or (x and right != site_w):
@@ -77,6 +83,10 @@ def _coverage(ground):
         if width is None or depth is None:
             return None
         plot = box(0, 0, float(width), float(depth))
+        if ground.get("parcel"):
+            from parcel_geometry import shell
+            shell(ground)
+            plot = Polygon(ground["plot_mm"])
         parts = [Polygon(cell['polygon']) for cell in ground['cells']]
         for key in ('walls','partitions'):
             parts.extend(Polygon(p) for p in ground['geometry'][key])
@@ -87,14 +97,20 @@ def _coverage(ground):
         if (not plot.covers(outline) or not outline.area or not outline.is_valid
                 or outline.area != sum(g.area for g in parts)):
             return None
+        ground_mask = plot
+        if ground.get("parcel"):
+            expected, _ = shell(ground)
+            if not expected.equals(outline):
+                return None
+            ground_mask = expected.union(box(*ground["court_mm"]))
         void = ground.get('court_mm')
         if void and (outline.intersection(box(*void)).area or
-                     not outline.boundary.covers(box(*void).boundary.difference(plot.boundary))):
+                     not outline.boundary.covers(box(*void).boundary.difference(ground_mask.boundary))):
             return None
         left, front, right, back = [Decimal(str(t)) for t in outline.bounds]
         return dict(front_setback=front, back_setback=depth-back,
                     left_setback=left, right_setback=width-right,
-                    built=Decimal(str(outline.area)), plot=width*depth)
+                    built=Decimal(str(outline.area)), plot=Decimal(str(plot.area)))
     except (ValueError, TypeError, KeyError, IndexError, GEOSException):
         return None
 

@@ -3,11 +3,14 @@ import re
 from decimal import Decimal
 from math import floor
 
+from shapely.errors import GEOSException
+
 from guide_rules import lookup, norm, public
 from guide_revision import InvalidReply, validate_adjustments, parse_change
 import residential_brief as residential
 import housing_intent as housing
 import residential_edit as edits
+import parcel_geometry as parcels
 
 _NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?"
 _DIMS = re.compile(rf"(?<![\d.,])({_NUMBER})\s*m?\s*(x|\*|sur|by|/)\s*({_NUMBER})(?!\d)")
@@ -28,7 +31,7 @@ def pair(size):
 
 
 def parse(text):
-    s = norm(text)
+    s = parcels.mask(norm(text))
     result = {}
     tags = list(re.finditer(r"\b(cour|patio|courtyard|terrain|lot|parcelle|plot|site|enveloppe|maison|house)\b", s))
     # Do not read the '2 sur 8' in 'R+2 sur 8 x 10' as an envelope.
@@ -229,7 +232,7 @@ class Conversation:
         t, f = self.t, self.fields
         size = f.get("site") or self.measured("site", t("Quelles sont la façade sur rue et la profondeur du terrain ?",
                                                         "What are the street frontage and site depth?"), "8 × 10 m")
-        if area and Decimal(str(size[0])) * Decimal(str(size[1])) != Decimal(str(area)):
+        if area and not self.shape and Decimal(str(size[0])) * Decimal(str(size[1])) != Decimal(str(area)):
             self.out["rules"][0]["status"] = "blocked"
             self.block(t(f"Terrain de {size[0]*size[1]:g} m² et lot de {area:g} m². Vérifiez les limites et la forme.",
                          f"Site {size[0]*size[1]:g} m² vs lot {area:g} m². Check shape and limits."))
@@ -470,6 +473,20 @@ class Conversation:
                     "No projections drawn. Verify street, boundaries and facade requirements."))
         self.say(t(f"Proposition · {n} chambre(s), terrasse accessible et buanderie de {area:g} m². Surfaces proposées par SMK.",
                    f"Proposal · {n} bedroom(s), accessible roof and {area:g} m² laundry. Areas proposed by SMK."))
+        parcel = None
+        if self.shape:
+            if commercial or garage or units != "family" or f.get("lateral") or self.impact:
+                self.block(t("Contour irrégulier avec usages mixtes, seconde rue ou plan d’impact à étudier sur relevé.",
+                             "Survey required for irregular lots combined with other uses, a second street or a site plan."))
+            try:
+                parcel = parcels.layout(self.shape, size, court, side, t)
+            except ValueError as exc:
+                self.block(str(exc))
+            if self.lot_area and Decimal(str(parcel.plot.area)) != Decimal(str(self.lot_area))*1000000:
+                self.block(t("Surface du contour différente du lot indiqué.", "Contour area differs from lot."))
+            self.say(parcel.summary(t))
+            self.warn(t("Confirmer les sommets du terrain et la mitoyenneté sur relevé avant toute utilisation.",
+                        "Confirm the survey vertices and party walls before use."))
         if self.ask("section", t("Étudier cette distribution et ces hauteurs à titre provisoire ?",
                                  "Study this layout and assumed heights provisionally?"),
                     [("yes", t("Étudier ces hypothèses", "Study these assumptions")),
@@ -480,7 +497,7 @@ class Conversation:
         a = edits.target_m2.set(desired)
         b = edits.second_front.set(lateral)
         try:
-            result = propose(width=size[0], depth=size[1], court_width=court[0], court_depth=court[1],
+            result = propose(width=parcel.core/1000 if parcel else size[0], depth=size[1], court_width=court[0], court_depth=court[1],
                          side=side, start=start, bedrooms=n, commercial=commercial, heights=heights,
                          laundry=area, roof_height=top, balanced=self.balanced, lang=self.lang,
                          **options)
@@ -497,6 +514,12 @@ class Conversation:
             self.block(" ".join(result["issues"]))
         for v in result["variants"]:
             floors = v["floors"]
+            if parcel:
+                try:
+                    parcels.fit(v, parcel, self.lang)
+                except (ValueError, ArithmeticError, GEOSException):
+                    self.block(t("Adaptation à la limite latérale non vérifiée. Revoir la cour et les accès sur relevé.",
+                                 "Side boundary adaptation unverified. Review court and access against survey."))
             conflict = edits.mismatch(floors, self.adjustments, t)
             if conflict:
                 self.block(conflict)
@@ -521,7 +544,7 @@ class Conversation:
         if commercial:
             self.check("start", "ok")
         self.say(t("Emprise brute des niveaux avec cour ", "Gross area on floors with court ")+
-                 f"{size[0]*size[1]-court[0]*court[1]:g} m²")
+                 f"{(parcel.buildable.area/1e6 if parcel else size[0]*size[1])-court[0]*court[1]:g} m²")
 
     def traditional(self):
         """Keep full legacy briefs in the same conversational view."""
@@ -602,9 +625,11 @@ class Conversation:
         if "court" in f:
             self.say(t("Cour à confirmer ", "Proposed court ")+pair(f["court"]))
         area = self.read_lot()
-        if re.search(r"\b(?:trapezoidal\w*|irregulier\w*|oblique|pan coupe|biais|non rectangulaire|trapezoid\w*|irregular)\b",self.phrase):
-            self.block(t("Parcelle non rectangulaire. Le contour coté et les limites obliques nécessitent une étude détaillée. Aucun rectangle substitué.",
-                         "Non-rectangular parcel. A dimensioned outline and detailed study are needed."))
+        self.lot_area = area
+        try:
+            self.shape = parcels.read(self.phrase,t)
+        except ValueError as exc:
+            self.block(str(exc))
         if ("terrain d'angle" in self.phrase or "deuxieme rue" in self.phrase) and not f.get("lateral"):
             self.block(t("Précisez la deuxième rue à gauche ou à droite, vue depuis la rue principale.","Indicate the second street on the left or right."))
         if f.get("storeys") not in (2,3):

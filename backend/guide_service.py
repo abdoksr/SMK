@@ -211,7 +211,7 @@ def evaluate(body, secret, scope):
             return result, []
     if plans:
         views = [[{k: p.get(k) for k in ("cells", "geometry", "openings", "objects", "level", "width",
-                                          "depth", "court_mm", "height_mm", "elevation_mm", "quality")} for p in stack]
+                                          "depth", "plot_mm", "parcel", "court_mm", "height_mm", "elevation_mm", "quality")} for p in stack]
                  for stack in plans]
         payload = json.dumps([data, views, result["regulation"], regulation_catalog.REVISION], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
         result["token"] = signature(secret, scope, "review", sha256(payload).digest()).hex()

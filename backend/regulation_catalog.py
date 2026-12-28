@@ -9,8 +9,9 @@ from pathlib import Path
 import re
 
 import regulation_reader
+from regulation_clauses import directory_header, directory_line, prescriptions
 
-REVISION = "2026-12-28-P16"
+REVISION = "2026-12-28-P17"
 _ROWS = json.loads(Path(__file__).with_name("regulations_ma.json").read_text("utf8"))
 IDS = frozenset(d["id"] for d in _ROWS)
 _DIGESTS = {r["sha256"]: r["id"] for r in reversed(_ROWS) if r.get("sha256")}
@@ -66,6 +67,7 @@ _ARTICLE = re.compile(r"^(?:art(?:icle)?\.?\s|المادة\s|الفصل\s)", re.
 def row_hints(text):
     """Recover likely row boundaries within one page, including bilingual scans."""
     rows = []
+    directory = directory_header(text)
     heading = None
     offset = 0
     for n, raw in enumerate(text.splitlines(keepends=True), 1):
@@ -79,6 +81,12 @@ def row_hints(text):
             heading = section[0] if _ARTICLE.match(section[0]) else None
         if len(line) > 360:
             continue
+        if directory is not None and start > directory and directory_line(line):
+            rows.append(dict(kind="directory", line=n, offset=start, excerpt=line, cells=[line],
+                             nearby_article=None, verified=False, ambiguous=True))
+            if len(rows) == 60:
+                break
+            continue
         cells = [x.strip() for x in _COLUMNS.split(line) if x.strip()]
         numeric = _NUMBER.findall(line)
         # Unseparated values are left as a single column, not paired with
@@ -91,7 +99,7 @@ def row_hints(text):
         rows.append(dict(kind="row" if table else "clause", line=n, offset=start,
                          excerpt=line, cells=cells if table else [line],
                          nearby_article=heading, verified=False))
-        if len(rows) == 40:
+        if len(rows) >= (60 if directory is not None else 40):
             break
     return rows
 
@@ -101,6 +109,7 @@ def inspect_pdf(data, start=1, count=3, ocr_lang="fra+ara"):
     for p in result["pages"]:
         p["signals"] = signals(p["text"])
         p["rows"] = row_hints(p["text"])
+        p["prescriptions"] = prescriptions(p["text"], p["page"], p["source"])
     digest = sha256(data).hexdigest()
     key = _DIGESTS.get(digest)
     return dict(result, matches=[r for r in items() if r["id"] == key],
@@ -132,3 +141,31 @@ def progressive(data, start=1, count=3, ocr_lang="fra+ara"):
         if expected is None:
             return
         cursor = following
+
+
+def document_slices(data, start=1, end=None, ocr_lang="fra+ara", *, fingerprint=None):
+    """Stream a long document with bounded memory and an explicit resume token.
+
+    The caller stops at any yield. To resume, pass the last batch's next and
+    fingerprint. No uploaded bytes or page contents are kept between calls.
+    """
+    limit = regulation_reader.MAX_PAGES
+    if end is None:
+        end = limit
+    if type(start) is not int or type(end) is not int or not 1 <= start <= end <= limit:
+        raise ValueError("Plage de pages invalide.")
+    if not isinstance(data, bytes) or len(data) > regulation_reader.PDF_LIMIT:
+        raise ValueError("Vérifiez le document PDF.")
+    digest = sha256(data).hexdigest()
+    if fingerprint is not None and digest != fingerprint:
+        raise ValueError("Le document a changé. Reprenez depuis la première page.")
+    total = None
+    while start <= end:
+        for batch in progressive(data, start, min(12, end-start+1), ocr_lang):
+            if digest != batch["fingerprint"] or (total is not None and total != batch["total"]):
+                raise ValueError("Le document a changé pendant la lecture.")
+            total = batch["total"]
+            yield batch
+            start = batch["next"]
+            if start is None:
+                return

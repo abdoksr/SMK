@@ -20,6 +20,9 @@ def envelope_shapes(plan):
     The courtyard is a programme cell whose outdoor area is reported separately.
     Its perimeter walls have exterior-wall thickness, including the threshold.
     """
+    if plan.get("parcel"):
+        from parcel_geometry import shell
+        return shell(plan)
     w, h = (round(plan[k]*1000) for k in ("width", "depth"))
     a = round(plan["envelope"]["wall"]*1000)
     outer = box(0, 0, w, h)
