@@ -519,7 +519,11 @@ def _option(site, layout, hall, lang, compact=False, niche=False, *,
             plate_cls=Plate, schedule_fn=_schedule, measure_fn=measure, alternate_route=False):
     plans, warnings = [], []
     for index, schedule in enumerate(schedule_fn(site, layout)):
-        plate = plate_cls(site, index, hall, compact, niche)
+        cls = plate_cls
+        if not index and alternate_route and site.commercial and plate_cls is Plate:
+            from mixed_residential import ServicePlate
+            cls = ServicePlate
+        plate = cls(site, index, hall, compact, niche)
         plate.alternate_route = alternate_route and index == 0
         plan = plate.draw(layout, schedule)
         findings = audit(plan, lang)+review(plan, lang)
@@ -693,7 +697,10 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         # original distribution available if a tighter plate cannot fit it.
         alternate = (site.reception and not site.commercial and
                      (layout == 2 or layout == 1 and site.kitchen in ("closed", "courtyard")))
-        routes = (True, False) if alternate else (False,)
+        # Reuse the shop lobby options also for stacks with three upper floors.
+        # If their complete geometry fails, retry the original direct route.
+        shop_lobby = site.commercial and site.reception and layout != 0
+        routes = (True, False) if alternate or shop_lobby else (False,)
         for reroute, hall, compact, niche in [(r,h,c,n) for r in routes for c,n in refinements for h in halls]:
             result["attempts"] += 1
             try:

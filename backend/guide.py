@@ -538,11 +538,11 @@ class Conversation:
         else:
             parsed = architecture_brief.interpret(text, self.lang)
             if not parsed["rooms"]:
-                addition = self.ask("programme", t("Quelles pièces et surfaces veux-tu, ou s’agit-il d’un R+2 avec cour ?",
-                                                      "Which rooms and areas, or is this an R+2 with a court?"))
+                addition = self.ask("programme", t("Quelles pièces et surfaces veux-tu, ou s’agit-il d’un R+2 ou R+3 avec cour ou patio ?",
+                                                      "Which rooms and areas, or is this an R+2 or R+3 with a courtyard or patio?"))
                 text = (text+"\n"+addition).strip()
                 self.require(len(text) <= 4000, t("Texte trop long.", "Text too long."))
-                if "cour" in norm(text) and re.search(r"r\s*\+\s*2", norm(text)):
+                if re.search(r"\b(?:cour|courtyard|patio)\b", norm(text)) and parse(text).get("storeys") in (2, 3):
                     self.text, self.fields, self.phrase = text, parse(text), norm(text)
                     self.profile_requested = residential.read(self.phrase, self.adjustments)[2]
                     return self.analyse()

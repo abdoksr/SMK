@@ -34,12 +34,68 @@ def schedule(site, layout):
                            for i in (2,3)], None)
 
 
-class MixedPlate(Plate):
+class ServicePlate(Plate):
+    """Shared ground-floor service routes, independent of upper storey count."""
     private = None
     service_lobby = None
     wardrobe_cell = None
     varied_paths = True
 
+    def services(self, access):
+        # An independent shop/garage starts with direct access to stock and
+        # toilet. Where the store is deep enough, reserve a screened lobby at
+        # its front. B groups deliveries and WC access behind one door. C
+        # keeps direct loading and provides a separate turn into the WC.
+        x, y, t = self.corner+self.t, self.lip+self.t, self.t
+        if (self.shop and self.varied_paths and self.layout and self.right-x >= 2300+t
+                and self.top-y >= 3400+t and self.site.slot >= 2100):
+            shared = self.layout == 1
+            end = self.right if shared else x+1250
+            back = y+1250
+            self.service_lobby = self.space("corridor", self.tr("Sas de service","Service lobby")
+                                           if shared else self.tr("Sas WC","WC lobby"),
+                                           box(x,y,end,back))
+            self.wall(x,back,end if shared else end+t,back+t)
+            if not shared:
+                self.wall(end,y,end+t,back)
+            # Keep the leaf away from the WC door on the left.
+            super().hinged(self.service_lobby,access,end-1020,self.lip,1,opposite=True)
+        super().services(self.private or access)
+
+    def item(self, i, kind, x, y, w, h):
+        if self.service_lobby and kind == "basin" and self.cells[i]["role"] == "wc":
+            # Free the right-hand return for the new lateral door.
+            x = int(Polygon(self.cells[i]["polygon"]).bounds[0])
+        super().item(i,kind,x,y,w,h)
+
+    def hinged(self, i, j, offset, axis, sign, vertical=False, opposite=False):
+        if self.service_lobby and axis == self.lip and not vertical:
+            room = self.cells[i]
+            if room["role"] == "wc":
+                return super().hinged(i,self.service_lobby,self.lip+self.t+120,self.corner,-1,vertical=True)
+            if room["role"] == "storage" and offset > self.corner:
+                # Split only the reserve under the future courtyard. The
+                # shelf remains on its rear wall and the wet stack is intact.
+                left,front,right,back = Polygon(self.cells[self.service_lobby]["polygon"]).bounds
+                shape = Polygon(room["polygon"]).difference(box(left,front,right+self.t,back+self.t))
+                self.room(i,shape)
+                room["requested"] = round(shape.area/1e6, 2)
+                if self.layout == 1:
+                    return super().hinged(i,self.service_lobby,int(left)+120,int(back),1)
+                return super().hinged(i,j,int(right)+self.t+100,self.lip,1)
+        if self.private and not j and axis == self.recess and self.cells[i]["role"] == "corridor":
+            i = self.private
+        super().hinged(i,j,offset,axis,sign,vertical,opposite)
+
+    def draw(self, layout, kinds):
+        self.layout = layout
+        plan = super().draw(layout, kinds)
+        if self.service_lobby or self.wardrobe_cell:
+            _route_check(plan)
+        return plan
+
+
+class MixedPlate(ServicePlate):
     def commercial(self, left):
         if not self.site.garage:
             return super().commercial(left)
@@ -132,52 +188,6 @@ class MixedPlate(Plate):
             _equip(self,"bedroom",bed,left,end,self.a,self.low,False)
         draw_day(self,end+self.t,self.private,layout)
 
-    def services(self, access):
-        # An independent shop/garage starts with direct access to stock and
-        # toilet. Where the store is deep enough, reserve a screened lobby at
-        # its front. B groups deliveries and WC access behind one door. C
-        # keeps direct loading and provides a separate turn into the WC.
-        x, y, t = self.corner+self.t, self.lip+self.t, self.t
-        if (self.shop and self.varied_paths and self.layout and self.right-x >= 2300+t
-                and self.top-y >= 3400+t and self.site.slot >= 2100):
-            shared = self.layout == 1
-            end = self.right if shared else x+1250
-            back = y+1250
-            self.service_lobby = self.space("corridor", self.tr("Sas de service","Service lobby")
-                                           if shared else self.tr("Sas WC","WC lobby"),
-                                           box(x,y,end,back))
-            self.wall(x,back,end if shared else end+t,back+t)
-            if not shared:
-                self.wall(end,y,end+t,back)
-            # Keep the leaf away from the WC door on the left.
-            super().hinged(self.service_lobby,access,end-1020,self.lip,1,opposite=True)
-        super().services(self.private or access)
-
-    def item(self, i, kind, x, y, w, h):
-        if self.service_lobby and kind == "basin" and self.cells[i]["role"] == "wc":
-            # Free the right-hand return for the new lateral door.
-            x = int(Polygon(self.cells[i]["polygon"]).bounds[0])
-        super().item(i,kind,x,y,w,h)
-
-    def hinged(self, i, j, offset, axis, sign, vertical=False, opposite=False):
-        if self.service_lobby and axis == self.lip and not vertical:
-            room = self.cells[i]
-            if room["role"] == "wc":
-                return super().hinged(i,self.service_lobby,self.lip+self.t+120,self.corner,-1,vertical=True)
-            if room["role"] == "storage" and offset > self.corner:
-                # Split only the reserve under the future courtyard. The
-                # shelf remains on its rear wall and the wet stack is intact.
-                left,front,right,back = Polygon(self.cells[self.service_lobby]["polygon"]).bounds
-                shape = Polygon(room["polygon"]).difference(box(left,front,right+self.t,back+self.t))
-                self.room(i,shape)
-                room["requested"] = round(shape.area/1e6, 2)
-                if self.layout == 1:
-                    return super().hinged(i,self.service_lobby,int(left)+120,int(back),1)
-                return super().hinged(i,j,int(right)+self.t+100,self.lip,1)
-        if self.private and not j and axis == self.recess and self.cells[i]["role"] == "corridor":
-            i = self.private
-        super().hinged(i,j,offset,axis,sign,vertical,opposite)
-
     def draw(self, layout, kinds):
         self.layout = layout
         # A serving door for enclosed kitchens, an unobstructed return for
@@ -186,8 +196,6 @@ class MixedPlate(Plate):
         if self.site.units == "duplex" and self.index == 0:
             self.low -= 1000+self.t
         p = super().draw(layout, kinds)
-        if self.service_lobby or self.wardrobe_cell:
-            _route_check(p)
         if self.private:
             p["level"]["court_landing_cell"] = self.private
             areas = {c["number"]: c["area"] for c in p["cells"]}

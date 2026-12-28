@@ -11,6 +11,20 @@ from verify_p14 import links
 
 
 class MixedNetworks(unittest.TestCase):
+    def test_shop_lobbies_below_three_floors(self):
+        import stepped_levels
+        for b in (False,True):
+            result = stepped_levels.propose(width=10.7, depth=12.4, court_width=3.2, court_depth=4.1,
+                                             start=1, storeys=4, commercial=True, heights=(5.2,3,3,3),
+                                             bedrooms=3, balanced=b, profile={"kitchen":"closed",
+                                                                            "reception":"moroccan"})
+            stacks = [v['floors'] for v in result['variants']]
+            self.assertEqual(len({links(s[0]) for s in stacks}), 3)
+            for stack in stacks:
+                self.assertEqual(len(stack), 5)
+                _route_check(stack[0])
+                self.assertEqual(sum(1 for o in stack[0]["openings"] if o["kind"]=="door" and not o["b"]),2)
+
     def ground(self, **options):
         report = propose(court_width=3.1, court_depth=4,
                          profile={"kitchen":"closed"}, **options)
