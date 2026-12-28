@@ -17,6 +17,7 @@ USER smk
 # No downloaded file, account, token or connection string enters the image.
 ARG SMK_P15_BENCH
 RUN case "$SMK_P15_BENCH" in \
+    studio:*) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B verify_studio24.py ;; \
     plates:*) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B verify_sheets23.py ;; \
     sheets:*) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B verify_sheets22.py ;; \
     building:*) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B verify_building21.py ;; \

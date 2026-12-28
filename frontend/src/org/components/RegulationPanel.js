@@ -29,6 +29,16 @@ function metres(raw) {
   return /^\d+(\.\d{1,3})?$/.test(s) && Number(s)>0 && Number(s)<=1000 ? Number(s) : null;
 }
 
+const heightFields = [
+  ["slab_mm",180,350,"Dalle et épaisseur sous marche","Slab and tread depth"],
+  ["finish_mm",0,400,"Finitions et faux plafond cumulés","Total finishes and ceiling allowance"],
+  ["min_clear_mm",2000,5000,"Hauteur libre visée dans les pièces de vie","Target clear room height"]
+];
+
+function heightValid(raw,min,max) {
+  return !raw || (/^\d{1,4}$/.test(raw) && Number(raw)>=min && Number(raw)<=max);
+}
+
 // Keep tentative editing (including French decimals) separate from the signed review.
 export function territoryPayload(draft) {
   const data = {};
@@ -43,6 +53,11 @@ export function territoryPayload(draft) {
     if (value===null) return null;
     if (!data.measurements) data.measurements = {};
     data.measurements[key] = value;
+  }
+  for (const [key,min,max] of heightFields) {
+    const raw = draft[key]?.trim();
+    if (!heightValid(raw,min,max)) return null;
+    if (raw) data[key]=Number(raw);
   }
   if (draft.groundRise?.trim()) {
     const raw=draft.groundRise.trim();
@@ -410,6 +425,17 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
             "With specifications, SMK recalculates heights. A lower ground floor needs a separate study.")}</span>
         </label>
         <div className="my-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {heightFields.map(([key,min,max,fr,en])=>{
+            const raw=draft[key] || "";
+            return <label key={key} className="min-w-0">{tr(fr,en)} (mm)
+              <input type="text" inputMode="numeric" className={input} style={field}
+                data-testid={"reg-"+key} value={raw} placeholder={min+"–"+max}
+                aria-invalid={!heightValid(raw.trim(),min,max)} onChange={e=>set({[key]:e.target.value})}/>
+            </label>;
+          })}
+          <p className="col-span-full text-xs" style={muted}>{tr(
+            "Plages du modèle en mm. Sans saisie, dalle supposée de 180 en L ou 200 en U, finitions et objectif à confirmer. Une cote donnée sert à l’étude de hauteur. La dalle est aussi reprise dans la coupe en L.",
+            "Model ranges in mm. Defaults are 180 for L or 200 for U. Confirm finishes and target. Entered slab depth is used in the height study and the L section.")}</p>
           {Object.entries(dimensions).map(([key,label])=>{
             const raw = draft.measurements?.[key] || "";
             return <label key={key} className="min-w-0">{label} (m)

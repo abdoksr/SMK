@@ -116,7 +116,7 @@ def _parts(stack, quarter, slab):
 
 def export(stack, lang="fr"):
     quarter = stack[0]["level"]["stairs"].get("kind") == "l"
-    slab = 180 if quarter else bim.SLAB
+    slab = stack[0]["level"]["stairs"]["slab_mm"] if quarter else bim.SLAB
     notes = (f"Étude préliminaire. Dalles {slab} mm. Baies schématiques. Hors structure, réseaux, "
              "acrotères de terrasse, garde-corps et couverture. Vérifier le traducteur et les raccords."
              if lang == "fr" else

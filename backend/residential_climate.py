@@ -79,7 +79,7 @@ def diagnostics(stack, front=None):
     return analyse(stack, by_floor)
 
 
-def _sun(front, court, wall, patio=False):
+def _sun(front, court, wall, patio=False, *, left=None):
     """An unobstructed vertical wall's noon shadow, not total hours of sunshine."""
     latitude = 31.6
     noon = {season: 90-abs(latitude-dec) for season, dec in (("summer", 23.44), ("winter", -23.44))}
@@ -87,10 +87,12 @@ def _sun(front, court, wall, patio=False):
     # At both solstices the noon sun is in the south at this latitude.
     # Project the main facade on the court only if that face points north.
     x, y, r, u = court
+    if left is None:
+        left = x == 0
     span = None
     if front == "south" or patio and front == "north":
         span = u-y
-    elif patio and front in ("east", "west") or (x == 0 and front == "west") or (x > 0 and front == "east"):
+    elif patio and front in ("east", "west") or (left and front == "west") or (not left and front == "east"):
         span = r-x
     fraction = {s: round(100*min(1, length/span), 1) for s, length in shadows.items()} if span else None
     return dict(latitude_deg=latitude, wall_mm=wall, altitude_noon_deg={s: round(a, 2) for s,a in noon.items()},
@@ -145,13 +147,21 @@ def assess(floors, *, phrase, rules, lang="fr", raw_rules=()):
     bays, violations, dual = _bays(floors, front, by_floor)
     street, court = (sum(w["width_mm"] for w in bays if w["side"] == side) for side in ("street","court"))
     west = sum(w["width_mm"] for w in bays if w["orientation"] == "west") if front else None
-    area = round(floors[0]["width"]*floors[0]["depth"], 6)
+    if floors[0].get("parcel"):
+        from parcel_geometry import Parcel
+        area = Parcel(**floors[0]["parcel"]).plot.area / 1_000_000
+    else:
+        area = round(floors[0]["width"]*floors[0]["depth"], 6)
     height = max(p["elevation_mm"]+p["height_mm"] for p in floors)
     start = next(p for p in floors if p.get("court_mm"))
     a, b, c, d = start["court_mm"]
     void = (c-a)*(d-b)/1e6
     wall = floors[-1]["elevation_mm"]-start["elevation_mm"]
-    solar = _sun(front, start["court_mm"], wall, (start.get("footprint") or {}).get("shape") == "O") if city else None
+    # A taper can place the left rear corner several metres from the x origin.
+    parcel = start.get("parcel") or {}
+    left = parcel["left"] if parcel.get("shoulder") else a == 0
+    solar = _sun(front, start["court_mm"], wall, (start.get("footprint") or {}).get("shape") == "O",
+                 left=left) if city else None
     refs = _references(rules, raw_rules, text, height)
 
     lines = [

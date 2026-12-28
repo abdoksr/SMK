@@ -52,11 +52,21 @@ class Developed(_Scene):
             tx((340,a),name,8,MUTED,REG,"left")
             tx((407,a),value,9,INK,BOLD,"right")
             self.path([(340,a-5),(407,a-5)],"CADRE",FAINT,.12)
-        tx((340,143),tr("Hauteur libre calculée","Calculated clear height"),8,MUTED,REG,"left")
+        tx((340,143),tr("Escalier hors finitions","Stair before finishes"),8,MUTED,REG,"left")
         tx((340,133),self.number(review["clearance_mm"])+" mm",15,WINE,BOLD,"left")
         if stack[0].get("height_check"):
             tx((227,26.9),section_height.caption(stack[0],lang),8,WINE,BOLD,"left",limit=178)
             tx((12,30),section_height.datum(stack[0],lang),8,MUTED,REG,"left",limit=188)
+        study=stack[0].get("clearance", {})
+        low=study.get("lowest")
+        if low:
+            finish=study["finish_mm"]
+            allowance=(str(finish)+" mm") if finish is not None else tr("non précisées","unspecified")
+            tx((227,127),tr("Pièces de vie · minimum calculé ","Living spaces · lowest ")+str(low["free_mm"])+
+               " mm   /   "+tr("Finitions ","Finishes ")+allowance,8,INK,BOLD,"left",limit=178)
+            value=study["min_clear_mm"]
+            tx((227,121),tr("Objectif du projet ","Project target ")+(str(value)+" mm" if value else tr("à confirmer","unconfirmed"))+
+               tr("   /   Vérifier la structure et les retombées.","   /   Check beam drops and structure."),8,MUTED,REG,"left",limit=178)
         tx((227,114),tr("03    REPÈRES DE MONTÉE","03    ASCENT LEVELS"),10,SEA,BOLD,"left")
         land=next(step for step in s["steps"] if step["landing"])
         cols=[229,279,320,370]

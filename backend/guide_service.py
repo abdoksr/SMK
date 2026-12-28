@@ -73,6 +73,10 @@ class LinkClause(Input):
 
 
 class Territory(ParcelContext):
+    # Project measurements/targets. None deliberately means not documented.
+    slab_mm: int | None = Field(default=None, strict=True, ge=180, le=350)
+    finish_mm: int | None = Field(default=None, strict=True, ge=0, le=400)
+    min_clear_mm: int | None = Field(default=None, strict=True, ge=2000, le=5000)
     ground_rise_mm: int | None = Field(default=None, strict=True, ge=0, le=5000)
     zoning: Zoning | None = None
     local_rules: list[ClauseToken] = Field(default_factory=list, max_length=12)
@@ -113,6 +117,7 @@ class Revision(Review):
 
 
 class Choice(Review):
+    building_views: bool = Field(default=False, strict=True)
     # A graphic view of the same approved study, never a solver input.
     sheet_style: Literal["classic","presentation","technique"] = "classic"
     token: str = Field(pattern="^[a-f0-9]{64}$")
@@ -246,12 +251,15 @@ def evaluate(body, secret, scope):
         raise HTTPException(422, str(error)) from error
     except (ValueError, ArithmeticError) as error:
         raise HTTPException(422, "Programme non vérifiable. Revoyez les cotes. / Cannot verify dimensions.") from error
-    if body.beams:
+    if body.beams or (body.stair_kind == "l" and territory.get("slab_mm")):
         if body.stair_kind != "l":
             raise HTTPException(422, "Poutres réservées à l’étude en L. / Select the L stair first.")
         from corner_stair import coordinate
         try:
             for choice, stack in zip(result["choices"], plans, strict=True):
+                if territory.get("slab_mm"):
+                    for plan in stack:
+                        plan["level"]["stairs"]["slab_mm"] = territory["slab_mm"]
                 choice["coordination"] = coordinate(stack, body.lang, data["beams"])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -274,8 +282,13 @@ def evaluate(body, secret, scope):
             section_height.bind(result, plans, territory.get("ground_rise_mm"), body.balanced)
         except ValueError as error:
             raise HTTPException(422, "Coupe et limite de hauteur à revoir. / Check section and limit.") from error
+        import clearance_study
+        if not clearance_study.attach(result, plans, territory, body.lang):
+            return result, []
+        import household_review
+        household_review.attach(result["choices"], plans)
         views = [[{k: p.get(k) for k in ("cells", "geometry", "openings", "objects", "level", "width",
-                                          "depth", "plot_mm", "parcel", "court_mm", "height_mm", "elevation_mm", "quality", "height_check")} for p in stack]
+                                          "depth", "plot_mm", "parcel", "court_mm", "height_mm", "elevation_mm", "quality", "height_check", "clearance")} for p in stack]
                  for stack in plans]
         payload = json.dumps([data, views, result["regulation"], regulation_catalog.REVISION], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
         result["token"] = signature(secret, scope, "review", sha256(payload).digest()).hex()
@@ -352,7 +365,7 @@ def serve(body, secret, scope, fmt, raw=None):
             try:
                 if fmt == "check":
                     return building_exchange.check(stack,body.lang,raw,studio=alternate)
-                return building_exchange.package(stack,body.lang,studio=alternate)
+                return building_exchange.package(stack,body.lang,studio=alternate,views=body.building_views)
             except ValueError as exc:
                 raise HTTPException(422, "Échange non vérifiable. / Invalid exchange.") from exc
         if fmt == "preview":
@@ -362,6 +375,13 @@ def serve(body, secret, scope, fmt, raw=None):
                 import vertical_section
                 section = vertical_section.svg(stack,body.lang)
             view = {}
+            if body.stair_kind == "l":
+                import building_views
+                if building_views.supports(stack):
+                    try:
+                        view["building_svg"] = building_views.svg(stack,body.lang)
+                    except ValueError as error:
+                        raise HTTPException(422,"Façade ou coupe à revoir. / Check elevation or section.") from error
             if alternate:
                 view["sheet_style"] = style
                 if style == "classic":

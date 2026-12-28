@@ -73,7 +73,7 @@ paper layout and software provenance are outside its scope.
 """
 
 
-def package(stack, lang="fr", *, studio=False):
+def package(stack, lang="fr", *, studio=False, views=False):
     names = _names(stack)
     target = BytesIO()
     pages = []
@@ -114,6 +114,15 @@ def package(stack, lang="fr", *, studio=False):
             pages.append(vertical_section.pdf(stack, lang))
             archive.writestr("Coupe.pdf", pages[-1])
             archive.writestr("Coupe.dxf", vertical_section.dxf(stack, lang))
+        if views:
+            import building_views
+            if not building_views.supports(stack):
+                raise ValueError("Building views not supported for this geometry")
+            pages.append(building_views.pdf(stack, lang))
+            archive.writestr("Facade-Coupe.pdf", pages[-1])
+            archive.writestr("Facade-Coupe.dxf", building_views.dxf(stack, lang))
+            meta.update(elevation_section="Facade-Coupe.dxf", sheets=len(pages),
+                        clearance=stack[0].get("clearance"), household=stack[0].get("household"))
         archive.writestr("Planches.pdf", _merge(pages))
         archive.writestr("Maquette.ifc", building_ifc.export(stack, lang))
         archive.writestr("Manifeste.json", json.dumps(meta, ensure_ascii=False, indent=2))
@@ -127,7 +136,7 @@ def package(stack, lang="fr", *, studio=False):
 
 def _read(raw, names, *, studio=False):
     """Do not extract paths, process nested archives or open user PDF/IFC content."""
-    extras = {"coupe.pdf", "coupe.dxf", "planches.pdf", "maquette.ifc", "manifeste.json", "controle.txt"}
+    extras = {"facade-coupe.pdf", "facade-coupe.dxf", "coupe.pdf", "coupe.dxf", "planches.pdf", "maquette.ifc", "manifeste.json", "controle.txt"}
     if not raw.startswith(b"PK\x03\x04") or len(raw) > LIMIT:
         raise ValueError("Expected small ZIP")
     returned = {}

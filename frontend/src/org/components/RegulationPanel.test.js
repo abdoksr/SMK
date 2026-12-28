@@ -248,3 +248,11 @@ test("finished-floor offset in mm preserves the difference between unknown and m
     expect(territoryPayload({groundRise:v})).toEqual({territory:{ground_rise_mm:Number(v)}});
   for (const v of ["-1","80.2","5001","38 mm"]) expect(territoryPayload({groundRise:v})).toBeNull();
 });
+
+test("Clear height is optional, zero finish is explicit and invalid units do not pass",()=>{
+  expect(territoryPayload({slab_mm:"200",finish_mm:"0",min_clear_mm:"2350"}))
+    .toEqual({territory:{slab_mm:200,finish_mm:0,min_clear_mm:2350}});
+  for (const d of [{slab_mm:"179"},{min_clear_mm:"2.40"},{finish_mm:"-2"}]) {
+    expect(territoryPayload(d)).toBeNull();
+  }
+});

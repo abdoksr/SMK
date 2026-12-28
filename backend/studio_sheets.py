@@ -194,10 +194,17 @@ def foliage(d,poly):
     x,y,r,t=poly.bounds
     if min(r-x,t-y)<1700:
         return
+    approaches = []
+    for o in d.plan["openings"]:
+        if o.get("court_access"):
+            a,b,c,e = o["box"]
+            span = max(900,o["clear"])
+            approaches.append(box(a-span,b,c+span,e) if c-a<e-b else box(a,b-span,c,e+span))
     for x0,y0,rad in [(x+475,t-475,310),(r-500,t-540,368),(r-440,t-1220,222)]:
-        if not poly.covers(box(x0-rad,y0-rad,x0+rad,y0+rad)):
+        mark = box(x0-rad,y0-rad,x0+rad,y0+rad)
+        if not poly.covers(mark) or any(mark.intersects(p) for p in approaches):
             continue
-        d.reserved.append(box(x0-rad,y0-rad,x0+rad,y0+rad))
+        d.reserved.append(mark)
         for j in range(7):
             a=2*pi*j/7
             ring=[(x0+rad*(.45*cos(a)+.55*cos(b*pi/10)),

@@ -1,7 +1,7 @@
 """Dimensioned parcel studies. Street at y=0, integer mm, no surveyed inference."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import gcd
 
 from shapely import Point, Polygon, box, get_parts, union_all
@@ -149,7 +149,8 @@ class Parcel:
         return f"{spec} · {self.plot.area / 1e6:g} m². {info}"
 
 
-def layout(spec, size, court, side, t):
+def lot_outline(spec, size, t):
+    """Use the same measured polygon for area checks and later placement."""
     kind, left, a, b = spec
     w, d = [round(v * 1000) for v in size]
     inset = w - a if kind == "taper" else a
@@ -160,6 +161,11 @@ def layout(spec, size, court, side, t):
                 "Check the plot dimensions. Rear width must be positive and narrower than the frontage, cuts strictly internal.",
             )
         )
+    return Parcel(kind, left, w, d, inset, b)
+
+
+def layout(spec, size, court, side, t):
+    lot = lot_outline(spec, size, t)
     if side == "center":
         raise ValueError(
             t(
@@ -167,21 +173,37 @@ def layout(spec, size, court, side, t):
                 "Survey required for combined internal patio and irregular site.",
             )
         )
-    same = (side == "left") == left
-    y = 0
-    if same:
+    if (side == "left") == lot.left:
         # Find an exact lattice point on the boundary, not a rounded
         # intersection protruding beyond the parcel.
+        d, inset = lot.depth, lot.inset
         step = d // gcd(d, inset)
         y = (min(3600, d - round(court[1] * 1000) - 2200) // step) * step
-        if kind != "taper" or y < 1600 or w - inset <= round(court[0] * 1000):
+        if lot.kind != "taper" or y < 1600 or lot.width - inset <= round(court[0] * 1000):
             raise ValueError(
                 t(
                     "Cour et coupe du même côté non résolues à ces cotes. Étudiez le côté opposé ou fournissez un contour détaillé.",
                     "Same-side court and cut not resolved. Try the opposite corner or supply a detailed survey.",
                 )
             )
-    return Parcel(kind, left, w, d, inset, b, y)
+        return replace(lot, shoulder=y)
+    return lot
+
+
+def _court(s, plan):
+    """Rebuild the requested notch on the *rear* boundary, in street coordinates."""
+    profile = plan.get("footprint") or {}
+    left = s.left if s.shoulder else not s.left
+    if (profile.get("shape") != "L" or profile.get("edge") != "north"
+            or profile.get("side") != ("west" if left else "east")):
+        raise ValueError("court side")
+    width, depth = profile["notch_width_mm"], profile["notch_depth_mm"]
+    setback = s.inset if s.shoulder else 0
+    x = setback if left else s.width - setback - width
+    expected = [x, s.depth - depth, x + width, s.depth]
+    if width <= 0 or depth <= 0 or plan.get("court_mm") != expected:
+        raise ValueError("court position or dimensions")
+    return box(*expected)
 
 
 def shell(plan):
@@ -193,7 +215,7 @@ def shell(plan):
         or s.core <= 0
     ):
         raise ValueError("parcel")
-    void = box(*plan["court_mm"])
+    void = _court(s, plan)
     if not s.buildable.covers(void):
         raise ValueError("court")
     exterior = s.buildable.difference(void)

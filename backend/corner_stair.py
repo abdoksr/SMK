@@ -248,7 +248,7 @@ def verify_core(plan):
     steps=s["steps"]
     if (not area.equals(rooms[s["cell"]]) or area.bounds!=tuple(s["box"])
             or len(steps)+1 != s["risers"] or sum(t["landing"] for t in steps)!=1
-            or s["slab_mm"]!=SLAB or s["flight_width_mm"]!=FLIGHT or s["landing_mm"]!=LANDING
+            or not SLAB<=s["slab_mm"]<=350 or s["flight_width_mm"]!=FLIGHT or s["landing_mm"]!=LANDING
             or not 270<=s["going_mm"]<=300 or s["kind"]!="l"):
         return False
     if s["down"] and not Polygon(s["opening_polygon"]).equals(area):
@@ -304,11 +304,14 @@ def coordinate(stack, lang, beams=()):
     def fail(message,english):
         raise ValueError(message if fr else english)
     first=stack[0]["level"]["stairs"]
+    slab=first["slab_mm"]
+    if any(p["level"]["stairs"]["slab_mm"] != slab for p in stack):
+        fail("Dalles incompatibles entre niveaux.", "Inconsistent floor slabs.")
     x,y,right,top=first["box"]
     minimum=float("inf")
     for b in beams:
         if (not 1<=b["level"]<len(stack) or not 0<=b["x"]<b["right"]<=stack[0]["width"]*1000
-                or not 0<=b["y"]<b["top"]<=stack[0]["depth"]*1000 or not SLAB<=b["drop"]<=1500):
+                or not 0<=b["y"]<b["top"]<=stack[0]["depth"]*1000 or not slab<=b["drop"]<=1500):
             fail("Poutre hors emprise ou niveau absent.", "Beam outside footprint or missing storey.")
     for i,p in enumerate(stack):
         s=p["level"]["stairs"]
@@ -316,7 +319,7 @@ def coordinate(stack, lang, beams=()):
             fail("Incohérence des volées ou du chemin de retour.", "Flight or return path mismatch.")
         p["level"]["beams"]=[b for b in beams if b["level"]==i+1]
         if i==len(stack)-1:
-            minimum=min(minimum,p["height_mm"]-SLAB)
+            minimum=min(minimum,p["height_mm"]-slab)
             continue
         above=stack[i+1]
         upper=above["level"]["stairs"]
@@ -326,11 +329,11 @@ def coordinate(stack, lang, beams=()):
             or not opening.equals(footprint(s)) or not s["up"] or not upper["down"]):
             fail("La trémie ne correspond pas à la volée.", "Opening does not match the flight.")
         # At identical XY, compare a tread to the underside of the next
-        # flight (180 mm assumed below the tread) or the roof overhead.
-        minimum=min(minimum,h-SLAB)
+        # flight (model slab thickness assumed below the tread) or the roof overhead.
+        minimum=min(minimum,h-slab)
         for step,over in zip(s["steps"],upper["steps"],strict=True):
             surface=Polygon(step["polygon"])
-            limit=h+(over["z"] if upper["up"] else above["height_mm"])-SLAB
+            limit=h+(over["z"] if upper["up"] else above["height_mm"])-slab
             minimum=min(minimum,limit-step["z"])
         for b in p["level"]["beams"]:
             shape=box(b["x"],b["y"],b["right"],b["top"])
@@ -347,12 +350,12 @@ def coordinate(stack, lang, beams=()):
              f"Clear height {minimum:.0f} mm, study target {HEADROOM} mm.")
     summary=dict(kind="l",width_mm=right-x,depth_mm=top-y,risers=first["risers"],
                  rise_mm=first["rise_mm"],going_mm=first["going_mm"],landing_mm=LANDING,
-                 flight_width_mm=FLIGHT,clearance_mm=round(minimum),slab_mm=SLAB,
+                 flight_width_mm=FLIGHT,clearance_mm=round(minimum),slab_mm=slab,
                  flights=2*(len(stack)-1),beams_checked=bool(beams),
                  warning=(("Seules les poutres saisies sont contrôlées." if beams else "Aucune poutre renseignée.")
-                          +" Dalle et épaisseur sous marches supposées de 180 mm. Retour par palier prolongé, pièces d’eau et terrasse redistribuées. Structure et échappée à confirmer."
+                          +f" Dalle et épaisseur sous marches supposées de {slab} mm. Retour par palier prolongé, pièces d’eau et terrasse redistribuées. Structure et échappée à confirmer."
                           if fr else ("Only entered beams checked." if beams else "No beams supplied.")+
-                          " Assumed slab and stair depth 180 mm. Extended return landing, rearranged bathrooms and roof. Verify structure and headroom."))
+                          f" Assumed slab and stair depth {slab} mm. Extended return landing, rearranged bathrooms and roof. Verify structure and headroom."))
     for p in stack:
         p["stair_review"]=summary
     return summary

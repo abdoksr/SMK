@@ -305,7 +305,10 @@ class Plate(Drawing):
         short = self.roof or self.shop
         residential_day = self.site.reception and not (short or schedule)
         direct = residential_day and self.site.kitchen == "courtyard"
-        if residential_day and (direct or self.compact):
+        if residential_day and getattr(self, "side_court", False):
+            self.hall_end = self.day_end(layout)
+            self.wall(self.hall_end, self.low+self.t, self.hall_end+self.t, self.recess)
+        elif residential_day and (direct or self.compact):
             # Maintain a second, independent door from the landing to the court.
             end = self.right - self.t - 1100
             if end >= self.corner + self.a + 1200:
@@ -322,6 +325,8 @@ class Plate(Drawing):
                 left = self.a + ((1200,1300,1400)[layout]+self.t if self.index == 0 else 0)
                 kw = min(self.right-left-3850, max(1850, round(.31*(self.right-left))))
                 end = max(end,self.right-kw+100+self.door+100)
+            if getattr(self, "side_court", False):
+                end = self.night_end(layout, schedule)
             if self.right-end >= self.t+800:
                 self.hall_end = end
                 self.wall(end,self.low+self.t,end+self.t,self.lip)
@@ -351,7 +356,9 @@ class Plate(Drawing):
                 else:
                     self.day(left, hall, layout, entry)
             self.services(access)
-            if self.index == self.site.start:
+            if self.index == self.site.start and getattr(self, "side_court", False):
+                self.court_entry(hall)
+            elif self.index == self.site.start:
                 offset = (self.corner+self.a+100 if self.hall_end<self.right else
                           self.corner+self.a+(self.site.court_width-self.a-1000)//2)
                 self.hinged(hall, 0, offset, self.recess, -1)
@@ -593,6 +600,12 @@ def _checked_option(site, layout, hall, lang, compact=False, niche=False, *, nig
     if plans[0]["level"]["stairs"].get("kind") == "l":
         from corner_stair import coordinate
         coordinate(plans, lang)
+        if plans[0].get("side_court"):
+            warnings.append(site.text(
+                "Accès latéral à la cour par le retour de l’escalier. Trajet plus long à apprécier. "
+                "Placard intégré à la surface du palier. Confirmer les menuiseries coulissantes.",
+                "Side courtyard access via the stair return. Review the longer route. "
+                "Cupboard included in landing area. Confirm sliding door hardware."))
         warnings.append(site.text("Coupe développée de l’escalier. Dalle et hauteurs à confirmer.",
                                   "Developed stair section. Check slab and actual heights."))
     else:
@@ -740,13 +753,15 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
     if stair_kind == "l":
         refinements = [(c, False) for c in ((True, False) if compact_possible else (False,))]
     plate_types = (plate_cls,)
-    if stair_kind == "l" and balanced and site.reception == "modern" and site.kitchen == "open":
+    if stair_kind == "l" and site.reception == "modern" and site.kitchen == "open":
         # An explicitly sized salon needs the width solver on the original
         # rectangular day strip. Never supersede that request for diversity.
         from residential_edit import target_m2
         if not target_m2.get():
             from corner_stair import CourtyardLivingPlate
-            plate_types = (CourtyardLivingPlate, plate_cls)
+            from compact_l24 import SidePlate, SideGardenPlate
+            plate_types = ((SideGardenPlate, CourtyardLivingPlate, plate_cls)
+                           if balanced else (SidePlate, plate_cls))
     for layout in range(3):
         halls = (1000, 1100) if balanced else (1100, 1000)
         # Try the service connection / screened guest route first. Keep the

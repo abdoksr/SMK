@@ -136,19 +136,31 @@ def unsupported(phrase, t):
 WITHOUT_CAR = re.compile(r"\b(?:sans|pas de|no|without) (?:garage|parking|stationnement)\b")
 SITE_AREA = re.compile(r"\b(?:terrain|parcelle|site|plot) (?:de |of )?(\d+(?:[.,]\d+)?)\s*m2\b")
 STREET = re.compile(r"\b(?:facade sur rue|facade principale|street frontage) "
-                    r"(?:(?:orientee?|exposee?) )?(?:(?:au |vers |a l'|plein |facing ))?"
+                    r"(?:(?:orientee?|exposee?) )?(?:(?:au |vers (?:l')?|a l'|plein |facing ))?"
                     r"(nord|sud|est|ouest|north|south|east|west)\b(?![- ](?:est|ouest|east|west)\b)")
 CARDINALS = {"nord":"north", "sud":"south", "ouest":"west", "est":"east"}
 
 
 def site_checks(conv, size, remainder):
-    """Compare site-only areas to frontage × depth; never infer either dimension."""
+    """Compare areas to the complete site, including unbuilt setbacks."""
     from decimal import Decimal
     t = conv.t
-    for raw in SITE_AREA.findall(remainder):
-        if Decimal(raw.replace(",", ".")) != Decimal(str(size[0])) * Decimal(str(size[1])):
-            conv.block(t(f"La surface annoncée de {raw} m² contredit les dimensions du terrain.",
-                         f"The stated area of {raw} m² conflicts with the plot dimensions."))
+    areas = SITE_AREA.findall(remainder)
+    if areas:
+        area = Decimal(str(size[0])) * Decimal(str(size[1]))
+        if conv.shape:
+            from parcel_geometry import lot_outline
+            try:
+                area = Decimal(str(lot_outline(conv.shape, size, t).plot.area)) / 1_000_000
+            except ValueError as exc:
+                conv.block(str(exc))
+        for raw in areas:
+            if Decimal(raw.replace(",", ".")) != area:
+                measured = format(area.normalize(), "f")
+                conv.block(t(f"La surface annoncée de {raw} m² contredit les dimensions du terrain. "
+                             f"Le contour donne {measured.replace('.', ',')} m².",
+                             f"The stated area of {raw} m² conflicts with the plot dimensions. "
+                             f"The parcel outline gives {measured} m²."))
     values = {CARDINALS.get(s, s) for s in STREET.findall(remainder)}
     source = (conv.impact or {}).get("fields", {}).get("street_orientation")
     if len(values) > 1 or values and source and source not in values:

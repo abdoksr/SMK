@@ -1,3 +1,4 @@
+import HouseholdReview from "./HouseholdReview";
 import Drawing from "./SheetDrawing";
 import { StairLink } from "./StairStudy";
 import FieldReview from "./FieldReview";
@@ -292,7 +293,7 @@ function sheetViews(tr) {
   };
 }
 
-function HeightCheck({value,fr,tr}) {
+function HeightCheck({value,study,fr,tr}) {
   if (!value) return null;
   const m = n=>(Number(n)/1000).toLocaleString(fr?"fr-FR":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:6})+" m";
   const known=value.limit_mm!=null;
@@ -306,6 +307,17 @@ function HeightCheck({value,fr,tr}) {
                        "Limit unverified. Add specifications or confirmed measurements.")}</span>}
     </div>
     <div className="text-xs break-words" style={muted}>
+      {study?.lowest && <details data-testid="guide-clearance" className="my-1">
+        <summary className="cursor-pointer font-medium">{study.detail}</summary>
+        <div className="mt-1">{tr("Dalle","Slab")} {study.slab_mm} mm · {tr("Finitions","Finishes")} {study.finish_mm==null ? tr("à préciser","unknown") : study.finish_mm+" mm"}
+          {study.min_clear_mm!=null && " · "+tr("Objectif","Target")+" "+study.min_clear_mm+" mm"}
+          {study.stair_mm!=null && " · "+tr("Escalier","Stair")+" "+study.stair_mm+" mm"}</div>
+        {study.rooms.map(r=><div key={r.floor+"-"+r.number} className="flex justify-between gap-2">
+          <span>{r.level} · {r.room}{r.depth_mm>study.slab_mm && tr(" sous poutre"," below beam")}</span><span>{m(r.free_mm)}</span>
+        </div>)}
+        <p>{tr("Hauteurs calculées selon les données saisies. Vérifier les retombées et le texte applicable.",
+          "Modelled heights only. Check beams and applicable provisions.")}</p>
+      </details>}
       {value.source && <span>{value.source} · </span>}
       {value.ground_rise_mm==null ? tr("RDC supposé au niveau du repère.","Ground floor assumed at datum.") :
         tr("RDC au-dessus du repère","Ground floor above datum")+" +"+value.ground_rise_mm+" mm."}
@@ -588,7 +600,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     return {...payload(),token:report.token,confirmed:true,index,...(style==="classic" ? {} : {sheet_style:style})};
   }
   function bundleApproval() {
-    return approval(dual ? "presentation" : "classic");
+    const bundle=approval(dual ? "presentation" : "classic");
+    return preview?.building_svg ? {...bundle,building_views:true} : bundle;
   }
   function draw(style=preferredSheet) {
     if (!ready || !consent || busy) return;
@@ -800,7 +813,8 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </button>)}
       </div>}
       {original && <StairComparison {...{original,choice,tr,fr}}/>}
-      <HeightCheck value={choice.height_check} fr={fr} tr={tr}/>
+      <HeightCheck study={choice.clearance} value={choice.height_check} fr={fr} tr={tr}/>
+      <HouseholdReview {...{choice,choices,fr,tr}}/>
       <GuideMeasures {...{choice,choices,tr,fr}} prior={original ? null : prior}/>
       <Comparison {...{original,choice,choices,fr,tr}}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
@@ -838,6 +852,12 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
             source=>openStairs({...source,guidedRevision:guidedRevision.current}) : openStairs}
             floor={preview.floors[floor]}/>
         </div>}
+        {original && preview.building_svg && <details className="rounded-lg border p-2" style={border} data-testid="guide-elevation">
+          <summary className="cursor-pointer font-medium">{tr("Façade sur rue et coupe du bâtiment","Street elevation and building section")}</summary>
+          <p className="text-xs mb-2" style={muted}>{tr("Vues indicatives incluses dans le dossier ZIP. Vérifier les niveaux de rue, les baies, la toiture et les protections.",
+            "Indicative views included in the ZIP. Review street levels, openings, roof and guards.")}</p>
+          <Drawing svg={preview.building_svg} tr={tr} zoomId="guide-elevation-zoom" label={tr("Façade et coupe","Elevation and section")}/>
+        </details>}
         {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
           data-testid="guide-section">
           <summary className="cursor-pointer font-medium">{original ? tr("Coupe développée de l’escalier","Unfolded stair section") :
