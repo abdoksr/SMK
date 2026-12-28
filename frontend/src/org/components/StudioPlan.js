@@ -34,6 +34,7 @@ export function StudioDrawing({ plan, fr, active, measured, prefix, overlay }) {
     (fr ? "Esquisse du studio, nord en haut" : "Studio sketch, north up");
   const w = plan.width*1000, d = plan.depth*1000, u = Math.max(w,d)/35;
   const layers = [
+    ["stair_treads", "#4A4642", .85], ["stair_rails", "#342E2D", 1.25], ["stair_route", "#171615", 1.55],
     ["limits", "#8B735A", .9], ["fixtures", "#786553", 1], ["sanitary", "#446D68", 1],
     ["walls", "#3B3130", 1], ["partitions", "#3B3130", 1], ["windows", "#226862", 1.15], ["doors", wine, 1.2],
   ];
@@ -43,7 +44,7 @@ export function StudioDrawing({ plan, fr, active, measured, prefix, overlay }) {
     viewBox={[-u*3.3,-u*3.3,w+u*6.3,d+u*4.4].join(" ")}>
     <g transform={"translate(0 " + d + ") scale(1 -1)"}>
       {cells.map(c => <polygon key={c.number} points={points(c.polygon)}
-        fill={(families[c.group] || families.other)[2]} opacity={active && active !== c.number ? .32 : .9}>
+        fill={c.role==="stairs" ? "#fff" : (families[c.group] || families.other)[2]} opacity={active && active !== c.number ? .32 : .9}>
         <title>{c.name} · {formatArea(c.area,fr)} m²</title>
       </polygon>)}
       {layers.map(([key,color,size]) => {
@@ -52,7 +53,8 @@ export function StudioDrawing({ plan, fr, active, measured, prefix, overlay }) {
           strokeWidth={size} strokeLinejoin="round" strokeDasharray={key === "limits" ? "4 3" : undefined}>
           {geometry[key]?.map((path,i) => solid ?
             <polygon vectorEffect="non-scaling-stroke" points={points(path)} key={i}/> :
-            <polyline vectorEffect="non-scaling-stroke" points={points(path)} key={i}/>)}
+            <polyline vectorEffect="non-scaling-stroke" points={points(path)} key={i}
+              fill={key==="stair_route" && path[0].every((v,j)=>v===path[path.length-1][j]) ? color : "none"}/>)}
         </g>;
       })}
     </g>

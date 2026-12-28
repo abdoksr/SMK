@@ -20,6 +20,9 @@ def drawing_reference(plan):
     if not geometry.get("walls") or not geometry.get("partitions"):
         return None
     paths = {k: geometry.get(k, []) for k in ("walls", "partitions", "doors", "windows", "limits")}
+    for key in ("stair_treads", "stair_rails", "stair_route"):
+        if key in geometry:
+            paths[key] = geometry[key]
     paths["court"] = []
     if plan.get("court_mm"):
         x, y, right, top = plan["court_mm"]

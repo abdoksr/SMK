@@ -19,7 +19,7 @@ def _ink(plan):
     """Also honour archived models that only contain the symbol strokes."""
     shapes = [Polygon(o["polygon"]) for o in plan.get("objects", ())]
     shapes.extend(Polygon(o["swing"]) for o in plan.get("openings", ()) if o.get("swing"))
-    for key in ("fixtures", "sanitary", "doors", "windows"):
+    for key in ("fixtures", "sanitary", "doors", "windows", "stair_treads", "stair_rails", "stair_route"):
         for path in plan["geometry"].get(key, ()):
             if len(path) > 3 and path[0] == path[-1] and Polygon(path).is_valid:
                 shapes.append(Polygon(path))

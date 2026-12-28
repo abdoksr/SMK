@@ -23,7 +23,7 @@ from sheet_annotations import presentation as _presentation, visible_segments
 
 INK, WINE, GOLD, SOFT, GREEN = "#342E2D", "#561F2E", "#935F33", "#DCD2C6", "#365F5B"
 WHITE, PALE = "#FFFFFF", "#FBF8F4"
-FILL = dict(entry="#F8EDDB", bath="#E7F0ED", kitchen="#F3ECE6", living="#FCFAF6", wc="#E7F0ED",
+FILL = dict(stairs=WHITE, entry="#F8EDDB", bath="#E7F0ED", kitchen="#F3ECE6", living="#FCFAF6", wc="#E7F0ED",
             bedroom="#F2EDF0", master="#F2EDF0", corridor="#FAF3E8", private="#F2EDF0")
 REG, BOLD, TITLE = "Helvetica", "Helvetica-Bold", "Times-Roman"
 
@@ -248,7 +248,8 @@ def _sheet(sheet, plan, lang):
     for key, color, weight in (
         ("limits", GOLD, .18), ("walls", INK, .19), ("partitions", INK, .19),
         ("windows", GREEN, .24), ("doors", WINE, .32), ("fixtures", "#776555", .21),
-        ("sanitary", GREEN, .25),
+        ("sanitary", GREEN, .25), ("stair_treads", "#4A4642", .19),
+        ("stair_rails", INK, .32), ("stair_route", "#171615", .38),
     ):
         for pts in plan["geometry"].get(key, ()):
             points = [pos(*p) for p in pts]
@@ -258,7 +259,11 @@ def _sheet(sheet, plan, lang):
                     for i in range(n):
                         sheet.path([(x+(u-x)*a/n, y+(v-y)*a/n) for a in (i, i+.60)], color, weight)
             else:
-                fill = color if key in ("walls", "partitions") else WHITE if pts[0] == pts[-1] else None
+                fill = None
+                if key in ("walls", "partitions"):
+                    fill = color
+                elif pts[0] == pts[-1]:
+                    fill = color if key == "stair_route" else WHITE
                 sheet.path(points, color, weight, fill)
 
     # Place the overall pair outside the footprint. Interior labels use the

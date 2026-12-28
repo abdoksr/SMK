@@ -427,3 +427,20 @@ test("a duplicate or inconsistent storey cannot contribute to the whole-building
     expect(compareCounts([first,invalid],report)).toBeNull();
   }
 });
+
+test("the workstation comparison catches a missing riser, rail or direction marker",()=>{
+  const marker=[[200,320],[300,450],[100,450]];
+  const rail=[[400,200],[500,200],[500,1300],[400,1300]];
+  const tread=[[200,600],[400,600]];
+  const stair={...drawn,geometry:{...drawn.geometry,stair_treads:[tread],
+    stair_route:[[...marker,marker[0]]],stair_rails:[[...rail,rail[0]]]}};
+  const marks=[lineCodes(...tread,"SMK-MARCHES"),entity("SMK-GARDE-CORPS",rail).join("\n"),
+    entity("SMK-SENS-ESCALIER",marker).join("\n")];
+  const text=sample.replace("ENTITIES",["ENTITIES",...marks].join("\n"));
+  for (const roundTrip of [false,true]) {
+    expect(checkDrawing(text,stair,roundTrip)).toBe("ok");
+    for (const item of marks) {
+      expect(checkDrawing(text.replace(item+"\n",""),stair,roundTrip)).toBe("mismatch");
+    }
+  }
+});

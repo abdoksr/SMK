@@ -106,6 +106,13 @@ def _north(doc, plan):
             break
 
 
+# Separate architectural marks from loose furniture, including in CAD.
+STAIR_LAYERS = (("stair_treads", "MARCHES", 7, 18),
+                ("stair_rails", "GARDE-CORPS", 7, 35),
+                ("stair_route", "SENS-ESCALIER", 7, 40))
+STAIR_FILL = "SMK-REPERES-ESCALIER"
+
+
 def model_layers(doc, plan, paths):
     model = doc.modelspace()
     width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
@@ -128,7 +135,10 @@ def model_layers(doc, plan, paths):
                 if piece.length > 0:
                     model.add_line(piece.coords[0], piece.coords[-1], dxfattribs={"layer": AXES})
 
-    for key, suffix, color, weight in paths:
+    stairs = [row for row in STAIR_LAYERS if plan["geometry"].get(row[0])]
+    if plan["geometry"].get("stair_route"):
+        doc.layers.add(STAIR_FILL, color=7, lineweight=13)
+    for key, suffix, color, weight in (*paths, *stairs):
         layer = "SMK-"+suffix
         doc.layers.add(layer, color=color, lineweight=weight,
                        linetype="SMK-DASH" if key == "limits" else "Continuous")
@@ -144,6 +154,11 @@ def model_layers(doc, plan, paths):
                                        scale=scale*.47)
                 hatch.paths.add_polyline_path(points, is_closed=True)
             _path(model, layer, points, closed=closed)
+            if key == "stair_route" and points[0] == points[-1]:
+                # Native hatches on a print layer, plus editable closed outlines
+                # for translators which discard solid fills on import.
+                mark = model.add_hatch(color=256, dxfattribs={"layer": STAIR_FILL})
+                mark.paths.add_polyline_path(points[:-1], is_closed=True)
     guide = plan.get("_guide", {})
     court = guide.get("court")
     if court:
@@ -342,6 +357,20 @@ def _matches(doc, plan):
                        ("fixtures", "SMK-MOBILIER"), ("sanitary", "SMK-SANITAIRES")):
         expected = Counter(tuple(map(tuple, path)) for path in plan["geometry"].get(key, ()))
         if Counter(_strokes(layers.get(layer, ()))) != expected:
+            return False
+    for key, suffix, _, _ in STAIR_LAYERS:
+        expected = Counter(tuple(map(tuple, path)) for path in plan["geometry"].get(key, ()))
+        if Counter(_strokes(layers.get("SMK-"+suffix, ()))) != expected:
+            return False
+    marks = [p for p in plan["geometry"].get("stair_route", ()) if p[0] == p[-1]]
+    fills = layers.get(STAIR_FILL, ())
+    if len(fills) != len(marks):
+        return False
+    for entity, path in zip(fills, marks):
+        if entity.dxftype() != "HATCH" or not entity.dxf.solid_fill or len(entity.paths) != 1:
+            return False
+        boundary, = entity.paths
+        if not boundary.is_closed or not Polygon([p[:2] for p in boundary.vertices]).equals(Polygon(path)):
             return False
     regions = plan["geometry"]["walls"] + plan["geometry"]["partitions"]
     if len(layers[HATCH]) != len(regions):

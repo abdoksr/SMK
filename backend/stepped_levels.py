@@ -16,7 +16,7 @@ from comfort import review, bed_offset, _reach
 from dining import Table, dining_valid
 from extended_bands import _equip
 from extended_geometry import Drawing
-from levels_layout import BAY, FLIGHT, LANDING, _stairs
+from levels_layout import BAY, FLIGHT, LANDING, _stairs, label_stair
 from plan_geometry import reflect
 from plan_quality import audit
 from residential_geometry import draw_day, measure
@@ -354,6 +354,7 @@ class Plate(Drawing):
         from residential_climate import add_court_window
         add_court_window(self)
         plan = self.finish()
+        label_stair(self, stairs)
         plan.setdefault("covered_area", self.outer.area/1e6)
         i = self.index
         heights = self.site.heights

@@ -1,6 +1,7 @@
 // Narrow model-space reader. A returned file is compared in memory only.
 // No DXF entity is executed, rendered, attached or used to change a plan.
 const layers = {
+  "SMK-MARCHES":"stair_treads", "SMK-GARDE-CORPS":"stair_rails", "SMK-SENS-ESCALIER":"stair_route",
   "SMK-MURS":"walls", "SMK-CLOISONS":"partitions", "SMK-SURFACES":"surfaces",
   "SMK-PORTES":"doors", "SMK-FENETRES":"windows", "SMK-LIMITES":"limits", "SMK-COUR":"court",
 };

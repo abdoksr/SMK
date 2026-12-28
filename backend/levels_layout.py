@@ -11,7 +11,7 @@ from shapely import box
 from extended_bands import _equip
 from extended_geometry import Drawing
 from levels_brief import label
-from studio_plan import outline, rect
+from studio_plan import ellipse, outline, rect
 
 FLIGHT = 1000
 RAIL = 100
@@ -138,11 +138,14 @@ def _stairs(d, i, lip, g, per_flight, floor_height, up, down):
     end = lip+d.t+(per_flight-1)*g
     landing = top-end
     d.room(i, box(x, y, r, top))
-    layer = d.g["fixtures"]
+    # Keep the graphic separate from the measured guardrail obstacles. All
+    # strokes are in model mm and undergo the same reflections as the bay.
+    rails = d.g["stair_rails"] = []
+    treads = d.g["stair_treads"] = []
 
     def guard(l, b, right, u):
         d.objects.append(dict(cell=i, kind="guardrail", polygon=rect(l, b, right, u)))
-        layer.append(outline(l, b, right, u))
+        rails.append(outline(l, b, right, u))
 
     mid = x+FLIGHT
     guard(mid, y, mid+RAIL, end)
@@ -155,17 +158,33 @@ def _stairs(d, i, lip, g, per_flight, floor_height, up, down):
     for l in (x, mid+RAIL):
         for j in range(per_flight):
             axis = base+j*g
-            layer.append([(l, axis), (l+FLIGHT, axis)])
+            treads.append([(l, axis), (l+FLIGHT, axis)])
     # An unbroken line goes upward on the ground and intermediate floors.
     # On the roofmost floor it traces the actual descending flight.
-    left, right, turn = x+FLIGHT//2, r-FLIGHT//2, end+landing//2
+    start, finish = x+FLIGHT//2, r-FLIGHT//2
     if not up:
-        left, right = right, left
-    layer.extend([[(left, base+100), (left, turn), (right, turn), (right, base+120)],
-                  [(right-120, base+310), (right, base+120), (right+120, base+310)]])
+        start, finish = finish, start
+    # A solid start dot and arrowhead sit inside the first and last goings.
+    # Reserve the back of the landing for the name, area and room number.
+    turn = end + min(landing//2, max(330, landing-700))
+    center = base+g//2
+    radius, half = g//3, 3*g//8
+    tip, shoulder = center-half, center+half
+    d.g["stair_route"] = [
+        [(start, center), (start, turn), (finish, turn), (finish, shoulder)],
+        ellipse(start, center, radius, radius),
+        [(finish, tip), (finish-half, shoulder), (finish+half, shoulder), (finish, tip)],
+    ]
     return dict(cell=i, box=[x, y, r, top], landing_mm=landing, rise_mm=round(floor_height/(2*per_flight), 3),
                 going_mm=g, risers=2*per_flight, flight_width_mm=FLIGHT, floor_height_mm=floor_height,
                 up=up, down=down, run_mm=end-base, rail_mm=RAIL, opening=down)
+
+
+def label_stair(d, stair):
+    """Centre the room tag in the clear space behind the walking line."""
+    left, _, right, back = stair["box"]
+    turn = d.g["stair_route"][0][1][1]
+    d.cells[stair["cell"]]["label"] = ((left+right)//2, (turn+back)//2)
 
 
 def draw(schedule, env, size, spec, choice, index, total, floor_height, lang):
@@ -230,11 +249,16 @@ def draw(schedule, env, size, spec, choice, index, total, floor_height, lang):
     plan = d.finish()
     x, _, right, top = stairs["box"]
     landing = stairs["landing_mm"]
-    plan["dimensions"].extend([(0, x, x+FLIGHT, lip+300, lip),
+    # In the interactive view the two width dimensions used to obscure
+    # the ends of the route. Stack them on the clear approach, before
+    # mirroring, with both witnesses still taken at the stair threshold.
+    for idx, (vertical, lo, hi, axis, _) in enumerate(plan["dimensions"]):
+        if not vertical and (lo, hi) == (x, right) and lip <= axis <= top:
+            plan["dimensions"][idx] = (0, x, right, lip-520, lip)
+    plan["dimensions"].extend([(0, x, x+FLIGHT, lip-230, lip),
                                (1, top-landing, top, right-235, right),
                                (1, lip+t, top-landing, x+185, x)])
-    # Keep the number in the free half of the landing, off the direction arrow.
-    d.cells[stair]["label"] = (x+BAY//2, top-245)
+    label_stair(d, stairs)
     plan["level"] = dict(index=index, label=label(index, lang), elevation_mm=index*floor_height,
                          stairs=stairs, landing_depth_mm=ch, landing_cell=hall)
     plan["engine_version"] = "2.10"

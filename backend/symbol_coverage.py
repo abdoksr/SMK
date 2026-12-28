@@ -72,9 +72,11 @@ def verify_symbols(plan, lang="fr"):
                                        "Regenerate the symbol before review."), **ref))
 
     outlines = {k: Counter(_key(p) for p in g.get(k, ()) if p and p[0] == p[-1])
-                for k in ("sanitary", "fixtures")}
+                for k in ("sanitary", "fixtures", "stair_rails")}
     for i, obj in enumerate(plan["objects"], 1):
         layer = "sanitary" if obj["kind"] in ("toilet", "shower", "basin") else "fixtures"
+        if obj["kind"] == "guardrail" and "stair_rails" in g:
+            layer = "stair_rails"
         points = obj["polygon"]
         key = _key(points if points[0] == points[-1] else points+points[:1])
         if not outlines[layer][key]:

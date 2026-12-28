@@ -188,7 +188,8 @@ def _pdf(plan, data, lang, report):
         return fp_str((158-w/(2*scale)+x/scale)*mm, (145-h/(2*scale)+y/scale)*mm)
 
     shapes = Counter(re.findall(r"^n ([.\d ml-]+(?: h)?)\n(S|B\*|f\*)$", content, re.M))
-    for layer in ("cells", "walls", "partitions", "windows", "doors", "fixtures", "sanitary"):
+    for layer in ("cells", "walls", "partitions", "windows", "doors", "fixtures", "sanitary",
+                  "stair_treads", "stair_rails", "stair_route"):
         paths = ([c["polygon"] for c in plan["cells"]] if layer == "cells"
                  else plan["geometry"].get(layer, ()))
         for pts in paths:

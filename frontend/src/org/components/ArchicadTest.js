@@ -32,7 +32,8 @@ function measurements(report,tr) {
     walls:tr("Murs","Walls"), partitions:tr("Cloisons","Partitions"),
     surfaces:tr("Contours des pièces","Room contours"), doors:tr("Tracés des portes","Door strokes"),
     windows:tr("Tracés des fenêtres","Window strokes"), court:tr("Cour ou patio","Court or patio"),
-    limits:tr("Limites","Limits"),
+    limits:tr("Limites","Limits"), stair_treads:tr("Marches","Stair treads"),
+    stair_rails:tr("Garde-corps","Guardrails"), stair_route:tr("Sens de parcours","Stair direction"),
   };
   const lines=[];
   const number=n=>Number(n.toFixed(3)).toLocaleString(tr("fr-FR","en-GB"),{maximumFractionDigits:3});
