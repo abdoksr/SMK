@@ -452,6 +452,11 @@ test("P15 regulation reading uses a separate PDF, requires explicit upload and s
   response({pages:[{page:64,source:"text",text:"Text"}],total:80});
   await click("reg-next"); expect(latest()[2].params.start).toBe(64);
   expect(find("reg-reading").textContent).not.toContain("قانون");
+  await field("reg-ocr","ara");
+  expect(find("reg-reading")).toBeNull();
+  response({pages:[{page:64,source:"ocr",text:"التعمير"}],total:80});
+  await click("reg-read");
+  expect(latest()[2].params).toEqual({start:64,count:3,ocr_lang:"ara"});
   response(documentData); response(start); await click("guide-start");
   expect(api.post.mock.calls.at(-2)[1]).toBe(pdf);
   expect(latest()[1]).not.toHaveProperty("territory");

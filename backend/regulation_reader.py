@@ -17,6 +17,10 @@ import time
 PDF_LIMIT = 16 * 1024**2
 MAX_PAGES = 2000
 MAX_CHARS = 32_000
+# CPU limits are unchanged. A throttled worker needs a separate wall-clock
+# allowance for scans. Yield after one OCR page so the UI can resume promptly.
+OCR_SECONDS = 102
+WORKER_SECONDS = 118
 _LANGUAGES = ("fra", "ara", "fra+ara", "ara+fra")
 _FORMAT = "PDF illisible ou protégé. Vérifiez le document."
 _WATERMARK = re.compile(r"extrait du bulletin officiel|source\s*:\s*www\.sgg\.gov\.ma", re.I)
@@ -37,7 +41,7 @@ def read(data: bytes, start: int = 1, count: int = 3, ocr_lang: str = "fra+ara")
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           start_new_session=True, env=env) as child:
         try:
-            out, _ = child.communicate(data, timeout=23)
+            out, _ = child.communicate(data, timeout=WORKER_SECONDS)
         except subprocess.TimeoutExpired as exc:
             if os.name == "posix":
                 os.killpg(child.pid, signal.SIGKILL)
@@ -128,7 +132,7 @@ def _batch(data, start, count, lang):
     import pypdfium2 as pdfium
 
     pages = []
-    deadline = time.monotonic() + 19
+    deadline = time.monotonic() + OCR_SECONDS
     with pdfium.PdfDocument(data) as doc:
         total = len(doc)
         if total > MAX_PAGES:
@@ -152,6 +156,8 @@ def _batch(data, start, count, lang):
             if pages and item.get("reason") == "OCR_TIMEOUT":
                 break
             pages.append(item)
+            if item["source"] == "ocr":
+                break
     following = start + len(pages)
     return dict(pages=pages, total=total, next=following if following <= total else None,
                 partial=following < end or any(p["source"] == "unreadable" for p in pages))

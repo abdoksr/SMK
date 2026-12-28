@@ -120,3 +120,27 @@ class RegulationReader(unittest.TestCase):
         item = reader.read(data, ocr_lang="ara")['pages'][0]
         self.assertEqual("ocr", item['source'])
         self.assertIn("المغربية", item['text'])
+
+
+class ProgressAndScope(unittest.TestCase):
+    def test_first_scan_yields_and_next_resumes(self):
+        with patch.object(reader, "_scan", return_value=("Article premier", None)):
+            data = pdf(["", "Article deux"])
+            first = reader._batch(data, 1, 3, "fra")
+            self.assertTrue(first["partial"])
+            self.assertEqual(2, first["next"])
+            self.assertEqual("ocr", first["pages"][0]["source"])
+            second = reader._batch(data, first["next"], 3, "fra")
+            self.assertEqual("Article deux", second["pages"][0]["text"])
+            self.assertIsNone(second["next"])
+
+    def test_preproduction_bench_scope(self):
+        import regulation_bench
+        import regulation_catalog
+        import verify_p15
+        docs = [r for r in regulation_catalog.items() if r["id"] in verify_p15.PAGES]
+        self.assertEqual(30, len(docs))
+        self.assertTrue(all(regulation_bench.allowed(r["url"]) for r in docs))
+        for url in ("https://example.org/wp-content/uploads/sample.pdf", "http://ordrearchicentre.org/",
+                    "https://ordrearchicentre.org/path", "https://ordrearchicentre.org@other.org/wp-content/uploads/a.pdf"):
+            self.assertFalse(regulation_bench.allowed(url))

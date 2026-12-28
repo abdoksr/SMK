@@ -5,6 +5,7 @@ process. No content or credentials are persisted or returned. The input and
 results expire with the diagnostic window, irrespective of the operator.
 """
 import asyncio
+import os
 from hashlib import sha256
 import hmac
 import re
@@ -19,11 +20,15 @@ def arm(app, pin):
     if not selected() or not re.fullmatch(r"regulations:[0-9a-f]{64}", pin):
         return
     import regulation_catalog as catalogue
+    import regulation_bench
     import regulation_reader
     import verify_p15 as suite
     digest = pin.split(":")[1]
     until = monotonic()+2700
-    records, housing = {}, []
+    report = regulation_bench.built(os.environ["RENDER_GIT_COMMIT"])
+    records, housing = {}, report.get("housing", [])
+    builder = report.get("records", {})
+    building = not housing
     busy = False
 
     def auth(req):
@@ -33,12 +38,14 @@ def arm(app, pin):
             raise HTTPException(404)
 
     def run_housing():
+        nonlocal building
         try:
             for result in suite.housing():
-                housing.append({k: result[k] for k in ("mode", "case", "passed", "variants",
-                                                        "ground_networks", "seconds", "corpus")})
+                housing.append(regulation_bench.summary(result))
         except Exception as exc:
             housing.append({"error":type(exc).__name__})
+        finally:
+            building = False
 
     async def compare(key, raw):
         nonlocal busy
@@ -49,23 +56,20 @@ def arm(app, pin):
                     row["balanced" if b else "standard"] = await run_in_threadpool(suite.document,key,raw,b)
                 except Exception as exc:
                     row["balanced" if b else "standard"] = {"error":type(exc).__name__}
-            try:
-                row["before"] = await run_in_threadpool(suite.reference,raw)
-            except Exception as exc:
-                row["before"] = {"error":type(exc).__name__}
         finally:
             busy = False
 
     @app.get("/api/_preview/regulations", include_in_schema=False)
     async def state(request: Request):
         auth(request)
-        return dict(busy=busy, records=records, housing=list(housing))
+        return dict(busy=busy or building, records=records, housing=list(housing),
+                    builder=builder, built=bool(report))
 
     @app.post("/api/_preview/regulations", include_in_schema=False, status_code=202)
     async def accept(request: Request, tasks: BackgroundTasks):
         nonlocal busy
         auth(request)
-        if busy:
+        if busy or building:
             raise HTTPException(409)
         busy = True
         try:
@@ -84,4 +88,5 @@ def arm(app, pin):
             busy = False
             raise
 
-    app.state.regulation_bench = asyncio.create_task(asyncio.to_thread(run_housing))
+    if building:
+        app.state.regulation_bench = asyncio.create_task(asyncio.to_thread(run_housing))

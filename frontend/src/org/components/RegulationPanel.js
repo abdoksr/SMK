@@ -103,6 +103,7 @@ function RegulationReader({endpoint,tr}) {
   const [file,select] = useState(null);
   const [start,page] = useState("1");
   const [reading,setReading] = useState(null);
+  const [lang,ocr] = useState("fra+ara");
   const [error,fail] = useState("");
   const [loading,wait] = useState(false);
   function pick(file) {
@@ -117,7 +118,7 @@ function RegulationReader({endpoint,tr}) {
     wait(true); fail(""); page(String(first)); setReading(null);
     try {
       const {data} = await api.post(endpoint+"regulations/read",file,{
-        params:{start:first,count:3,ocr_lang:"fra+ara"},timeout:90000,headers:{"Content-Type":"application/pdf"},
+        params:{start:first,count:3,ocr_lang:lang},timeout:150000,headers:{"Content-Type":"application/pdf"},
       });
       if (!data?.pages?.length) throw new Error();
       setReading(data);
@@ -138,14 +139,22 @@ function RegulationReader({endpoint,tr}) {
           <input type="number" min={1} step={1} value={start} onChange={e=>page(e.target.value)}
             className={input+" max-w-28"} style={field} data-testid="reg-page"/>
         </label>
+        <label>{tr("Langue du scan","Scan language")}
+          <select data-testid="reg-ocr" value={lang} onChange={e=>{ocr(e.target.value);setReading(null);fail("");}}
+            className={input+" max-w-52"} style={field}>
+            <option value="fra+ara">{tr("Français et arabe","French and Arabic")}</option>
+            <option value="fra">{tr("Français","French")}</option>
+            <option value="ara">{tr("Arabe","Arabic")}</option>
+          </select>
+        </label>
         <GhostBtn testId="reg-read" disabled={!Number.isSafeInteger(Number(start)) || Number(start)<1}
           onClick={()=>read(Number(start))}>{tr("Lire","Read")}</GhostBtn>
       </div>}
-      {loading && <p role="status">{tr("Lecture des pages…","Reading pages…")}</p>}
+      {loading && <p role="status">{tr("Lecture en cours. Un scan peut prendre jusqu’à deux minutes.","Reading. A scan can take up to two minutes.")}</p>}
       {error && <p role="alert" style={danger}>{error}</p>}
       {reading && <div className="space-y-2" data-testid="reg-reading">
         <p style={muted}>{tr("Extraits indicatifs à vérifier dans l’original.","Check these indicative excerpts against the original.")}</p>
-        {reading.partial && <p style={danger}>{tr("Lecture partielle.","Partial reading.")}</p>}
+        {reading.partial && <p style={danger}>{tr("Lecture partielle. Poursuivez à la page indiquée ou vérifiez les erreurs ci-dessous.","Partial reading.")}</p>}
         {!!reading.matches?.length && <p>{tr("Textes possibles","Possible matches")} · {reading.matches.map(m=>m.id+" · "+m.title).join(" / ")}</p>}
         {reading.pages.map(d=><details key={d.page} className="rounded-lg border p-2" style={border}>
           <summary className="cursor-pointer">p. {d.page} / {reading.total} · {method(d.source,tr)}</summary>

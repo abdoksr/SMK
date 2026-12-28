@@ -89,7 +89,7 @@ class TestRegulations(unittest.TestCase):
             regulation_probe.arm(app,pin)
             self.assertFalse(any(r.path==path for r in app.routes))
         async def check():
-            with patch("preview_check.selected",return_value=True), patch.object(verify_p15,"housing",return_value=[]):
+            with patch.dict(os.environ,RENDER_GIT_COMMIT="a"*40), patch("preview_check.selected",return_value=True), patch.object(verify_p15,"housing",return_value=[]):
                 regulation_probe.arm(app,pin)
                 await app.state.regulation_bench
                 client=TestClient(app)
