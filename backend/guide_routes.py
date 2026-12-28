@@ -116,3 +116,32 @@ async def export(pid: str, request: Request, fmt: Literal["pdf", "dxf"], user=De
     data = await dispatch(pid, request, user, fmt)
     return Response(data, media_type="application/"+fmt,
                     headers={"Content-Disposition": f'attachment; filename="SMK-etude.{fmt}"'})
+
+
+async def _stairs(pid, request, user, fmt):
+    import stair_service
+    _, scope = await access(pid, user)
+    data = await bounded(request, "application/json", 4096)
+    model = stair_service.Request if fmt is None else stair_service.Choice
+    try:
+        body = model.model_validate_json(data)
+    except ValueError as exc:
+        raise HTTPException(422, "Vérifiez les cotes en mm et les deux dimensions de trémie. / Check mm units and both opening dimensions.") from exc
+    if fmt is None:
+        result = await run_in_threadpool(stair_service.review, body, JWT_SECRET_ORG, scope)
+        from fastapi.responses import JSONResponse
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    blob = await run_in_threadpool(stair_service.export, body, JWT_SECRET_ORG, scope, fmt)
+    return Response(blob, media_type="application/pdf" if fmt == "pdf" else "application/dxf",
+                    headers={"Content-Disposition": f'attachment; filename="SMK-escalier-{body.kind}.{fmt}"',
+                             "Cache-Control": "no-store"})
+
+
+@router.post("/stairs/review")
+async def stair_review(pid: str, request: Request, user=Depends(director)):
+    return await _stairs(pid, request, user, None)
+
+
+@router.post("/stairs/export/{fmt}")
+async def stair_export(pid: str, fmt: Literal["pdf", "dxf"], request: Request, user=Depends(director)):
+    return await _stairs(pid, request, user, fmt)

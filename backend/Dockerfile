@@ -16,5 +16,9 @@ USER smk
 # An explicit, non-secret commit ID enables the preproduction acceptance run.
 # No downloaded file, account, token or connection string enters the image.
 ARG SMK_P15_BENCH
-RUN if [ -n "$SMK_P15_BENCH" ]; then OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B regulation_bench.py; fi
+RUN case "$SMK_P15_BENCH" in \
+    stairs:*) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B stair_acceptance.py ;; \
+    "") : ;; \
+    *) OMP_THREAD_LIMIT=1 OPENBLAS_NUM_THREADS=1 python -B regulation_bench.py ;; \
+    esac
 CMD ["sh", "-c", "exec uvicorn server:app --no-access-log --host 0.0.0.0 --port ${PORT:-8000}"]

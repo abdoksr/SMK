@@ -6,6 +6,7 @@ import api from "@/org/lib/api";
 import ArchicadBridge from "./ArchicadBridge";
 import StudyCompare from "./StudyCompare";
 import LevelStudy from "./LevelStudy";
+import StairStudy from "./StairStudy";
 import CadStudy from "./CadStudy";
 import { downloadLocal } from "./studyFiles";
 import PlanRevision from "./PlanRevision";
@@ -59,6 +60,12 @@ export default function DesignStudy({ id, tasks = [] }) {
   const tr = (a,b) => fr ? a : b;
   const path = "/projects/" + id + "/design";
   const [mode, switchMode] = useState("study");
+  const [stairDraft, setStairDraft] = useState(null);
+  const stairSource = stairDraft?.path === path && stairDraft.lang === lang ? stairDraft : null;
+  const openStairs = source => {
+    setStairDraft(prev=>({ ...source, path, lang, origin:mode, revision:(prev?.revision || 0)+1 }));
+    selectMode("stairs");
+  };
   const [guided, setGuided] = useState(false);
   const [floorPlan, displayFloor] = useState(null);
   const [snapshot,loadSnapshot]=useState({});
@@ -81,7 +88,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [exportConsent, confirmExport] = useState(null);
   const revision = plan?.revision;
   const savedExport = !!saved?.opened && exportConsent===lang;
-  useEffect(() => { display(null); confirmExport(null); assess(null); setGuided(false); }, [lang,id]);
+  useEffect(() => { display(null); confirmExport(null); assess(null); setGuided(false); setStairDraft(null); }, [lang,id]);
   function clearSaved() {
     record(null); edit(false); display(null); confirmExport(null);
   }
@@ -333,6 +340,7 @@ export default function DesignStudy({ id, tasks = [] }) {
         {[
           ["study",tr("Programme et esquisse","Brief and sketch")],
           ["levels",tr("Plusieurs niveaux","Multiple levels")],
+          ["stairs",tr("Escaliers","Stairs")],
           ["dxf",tr("Reprendre un DXF","Edit a DXF")],
         ].map(([key,label])=><button type="button" key={key} data-testid={"design-mode-"+key}
           className="rounded-lg border px-3 py-2 text-sm font-medium"
@@ -342,7 +350,11 @@ export default function DesignStudy({ id, tasks = [] }) {
         </button>)}
       </div>
       <div hidden={mode!=="levels"} className="min-w-0">
-        <LevelStudy {...{path,lang,run,busy}} snapshot={snapshot.levels} saved={()=>history.refetch()} text={levelText} write={setLevelText} onDisplay={displayFloor}/>
+        <LevelStudy {...{path,lang,run,busy,openStairs}} snapshot={snapshot.levels} saved={()=>history.refetch()} text={levelText} write={setLevelText} onDisplay={displayFloor}/>
+      </div>
+      <div hidden={mode!=="stairs"} className="min-w-0">
+        <StairStudy key={path+lang+(stairSource?.revision||0)} {...{path,lang,run,busy}}
+          source={stairSource} active={mode==="stairs"} back={()=>selectMode(stairSource.origin)}/>
       </div>
       <div hidden={mode!=="dxf"} className="min-w-0">
         <CadStudy {...{path,lang,run,busy}} snapshot={snapshot.dxf} saved={()=>history.refetch()}/>
@@ -379,7 +391,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           ].join(", ") || tr("Aucun","None")}
         </p>
       </section> : <>
-      <PlanGuide key={path+lang} {...{path,lang,text,busy,run,guided}} changeText={value=>update({text:value})}
+      <PlanGuide key={path+lang} {...{path,lang,text,busy,run,guided,openStairs}} changeText={value=>update({text:value})}
         toggle={next=>{setGuided(next);if(next) mark(true);}}
         reset={()=>update({...initial,studio:undefined,engine:undefined})}>
         <GhostBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>
@@ -538,7 +550,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
       <p role="status" data-testid="design-status">{busy ? tr("Traitement en cours…", "Working…") : notice}</p>
     </fieldset>
-    <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" || guided ? null :
-      displayed?.lang===lang ? displayed.plan : plan} />
+    {mode!=="stairs" && <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" || guided ? null :
+      displayed?.lang===lang ? displayed.plan : plan} />}
   </div>;
 }

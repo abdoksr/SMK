@@ -1,3 +1,5 @@
+import Drawing from "./SheetDrawing";
+import { StairLink } from "./StairStudy";
 import FieldReview from "./FieldReview";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
@@ -48,26 +50,6 @@ function Findings({ warnings, rules, tr }) {
         </li>)}
       </ul>
     </details>}
-  </>;
-}
-
-// SVG is an image, never HTML inserted into the application's DOM.
-function Drawing({ svg, label, tr, zoomId="guide-zoom" }) {
-  const image = useRef(null);
-  const [zoomed,zoom] = useState(false);
-  useEffect(()=>{
-    const url = URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
-    image.current.src = url;
-    return ()=>URL.revokeObjectURL(url);
-  },[svg]);
-  return <>
-    <div className="overflow-auto rounded-lg border bg-white" style={{...border,maxHeight:zoomed ? "75vh" : undefined}}>
-      <img ref={image} className={zoomed ? "w-[1600px] max-w-none" : "w-full"} alt={label}/>
-    </div>
-    <button type="button" className="text-xs underline underline-offset-4" data-testid={zoomId}
-      aria-pressed={zoomed} onClick={()=>zoom(!zoomed)}>
-      {zoomed ? tr("Afficher la planche entière","Fit sheet") : tr("Agrandir pour lire les cotes","Enlarge to read dimensions")}
-    </button>
   </>;
 }
 
@@ -309,7 +291,7 @@ function matchesChoice(data, choice) {
 
 // The signed document, answers and review token live only for this project
 // and language. Selecting a PDF never uploads it without a user action.
-export default function PlanGuide({path,lang,text,changeText,run,busy,guided,toggle,reset,children}) {
+export default function PlanGuide({path,lang,text,changeText,run,busy,guided,toggle,reset,children,openStairs}) {
   const fr = lang==="fr";
   const tr = (a,b)=>fr ? a : b;
   const [file,attach] = useState(null);
@@ -694,6 +676,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
         <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
           label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
+        <StairLink {...{openStairs,fr,balanced}} floor={preview.floors[floor]}/>
         {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
           data-testid="guide-section">
           <summary className="cursor-pointer font-medium">{tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>

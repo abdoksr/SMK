@@ -278,6 +278,18 @@ def revise(body, secret, scope):
         _gate.release()
 
 
+def _stair_seed(plan):
+    stair = (plan.get("level") or {}).get("stairs")
+    if not stair:
+        return None
+    route = plan["geometry"].get("stair_route")
+    if not stair.get("up") or not route or len(route[0]) < 3:
+        return stair
+    a, b, c = route[0][:3]
+    cross = (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
+    return dict(stair, turn="right" if cross < 0 else "left")
+
+
 def serve(body, secret, scope, fmt):
     import guide_files
     if not _gate.acquire(timeout=5):
@@ -294,7 +306,8 @@ def serve(body, secret, scope, fmt):
         if fmt == "preview":
             section = (guide_files.section_svg(stack, body.lang) if len(stack) in (4,5) and
                        all(p.get("level", {}).get("section") for p in stack) else None)
-            return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang), cad=drawing_reference(p)) for p in stack],
+            return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang), cad=drawing_reference(p),
+                                    stairs=_stair_seed(p)) for p in stack],
                         warnings=result["warnings"], section_svg=section)
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:

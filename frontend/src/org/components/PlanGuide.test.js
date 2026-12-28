@@ -541,3 +541,167 @@ test("P17 separates variant sightlines, minimum window ratio and provisional ass
   expect(find("guide-quality").textContent).toContain("lux");
   expect(find("guide-confirm").checked).toBe(false);
 });
+
+const stairStudy = {
+  token:"a".repeat(64),
+  plan_view:[11,44,177,171],
+  options:["u","l","winder","spiral"].map(kind=>({
+    kind,ok:true,svg:'<svg xmlns="http://www.w3.org/2000/svg"/>',scale:25,
+    width:3150,depth:3150,risers:18,going:275,rise:166.67,pitch:31.2,
+    clearance:2600,blondel:608.34,walk_length:5300,opening:[0,0,3150,3150],
+    notes:["Contrôler la trémie."],
+  })).concat({kind:"straight",ok:false,reasons:["Profondeur insuffisante."]}),
+};
+
+test("stairs compare five shapes, render the selected sheet as an image and bind each consent to one shape",async()=>{
+  await mount();
+  await click("design-mode-stairs");
+  expect(api.post).not.toHaveBeenCalled();
+  response(stairStudy); await click("stairs-review");
+  const body={width:4200,depth:4200,height:3000,flight:1000,going:280,gap:100,slab:180,
+    guard:1000,clearance:2100,elevation:0,risers:null,landing:null,opening_width:null,
+    opening_depth:null,lang:"fr",mode:"balanced",turn:"right"};
+  expect(latest()).toEqual([url+"stairs/review",body,{timeout:90000}]);
+  expect(find("stairs-count").textContent).toContain("4 / 5");
+  expect(find("stairs-skipped").textContent).toContain("Profondeur insuffisante.");
+  expect(find("stairs-option-l").getAttribute("aria-pressed")).toBe("true");
+  expect(find("stairs-option-l").querySelector("svg").getAttribute("viewBox")).toBe("11 44 177 171");
+  expect(find("stairs-option-l").querySelector("image").getAttribute("href")).toBe("blob:local-test");
+  expect(find("stairs-notes").textContent).toContain("Contrôler la trémie.");
+  expect(find("stairs-panel").querySelector("img").src).toBe("blob:local-test");
+  expect(find("stairs-pdf").disabled).toBe(true);
+  await click("stairs-zoom");
+  await click("stairs-confirm");
+  await click("stairs-option-u");
+  expect(find("stairs-zoom").getAttribute("aria-pressed")).toBe("false");
+  expect(find("stairs-confirm").checked).toBe(false);
+  expect(find("stairs-dxf").disabled).toBe(true);
+  await click("stairs-confirm");
+  for (const fmt of ["pdf","dxf"]) {
+    const sheet = new Blob(["sheet"]);
+    response(sheet); await click("stairs-"+fmt);
+    expect(latest()).toEqual([url+"stairs/export/"+fmt,{...body,token:stairStudy.token,confirmed:true,kind:"u"},
+      {responseType:"blob",timeout:90000}]);
+    expect(downloadLocal).toHaveBeenLastCalledWith(sheet,"SMK-ESCALIER-U."+fmt);
+  }
+  await field("stairs-height","3100");
+  expect(find("stairs-confirm")).toBeNull();
+  expect(find("stairs-panel").querySelector("img")).toBeNull();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:local-test");
+});
+
+test("the L example fills a fresh draft, preserving mode but clearing confirmation and previous selection",async()=>{
+  await mount();
+  await click("design-mode-stairs");
+  await field("stairs-mode","standard");
+  await field("stairs-turn","left");
+  await field("stairs-guard","950");
+  await field("stairs-slab","220");
+  await field("stairs-opening_width","4100");
+  await field("stairs-opening_depth","3950");
+  response(stairStudy); await click("stairs-review");
+  await click("stairs-option-u"); await click("stairs-confirm");
+  await click("stairs-example");
+  expect(find("stairs-confirm")).toBeNull();
+  expect(find("stairs-parameters").open).toBe(true);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  response(stairStudy); await click("stairs-review");
+  expect(latest()[1]).toEqual({mode:"standard",turn:"right",lang:"fr",width:3960,depth:3960,
+    height:3150,flight:1500,going:250,risers:18,landing:null,guard:1000,slab:180,
+    gap:100,elevation:0,clearance:2100,opening_width:null,opening_depth:null});
+  expect(find("stairs-option-l").getAttribute("aria-pressed")).toBe("true");
+  expect(find("stairs-confirm").checked).toBe(false);
+});
+
+test("stairs reject unpaired openings and decimals, then update dimensions, turn and mode on recomputation",async()=>{
+  await mount("en");
+  await click("design-mode-stairs");
+  await field("stairs-width","850.3");
+  await click("stairs-review");
+  expect(find("stairs-error").textContent).toContain("Available width");
+  await field("stairs-width","3850");
+  await field("stairs-opening_width","3000");
+  await click("stairs-review");
+  expect(find("stairs-parameters").open).toBe(true);
+  expect(find("stairs-error").textContent).toContain("both opening dimensions");
+  expect(api.post).not.toHaveBeenCalled();
+  await field("stairs-opening_depth","3450");
+  await field("stairs-risers","19");
+  await field("stairs-elevation","-2800");
+  await field("stairs-turn","left");
+  await field("stairs-mode","standard");
+  response(stairStudy); await click("stairs-review");
+  expect(latest()[1]).toMatchObject({width:3850,opening_width:3000,opening_depth:3450,risers:19,
+    elevation:-2800,mode:"standard",lang:"en",turn:"left"});
+  await click("stairs-confirm");
+  await field("stairs-mode","balanced");
+  expect(find("stairs-pdf")).toBeNull();
+  response(stairStudy); await click("stairs-review");
+  expect(find("stairs-confirm").checked).toBe(false);
+});
+
+test("stairs show rejected shapes without a fake sheet and refuse incomplete or duplicate comparisons",async()=>{
+  await mount();
+  await click("design-mode-stairs");
+  response({options:stairStudy.options.map(({kind})=>({kind,ok:false,reasons:["Agrandir la cage."]}))});
+  await click("stairs-review");
+  expect(find("stairs-count").textContent).toContain("0 / 5");
+  expect(find("stairs-skipped").open).toBe(true);
+  expect(find("stairs-confirm")).toBeNull();
+  for(const reply of [
+    {...stairStudy,token:null},
+    {...stairStudy,options:[stairStudy.options[1],...stairStudy.options.slice(1)]},
+    {...stairStudy,options:stairStudy.options.slice(1)},
+  ]) {
+    response(reply);await click("stairs-review");
+    expect(find("stairs-error").textContent).toContain("incomplète");
+    expect(find("stairs-zoom")).toBeNull();
+  }
+});
+
+test("stairs never download an error payload and clear the study when the signature is stale",async()=>{
+  await mount();
+  await click("design-mode-stairs");
+  response(stairStudy); await click("stairs-review");
+  await click("stairs-confirm");
+  response(new Blob(["{}"],{type:"application/json"})); await click("stairs-pdf");
+  expect(find("stairs-error").textContent).toContain("indisponible");
+  api.post.mockRejectedValueOnce({response:{status:409,data:{detail:"Étude périmée."}}});
+  await click("stairs-dxf");
+  expect(find("stairs-error").textContent).toBe("Étude périmée.");
+  expect(find("stairs-confirm")).toBeNull();
+  expect(downloadLocal).not.toHaveBeenCalled();
+});
+
+test("guided stair study copies floor, mode and turn without forwarding the source token or changing the drawing",async()=>{
+  await mount();
+  await field("design-text",text);
+  await field("guide-mode","standard");
+  response(ready); await click("guide-start");
+  await click("guide-confirm");
+  const drawing=preview(floors);
+  const s={up:true,box:[100,200,2200,4200],floor_height_mm:3300,risers:20,flight_width_mm:1000,
+    turn:"left",rail_mm:100,going_mm:280,landing_mm:1380,run_mm:2520};
+  drawing.floors[1].stairs=s;
+  drawing.floors[1].cad={level:{elevation_mm:3200}};
+  drawing.floors[2].stairs={...s,up:false,down:true};
+  response(drawing);await click("guide-draw");
+  await field("guide-floor","2");
+  expect(find("stairs-arrival").textContent).toContain("niveau inférieur");
+  expect(find("stairs-from-plan")).toBeNull();
+  await field("guide-floor","1");
+  await click("stairs-from-plan");
+  expect(find("stairs-example")).toBeNull();
+  expect(find("stairs-panel").textContent).toContain("bande d’approche de 100 mm");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  response(stairStudy); await click("stairs-review");
+  expect(latest()[1]).toMatchObject({mode:"standard",width:2100,depth:4000,height:3300,elevation:3200,
+    risers:20,landing:1380,gap:100,turn:"left",going:280});
+  expect(latest()[1].token).toBeUndefined();
+  expect(find("stairs-option-u").getAttribute("aria-pressed")).toBe("true");
+  await click("stairs-back");
+  expect(find("design-mode-study").getAttribute("aria-pressed")).toBe("true");
+  expect(find("guide-floor").value).toBe("1");
+  expect(find("guide-preview")).toBeTruthy();
+  expect(api.post).toHaveBeenCalledTimes(3);
+});

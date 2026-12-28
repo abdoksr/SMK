@@ -4,6 +4,7 @@ import api from "@/org/lib/api";
 import { Issues } from "./ArchitectureStudy";
 import BuildingView from "./BuildingView";
 import StairSection from "./StairSection";
+import { StairLink } from "./StairStudy";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { approvedReport, downloadLocal } from "./studyFiles";
@@ -97,7 +98,7 @@ function Schedule({floors,fr}) {
   </div>;
 }
 
-export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snapshot,saved}) {
+export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snapshot,saved,openStairs}) {
   const fr = lang==="fr";
   const tr = (a,b)=>fr?a:b;
   const [values,change]=useState({});
@@ -214,6 +215,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
       </div>
       <StudioPlan plan={floor} fr={fr} key={index} prefix="levels-"/>
       {stairs.run_mm>0 && <StairSection key={key||result.token} {...{fr,values}} floors={result.floors} change={next=>{change(next);note(false);}}/>}
+      <StairLink {...{openStairs,fr,floor}} section={values}/>
       {result.scene && <BuildingView scene={result.scene} fr={fr} prefix="levels-"/>}
       <p className="text-xs" data-testid="levels-stair">{tr("Escalier","Staircase")} · {stairs.risers} {tr(
         "hauteurs","risers")} · {tr("hauteur de marche","rise")} {stairs.rise_mm} mm · {tr("giron","going")} {stairs.going_mm} mm · {tr(

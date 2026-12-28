@@ -220,3 +220,32 @@ test("DXF offsets are integral, signed and limited to the editable edges of the 
   expect(cadEdits(cad.cells,{1:{edge:"north",offset:"10"}}).invalid).toContain(1);
   expect(cadEdits(cad.cells,{1:{edge:"east",offset:"-110"}}).changes).toEqual([{number:1,edge:"east",offset_mm:-110}]);
 });
+
+test("manual multistorey plan opens stair study with the saved walking direction and entered section dimensions",async()=>{
+  await mount();
+  await click("design-mode-levels");
+  await click("levels-example-2");
+  api.post.mockResolvedValueOnce({data:report});
+  await click("levels-review");
+  await click("levels-confirm");
+  const source=JSON.parse(JSON.stringify(preview));
+  for (const floor of source.floors) {
+    Object.assign(floor.level.stairs,{up:true,run_mm:2160,landing_mm:1120,box:[0,0,1900,3380],
+      floor_height_mm:3000,rail_mm:100});
+    floor.geometry.stair_route=[[[1500,100],[1500,2900],[450,2900],[450,100]]];
+  }
+  api.post.mockResolvedValueOnce({data:source});
+  await click("levels-preview");
+  await field("stair-target","2020");
+  await field("stair-slab","200");
+  await click("stairs-from-plan");
+  expect(find("stairs-width").value).toBe("1900");
+  expect(find("stairs-turn").value).toBe("left");
+  expect(find("stairs-clearance").value).toBe("2020");
+  expect(find("stairs-slab").value).toBe("200");
+  await field("stairs-slab","165");
+  await click("stairs-back");
+  expect(find("levels-confirm").checked).toBe(true);
+  expect(find("stair-slab").value).toBe("200");
+  expect(api.post).toHaveBeenCalledTimes(2);
+});
