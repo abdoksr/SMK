@@ -17,6 +17,8 @@ class Developed(_Scene):
         s=stack[0]["level"]["stairs"]
         review=coordinate([dict(p,level=dict(p["level"])) for p in stack],lang,
                           [b for p in stack for b in p["level"].get("beams",[])])
+        import section_height
+        section_height.verify(stack)
         high=stack[-1]["elevation_mm"]+stack[-1]["height_mm"]
         x,y,r,t=s["box"]
         span=s["run_mm"]+s["landing_mm"]+s["return_mm"]
@@ -28,7 +30,8 @@ class Developed(_Scene):
         tx((12,285),"SMK   /   STUDIO MADAJI KHAOULA",8,SEA,BOLD,"left")
         tx((12,273),tr("Escalier en L   /   Du rez-de-chaussée à la terrasse",
                        "L stair   /   Ground floor to roof terrace"),22,WINE,TITLE,"left")
-        tx((407,283),"R+"+str(len(stack)-2)+"     /     A3     /     mm",11,WINE,BOLD,"right")
+        prefix = section_height.heading(stack[0], lang)
+        tx((407,283),(prefix+"     /     " if prefix else "")+"R+"+str(len(stack)-2)+"     /     A3     /     mm",11,WINE,BOLD,"right")
         tx((407,275),tr("ÉTUDE PROVISOIRE","PRELIMINARY STUDY"),8,MUTED,BOLD,"right")
         for v in (267,25):
             self.path([(12,v),(408,v)],"CADRE",FAINT,.25)
@@ -51,6 +54,9 @@ class Developed(_Scene):
             self.path([(340,a-5),(407,a-5)],"CADRE",FAINT,.12)
         tx((340,143),tr("Hauteur libre calculée","Calculated clear height"),8,MUTED,REG,"left")
         tx((340,133),self.number(review["clearance_mm"])+" mm",15,WINE,BOLD,"left")
+        if stack[0].get("height_check"):
+            tx((227,26.9),section_height.caption(stack[0],lang),8,WINE,BOLD,"left",limit=178)
+            tx((12,30),section_height.datum(stack[0],lang),8,MUTED,REG,"left",limit=188)
         tx((227,114),tr("03    REPÈRES DE MONTÉE","03    ASCENT LEVELS"),10,SEA,BOLD,"left")
         land=next(step for step in s["steps"] if step["landing"])
         cols=[229,279,320,370]

@@ -370,6 +370,8 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
             )
             if variant is not None:
                 row["variant"] = variant
+            if key=="height" and status=="checked":
+                row["limit_mm"] = format(cap*1000, "f")
             checks.append(row)
 
         values = {
@@ -424,7 +426,7 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
             elif key == "height":
                 h = _section(stack)
                 if h:
-                    actual = Decimal(h) / 1000
+                    actual = Decimal(h+(ctx.get("ground_rise_mm") or 0)) / 1000
             elif key.startswith("court_"):
                 void = _void(stack)
                 if void and all(_coverage(p) for p in stack[void[0] :]):

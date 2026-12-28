@@ -7,6 +7,7 @@ Room areas except explicit requests are measurements of proposals, never an
 inferred user brief. No planning, fire, structure or headroom certification.
 """
 from dataclasses import dataclass
+from itertools import product
 from math import isfinite
 
 from shapely import Polygon, box, union_all
@@ -293,6 +294,9 @@ class Plate(Drawing):
             else:
                 _equip(self, "living" if role == "family" else role, n, l, r, self.a, self.low, False)
 
+    # Subclasses may change reception access without duplicating the stack.
+    reception_plan = draw_day
+
     def landing_shape(self, base, stairs):
         return base
 
@@ -343,7 +347,7 @@ class Plate(Drawing):
                     self.wall(left, self.low, self.hall_end+self.t if self.hall_end<self.right else self.right, self.low+self.t)
                     self.night(hall, schedule, layout)
                 elif residential_day:
-                    draw_day(self, left, hall, layout)
+                    self.reception_plan(left, hall, layout)
                 else:
                     self.day(left, hall, layout, entry)
             self.services(access)
@@ -735,6 +739,14 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                    if (not c or compact_possible) and (not n or niche_possible)]
     if stair_kind == "l":
         refinements = [(c, False) for c in ((True, False) if compact_possible else (False,))]
+    plate_types = (plate_cls,)
+    if stair_kind == "l" and balanced and site.reception == "modern" and site.kitchen == "open":
+        # An explicitly sized salon needs the width solver on the original
+        # rectangular day strip. Never supersede that request for diversity.
+        from residential_edit import target_m2
+        if not target_m2.get():
+            from corner_stair import CourtyardLivingPlate
+            plate_types = (CourtyardLivingPlate, plate_cls)
     for layout in range(3):
         halls = (1000, 1100) if balanced else (1100, 1000)
         # Try the service connection / screened guest route first. Keep the
@@ -745,10 +757,17 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         # If their complete geometry fails, retry the original direct route.
         shop_lobby = site.commercial and site.reception and layout != 0
         routes = (True, False) if alternate or shop_lobby else (False,)
-        for reroute, hall, compact, niche in [(r,h,c,n) for r in routes for c,n in refinements for h in halls]:
+        # Each candidate goes through the very same floor and stack audits.
+        # Keep the original compact and full landings available as fallback.
+        for candidate, reroute, (compact, niche), hall in product(plate_types, routes, refinements, halls):
             result["attempts"] += 1
             try:
-                option, reason = _option(site, layout, hall, lang, compact, niche, plate_cls=plate_cls, alternate_route=reroute)
+                option, reason = _option(site, layout, hall, lang, compact, niche, plate_cls=candidate, alternate_route=reroute)
+                if option and candidate is not plate_cls:
+                    from plan_circulation import links, walkable
+                    ground = option["floors"][0]
+                    if links(ground) != walkable(ground):
+                        raise ValueError("day_route")
             except (ValueError, ArithmeticError, GEOSException) as error:
                 pair = explanations.get(str(error), ("Géométrie non vérifiée.", "Unverified geometry."))
                 option, reason = None, site.text(*pair)

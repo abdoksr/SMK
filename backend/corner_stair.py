@@ -14,7 +14,7 @@ SLAB = 180
 HEADROOM = 2100
 
 
-def select(site):
+def select(site, preference=0):
     """Reserve the arrival, inside passage, service closet and washroom before fitting."""
     width = site.width - 2*site.wall - site.court_width
     depth = site.core_depth
@@ -33,8 +33,10 @@ def select(site):
                 if width-f.width >= FLIGHT+850 and depth >= f.depth
                 and f.width >= 2*FLIGHT+site.partition and f.depth >= 2*FLIGHT+site.partition]
         if fits:
-            fit = min(fits, key=lambda f: (abs(f.first-f.last), f.width))
-            return fit, g
+            # Every split has identical rise, going, landing and total run.
+            # A different split moves both access points on all storeys.
+            fits.sort(key=lambda f: (abs(f.first-f.last), f.width))
+            return fits[min(preference, len(fits)-1)], g
     raise ValueError("l_space")
 
 
@@ -59,8 +61,10 @@ def footprint(s):
 
 
 class QuarterPlate(Plate):
+    flight_preference = 0
+
     def stair(self):
-        fit, g = select(self.site)
+        fit, g = select(self.site, self.flight_preference)
         h = self.site.heights[0]
         n = fit.n
         steps, edge = engine._layout("l", fit, dict(height=h, flight=FLIGHT, going=g))
@@ -169,6 +173,61 @@ class QuarterPlate(Plate):
             s["turn"]="left"
         plan["engine_version"]="P21"
         return plan
+
+
+class CourtyardLivingPlate(QuarterPlate):
+    """Alternative service and reception routes for a modern open day floor."""
+
+    def draw(self, layout, schedule):
+        self.flight_preference = layout
+        return super().draw(layout, schedule)
+
+    def reception_plan(self, left, hall, layout):
+        from dining import Table
+        if layout == 2:
+            # Preserve the screened guest door. A second, independent return
+            # leads straight to the stair without traversing the kitchen.
+            if not self.alternate_route:
+                raise ValueError("day_route")
+            super().reception_plan(left, hall, layout)
+            living = next(i for i, c in self.cells.items() if c["role"] == "living")
+            right = max(x for x, _ in self.cells[living]["polygon"])
+            self.hinged(living, hall, right-1010, self.low, -1, opposite=True)
+            return
+
+        # Put cooking against the entrance partition. The salon now opens
+        # on both the street and the court, keeping the original court door
+        # on the landing. No service shortcut across a requested privacy wall.
+        front, back, right = self.a, self.low, self.right
+        width = min(right-left-3670, round((.34, .39)[layout]*(right-left)))
+        if not self.compact or self.hall_end >= right or width < 1850 or back-front < 4000:
+            raise ValueError("day")
+        split = left+width
+        self.wall(left, back, self.hall_end+self.t, back+self.t)
+        living = self.space("living", self.tr("Séjour", "Living room"),
+                            self.extend_right(box(split, front, right, back)))
+        kitchen = self.space("kitchen", self.tr("Cuisine ouverte", "Open kitchen"),
+                             box(left, front, split, back))
+        if not self.site.privacy:
+            entry = next(i for i, c in self.cells.items() if c["role"] == "entry")
+            self.hinged(kitchen, entry, back-1000, left-self.t, 1, vertical=True)
+        self.hinged(living, hall, split+110, back, -1)
+        if layout == 1:
+            self.hinged(kitchen, hall, split-1020, back, -1, opposite=True)
+        self.frontage(living, split, right, 2100)
+        self.frontage(kitchen, left+600, split, 1150)
+        self.court_daylight(living)
+        self.item(kitchen, "counter", left, front+160, 600, 2150)
+        self.item(kitchen, "fridge", left, front+2360, 600, 600)
+        # Reserve 900 mm behind the sofa to turn towards the court window.
+        self.item(living, "sofa", right-820, back-2800, 810, 1900)
+        table = Table(4, split+1450, front+1400, False)
+        for kind, contour, line in table.pieces():
+            self.objects.append(dict(cell=living, kind=kind, polygon=contour[:-1]))
+            self.g["fixtures"].append(contour)
+            if line:
+                self.g["fixtures"].append(line)
+        self.plan.update(furnishing=True, dining_seats=4)
 
 
 def thresholds(s):

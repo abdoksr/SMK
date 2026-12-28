@@ -77,7 +77,11 @@ def package(stack, lang="fr", *, studio=False):
     names = _names(stack)
     target = BytesIO()
     pages = []
+    import section_height
+    section_height.verify(stack)
     meta = dict(units="mm", origin_xy=[0, 0], drawing="2D", levels=[], status="concept")
+    if stack[0].get("height_check"):
+        meta["height_check"] = {k:v for k,v in stack[0]["height_check"].items() if k!="floor"}
     if studio:
         import studio_sheets, studio_cad
         meta.update(styles=list(studio_sheets.STYLES), dimensioned_at_root=True)

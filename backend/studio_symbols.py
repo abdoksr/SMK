@@ -1,4 +1,4 @@
-"""Plan-view symbols within the confirmed P21 furniture reservations.
+"""Plan-view symbols detailed within their individual measured footprints.
 
 All geometry stays in model millimetres. Only the stroke weights and text sizes
 are paper units (mm and points). The same vector paths serve screen, PDF and CAD.
@@ -119,24 +119,58 @@ class _Symbol:
 
     def sofa(self, sedari):
         w,d=self.w,self.d
-        arm = 0 if sedari else min(128,w*.095)
-        n=max(2,round(w/650)) if sedari else max(2,round((w-2*arm)/570))
+        arm = 0 if sedari else min(193,w*.119)
+        n=max(2,round(w/650)) if sedari else max(2,round((w-2*arm)/700))
         span=(w-2*arm)/n
-        self.box(0,0,w,d,20 if sedari else 86,CLOTH)
-        if not sedari:
-            self.box(0,0,w,d*.192,55)
-            for x in (0,w-arm):
-                self.box(x,d*.192,x+arm,d,48)
+        self.box(0,0,w,d,22 if sedari else 85,"#D6C6B5",INK,.23)
         for i in range(n):
             x=arm+i*span
             if sedari:
-                self.box(x+6,12,x+span-6,.26*d,50)
+                self.box(x+6,12,x+span-6,.26*d,45)
                 self.box(x+6,.26*d+10,x+span-6,d-10,20,WOOD)
-                # A small stitched lozenge on each back cushion.
                 a,b=x+span/2,.136*d
-                self.line([(a-66,b),(a,b+37),(a+66,b),(a,b-37),(a-66,b)])
+                for l,h in ((75,46),(37,23)):
+                    self.line([(a-l,b),(a,b+h),(a+l,b),(a,b-h),(a-l,b)],INK,.13)
+                self.line([(x+22,d-55),(x+span-22,d-55)],FINE,.12)
             else:
-                self.box(x+8,.205*d,x+span-8,d-10,75)
+                self.box(x+7,.24*d,x+span-7,d-20,67,WHITE,FINE)
+                self.box(x+7,.064*d,x+span-7,.3*d,61,LINEN,INK,.16)
+                self.line([(x+82,.124*d),(x+span-82,.124*d)],FINE,.11)
+        if not sedari:
+            for x in (10,w-arm+10):
+                self.box(x,.07*d,x+arm-20,d-15,60,"#CEB9A1",INK,.22)
+                self.line([(x+arm*.24,d*.208),(x+arm*.24,d*.842)],FINE,.11)
+        # A pair of angled throw cushions with a small stitched edge.
+        half=min(124,d*.148,span*.24)
+        for sign in (1,-1):
+            cx,cy=arm+half*1.28,d*.368
+            for k in (1,.81):
+                def point(u,v):
+                    x=cx+k*half*(u*.963+v*.267)
+                    return (x if sign==1 else w-x, cy+k*half*(v*.963-u*.267))
+                corners=[point(a,b) for a,b in ((-1,-1),(1,-1),(1,1),(-1,1),(-1,-1))]
+                self.line(corners,FINE,.118,("#E2D2BC" if sedari else WHITE) if k==1 else None)
+
+    def nightstand(self):
+        w,d=self.w,self.d
+        self.box(0,0,w,d,27,WOOD)
+        self.box(w*.034,d*.72,w*.966,d*.975,12,WHITE,FINE,.13)
+        self.line([(w*.38,d*.845),(w*.62,d*.845)],INK,.21)
+        self.oval(w*.5,d*.367,w*.253)
+        self.oval(w*.5,d*.367,w*.083,fill=CLOTH,color=FINE)
+
+    def coffee(self):
+        w,d=self.w,self.d
+        if d==w:
+            self.oval(w/2,d/2,w/2,fill=WOOD)
+            self.oval(w/2,d/2,w/2-25,fill=CLOTH,color=FINE)
+        else:
+            self.box(0,0,w,d,d*.5,WOOD)
+            self.box(25,25,w-25,d-25,d*.5,CLOTH,FINE,.105)
+        self.oval(.355*w,.47*d,.155*d)
+        self.oval(.355*w,.47*d,.076*d,fill="#D9E3D2")
+        self.box(.556*w,.333*d,.722*w,.635*d,10,WHITE,FINE,.12)
+        self.line([(.588*w,.338*d),(.588*w,.632*d)],FINE,.1)
 
     def bed(self):
         w,d=self.w,self.d
@@ -221,6 +255,16 @@ class _Symbol:
             self.line([(x,.535*d),(.5*w,.535*d)],INK)
 
 
+def enrich(plan):
+    """Place accents only on the floor copy shared by SVG, PDF and DXF."""
+    from studio_accessories import furnish
+
+    def symbol_for(kind, shape, room):
+        return _Symbol(shape.bounds, _back(kind,shape,room,()), None, None, None)
+
+    return furnish(plan, symbol_for)
+
+
 def draw(plan, path, text):
     """Emit measured object details. The caller draws stair guards and rails."""
     floors={c["number"]:Polygon(c["polygon"]) for c in plan["cells"]}
@@ -247,6 +291,11 @@ def draw(plan, path, text):
             pen.sofa(obj.get("style")=="sedari")
         elif kind=="bed":
             pen.bed()
+        elif kind=="nightstand":
+            pen.nightstand()
+        elif kind=="coffee_table" or kind=="table" and any(
+                x["kind"]=="sofa" and x["cell"]==obj["cell"] for x in objects):
+            pen.coffee()
         elif kind in ("dining_chair","chair"):
             pen.seat()
         elif kind in ("storage","wardrobe"):

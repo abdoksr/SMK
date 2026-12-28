@@ -73,6 +73,7 @@ class LinkClause(Input):
 
 
 class Territory(ParcelContext):
+    ground_rise_mm: int | None = Field(default=None, strict=True, ge=0, le=5000)
     zoning: Zoning | None = None
     local_rules: list[ClauseToken] = Field(default_factory=list, max_length=12)
     source_ids: list[Annotated[str, StringConstraints(pattern=r"^(0[1-9]|[12][0-9]|3[0-6])$")]] = Field(
@@ -239,7 +240,8 @@ def evaluate(body, secret, scope):
                                      cipher(secret,scope,"local-rule")) if territory.get("local_rules") else []
     try:
         result, plans = guide.Conversation(body.text, data["answers"], doc, body.lang, body.balanced,
-                                           impact=survey, adjustments=body.adjustments, stair_kind=body.stair_kind).run()
+                                           impact=survey, adjustments=body.adjustments, stair_kind=body.stair_kind,
+                                           ground_rise_mm=territory.get("ground_rise_mm")).run()
     except guide.InvalidReply as error:
         raise HTTPException(422, str(error)) from error
     except (ValueError, ArithmeticError) as error:
@@ -267,8 +269,13 @@ def evaluate(body, secret, scope):
             result.update(choices=[], floors=[], alternatives=0, token=None, ready=False)
             return result, []
     if plans:
+        import section_height
+        try:
+            section_height.bind(result, plans, territory.get("ground_rise_mm"), body.balanced)
+        except ValueError as error:
+            raise HTTPException(422, "Coupe et limite de hauteur à revoir. / Check section and limit.") from error
         views = [[{k: p.get(k) for k in ("cells", "geometry", "openings", "objects", "level", "width",
-                                          "depth", "plot_mm", "parcel", "court_mm", "height_mm", "elevation_mm", "quality")} for p in stack]
+                                          "depth", "plot_mm", "parcel", "court_mm", "height_mm", "elevation_mm", "quality", "height_check")} for p in stack]
                  for stack in plans]
         payload = json.dumps([data, views, result["regulation"], regulation_catalog.REVISION], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
         result["token"] = signature(secret, scope, "review", sha256(payload).digest()).hex()

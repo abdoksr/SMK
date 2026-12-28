@@ -292,6 +292,29 @@ function sheetViews(tr) {
   };
 }
 
+function HeightCheck({value,fr,tr}) {
+  if (!value) return null;
+  const m = n=>(Number(n)/1000).toLocaleString(fr?"fr-FR":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:6})+" m";
+  const known=value.limit_mm!=null;
+  return <div data-testid="guide-height-check" className="rounded-lg border p-3 space-y-1 text-sm" style={border}>
+    <div className="flex flex-wrap gap-x-4 gap-y-1">
+      <strong>{tr("Hauteur avec toiture","Overall height")} · {m(value.total_mm)}</strong>
+      {known ? <>
+        <span>{tr("Plafond","Limit")} · {m(value.limit_mm)}</span>
+        <span className="font-medium">{tr("Marge","Margin")} · {String(value.remaining_mm).replace(".",fr?",":".")} mm</span>
+      </> : <span>{tr("Plafond non vérifié. Ajoutez le cahier ou les cotes confirmées.",
+                       "Limit unverified. Add specifications or confirmed measurements.")}</span>}
+    </div>
+    <div className="text-xs break-words" style={muted}>
+      {value.source && <span>{value.source} · </span>}
+      {value.ground_rise_mm==null ? tr("RDC supposé au niveau du repère.","Ground floor assumed at datum.") :
+        tr("RDC au-dessus du repère","Ground floor above datum")+" +"+value.ground_rise_mm+" mm."}
+      {" "}{tr("Vérifier le relevé et les hauteurs libres. Les cotes sol à sol incluent la dalle.",
+               "Check the survey and headroom. Floor heights include the slab.")}
+    </div>
+  </div>;
+}
+
 function SheetSelector({tr,selected,choose,busy,warning}) {
   const views=sheetViews(tr);
   return <div className="space-y-2">
@@ -777,6 +800,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </button>)}
       </div>}
       {original && <StairComparison {...{original,choice,tr,fr}}/>}
+      <HeightCheck value={choice.height_check} fr={fr} tr={tr}/>
       <GuideMeasures {...{choice,choices,tr,fr}} prior={original ? null : prior}/>
       <Comparison {...{original,choice,choices,fr,tr}}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>

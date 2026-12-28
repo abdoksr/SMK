@@ -98,7 +98,8 @@ def floor_summary(p):
 
 
 class Conversation:
-    def __init__(self, text, answers, document, lang, balanced, impact=None, adjustments=None, stair_kind="u"):
+    def __init__(self, text, answers, document, lang, balanced, impact=None, adjustments=None, stair_kind="u", ground_rise_mm=None):
+        self.ground_rise_mm = ground_rise_mm
         self.stair_kind = stair_kind
         self.text, self.turns, self.doc = text, iter(answers), document
         self.lang, self.balanced = lang, balanced
@@ -455,15 +456,19 @@ class Conversation:
         # Round down to centimetres. Including rooftop volumes is a hypothesis,
         # not a certificate of minimum clear height or construction feasibility.
         retail = round(hsp+.20, 3) if commercial else 0
-        equal = min(3., floor((maximum-top-retail)*100/(upper if commercial else upper+1)+1e-6)/100) if maximum else 3.
+        rise = (self.ground_rise_mm or 0)/1000
+        equal = min(3., floor((maximum-top-retail-rise)*100/(upper if commercial else upper+1)+1e-6)/100) if maximum else 3.
         heights = (retail or equal,) + (equal,) * upper
-        total = round(sum(heights)+top, 3)
+        total = round(sum(heights)+top+rise, 3)
         if equal < 2.4 or maximum and total > maximum:
             self.check("maximum", "blocked")
-            self.block(t("Répartition verticale non résolue avec la terrasse incluse.",
-                         "Height allocation not resolved including the roof."))
+            reason = t("Répartition verticale non résolue avec la terrasse incluse. Vérifiez le repère du RDC.",
+                       "No height allocation including the roof. Check the ground floor datum.")
+            # A stale section consent cannot be applied to an unbuildable section.
+            self.require(next(self.turns, None) is None, reason)
+            self.block(reason)
         self.say(t("Hypothèse de coupe, sol à sol ", "Assumed floor-to-floor heights ")+
-                 " + ".join(f"{h:g}" for h in heights)+f" + {top:g} = {total:g} m"+
+                 (f"{rise:g} + " if rise else "")+" + ".join(f"{h:g}" for h in heights)+f" + {top:g} = {total:g} m"+
                  (f" ≤ {maximum:g} m" if maximum else ""))
         if commercial:
             self.warn(t(f"RDC commercial · HSP {hsp:g} m + dalle supposée de 20 cm. Mezzanine à dimensionner, non dessinée.",

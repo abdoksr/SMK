@@ -955,3 +955,20 @@ test("changing the drawing style cannot substitute a different staircase",async(
   expect(find("guide-confirm").checked).toBe(false);
   expect(find("guide-error").textContent).toContain("diffère");
 });
+
+test("the selected variant shows its own ceiling, margin and datum warning",async()=>{
+  await mount();
+  await field("design-text",text);
+  const heights = [
+    {total_mm:10480,limit_mm:"10500",remaining_mm:"20",source:"Cahier p. 5",ground_rise_mm:null},
+    {total_mm:11800,limit_mm:null,ground_rise_mm:100}
+  ];
+  response({...ready,choices:ready.choices.map((v,i)=>({...v,height_check:heights[i]}))});
+  await click("guide-start");
+  const value=()=>find("guide-height-check").textContent;
+  for (const part of ["10,48 m","10,50 m","20 mm","Cahier p. 5","supposé"]) expect(value()).toContain(part);
+  await click("guide-choice-1");
+  expect(value()).toContain("Plafond non vérifié");
+  expect(value()).not.toContain("20 mm");
+  expect(value()).toContain("+100 mm");
+});

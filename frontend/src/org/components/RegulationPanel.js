@@ -44,6 +44,11 @@ export function territoryPayload(draft) {
     if (!data.measurements) data.measurements = {};
     data.measurements[key] = value;
   }
+  if (draft.groundRise?.trim()) {
+    const raw=draft.groundRise.trim();
+    if (!/^\d{1,4}$/.test(raw) || Number(raw)>5000) return null;
+    data.ground_rise_mm=Number(raw);
+  }
   if (draft.max_coverage_pct?.trim()) {
     const value = metres(draft.max_coverage_pct);
     if (value===null || value>100) return null;
@@ -394,6 +399,16 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
       <ZoningReview {...{draft,tr,endpoint,set}}/>
       <details className="border-t pt-2" style={border}>
         <summary className="cursor-pointer font-medium">{tr("Cotes du plan approuvé","Approved plan dimensions")}</summary>
+        <label className="block my-2 max-w-lg">
+          {tr("Surélévation du sol fini du RDC par rapport au repère de hauteur (mm)",
+              "Finished ground floor above the height datum (mm)")}
+          <input className={input} style={field} type="text" inputMode="numeric" maxLength={5}
+            data-testid="reg-ground-rise" value={draft.groundRise || ""} placeholder={tr("0 supposé","Assumed 0")}
+            onChange={e=>set({groundRise:e.target.value})}/>
+          <span className="block pt-1" style={muted}>{tr(
+            "Avec un cahier, SMK recalcule les hauteurs. Un niveau inférieur au repère demande une étude séparée.",
+            "With specifications, SMK recalculates heights. A lower ground floor needs a separate study.")}</span>
+        </label>
         <div className="my-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {Object.entries(dimensions).map(([key,label])=>{
             const raw = draft.measurements?.[key] || "";

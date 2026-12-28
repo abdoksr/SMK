@@ -45,7 +45,10 @@ def audit(raw, stack):
                 limit = plan["width" if vert else "depth"]*1000
                 require(position < 0 or position > limit, "Interior dimension")
                 exterior += 1
-        require(files==pages and exterior==90, "P21 count")
+        # The low-rise through-living option adds native opening dimensions.
+        # Keep the P21 floor and check the model's full, exact inventory.
+        intended = sum(len(p["dimensions"]) for p in stack)
+        require(files==pages and exterior==intended and exterior>=90, "P21 count")
     return dict(a3=pages, dxf=files, exterior=exterior)
 
 

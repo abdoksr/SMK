@@ -307,6 +307,8 @@ def assess(context, result, plans, doc, survey, lang='fr', *, local_rules=()):
                         ref,i,blocking=above)
         limit, page, unclear = _rule(doc, 'maximum', kind)
         ceiling = _mm(limit)
+        rise = ctx.get("ground_rise_mm") or 0
+        height += rise
         manual = dims.get('max_height')
         source = specs+page if page else ref or local
         title = t('Hauteur totale','Total height')
@@ -322,7 +324,7 @@ def assess(context, result, plans, doc, survey, lang='fr', *, local_rules=()):
             add('height','warning',title,t('Plafond incertain ou contradictoire. Aucun seuil retenu.',
                                            'Conflicting or uncertain height limit. No limit applied.'),source,i,
                 blocking=contrary)
-        elif 'max_height' in supplied and not confirmed:
+        elif 'max_height' in supplied and not confirmed and (not ceiling or height <= ceiling):
             draft = tentative.get('max_height')
             exceeds = draft is not None and height > draft
             msg = m(height)+(' > '+m(draft) if exceeds else '')
@@ -331,10 +333,11 @@ def assess(context, result, plans, doc, survey, lang='fr', *, local_rules=()):
                       ' · Unconfirmed entered limit. Review the source.'),local,i)
         elif ceiling or manual:
             cap = ceiling or manual
-            formula = ' + '.join(m(p['height_mm']) for p in stack)+f' = {m(height)}'
+            formula = ((m(rise)+' + ') if rise else '')+' + '.join(m(p['height_mm']) for p in stack)+f' = {m(height)}'
             add('height','checked' if height <= cap else 'warning', title,
                 formula+(' ≤ ' if height <= cap else ' > ')+m(cap)+t('. Vérifier le niveau de référence.',
                                                                     '. Check the elevation datum.'),source,i,blocking=height>cap)
+            checks[-1].update(limit_mm=_number(cap), measured_mm=height, remaining_mm=_number(cap-height))
         else:
             add('height','missing',title,m(height)+t(' dessinés. Plafond à documenter.',' drawn. Document the height limit.'),source,i)
 

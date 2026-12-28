@@ -159,6 +159,9 @@ def _sheet(doc, plan, lang, style, scale, center):
     # The editable P21 title block occupies (310,16) to (406,72).
     _rectangle(sheet,cad.TABLE,290,76,123,214,TINT)
     note(297,281,"SMK  /  STUDIO MADAJI KHAOULA",2.15,WINE,True)
+    from section_height import heading
+    if plan.get("height_check"):
+        note(406,281,heading(plan,lang),2.15,WINE,True,True,47)
     note(297,269,cad.title(plan,lang),5.4,INK,True)
     caption = (tr("Plan meublé","Furnished plan") if style=="presentation" else
                tr("Plan coté","Dimensioned plan"))

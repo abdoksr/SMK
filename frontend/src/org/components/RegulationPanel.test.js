@@ -241,3 +241,10 @@ test("a page with a cross-reference displays the caveat without allowing automat
   expect(find("caution").textContent).toContain("autre article");
   expect(find("link")).toBeNull();
 });
+
+test("finished-floor offset in mm preserves the difference between unknown and measured zero",()=>{
+  expect(territoryPayload({groundRise:""})).toEqual({});
+  for (const v of ["0","90","5000"])
+    expect(territoryPayload({groundRise:v})).toEqual({territory:{ground_rise_mm:Number(v)}});
+  for (const v of ["-1","80.2","5001","38 mm"]) expect(territoryPayload({groundRise:v})).toBeNull();
+});

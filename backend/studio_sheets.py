@@ -34,42 +34,83 @@ def metres(distance,fr):
     return value.replace(".",",") if fr else value
 
 
-def rails(plan,k):
-    """Colour the interval graph of measured spans on each orientation.
+def _chains(items,span,preferred):
+    """Minimise the deepest stack, then witness distance, on opposing facades.
 
-    Greedy packing on the nearest facade with bounded migration to the other
-    side for nested spans. Keep each native pair of witness points intact.
+    Sweep starts of padded intervals. Equal active end points can share the
+    cheapest history. Each span stays on one side for its entire length.
+    The overall dimension gets a dedicated outer row on the less crowded side.
     """
+    items.sort()
+    concurrent=max((sum(lo<=x<hi for lo,hi,*_ in items) for x,*_ in items),default=0)
+    bound=(concurrent+2)//2
+    choices=[]
+    for outer in (preferred,1-preferred):
+        cap=[bound,bound]
+        cap[outer]-=1
+        states={((),()):(0,())}
+        for a,b,i,ref in items:
+            next_states={}
+            for active,(cost,sides) in states.items():
+                free=[tuple(t for t in row if t>a) for row in active]
+                for side in (0,1):
+                    if len(free[side])>=cap[side]:
+                        continue
+                    ends=list(free)
+                    ends[side]=tuple(sorted((*free[side],b)))
+                    key=tuple(ends)
+                    path=(cost+abs(side*span-ref),sides+(side,))
+                    if key not in next_states or path<next_states[key]:
+                        next_states[key]=path
+            # Bound memory for unusually dense studies. Any partial result
+            # still fits because the total capacity covers peak overlap.
+            states=dict(sorted(next_states.items(),key=lambda pair:pair[1])[:128])
+        cost,sides=min(states.values())
+        choices.append((cost,outer!=preferred,outer,sides))
+    _,_,outer,sides=min(choices)
+    groups=[[],[]]
+    for (a,b,i,ref),side in zip(items,sides,strict=True):
+        row=next((g for g in groups[side] if g[-1][0]<=a),None)
+        if row is None:
+            row=[]
+            groups[side].append(row)
+        row.append((b,i,abs(side*span-ref)))
+    for rows in groups:
+        # Place openings on the facade itself closest to the plan.
+        rows.sort(key=lambda g:sum(it[2] for it in g)/len(g))
+    return groups,outer
+
+
+def rails(plan,k):
+    """Keep every original measurement and move only its dimension line."""
     dims=plan["dimensions"]
     out=[None]*len(dims)
-    offsets=[0]*len(dims)
     for vertical in (0,1):
         span=round(plan["width" if vertical else "depth"]*1000)
-        groups=[[],[]]
-        rows=[(i,d) for i,d in enumerate(dims) if d[0]==vertical]
-        # Put the overall chain last, on an independent outer rail.
-        for i,(_,a,b,_,ref) in sorted(rows,key=lambda pair:(pair[0]<2,pair[1][4],pair[1][1])):
+        items=[]
+        overall=[]
+        for i,(v,a,b,_,ref) in enumerate(dims):
+            if v!=vertical:
+                continue
             if b<=a:
                 raise ValueError("Unordered measurement")
             if i<2:
-                side=1-vertical
-                rank=len(groups[side])
-                groups[side].append([])
+                overall.append(i)
             else:
                 pad=max(0, (10*k-(b-a))/2)
-                options=[]
-                for side in (0,1):
-                    distance=abs(ref-side*span)/span
-                    rank=next((n for n,g in enumerate(groups[side])
-                               if all(a-pad>=hi or b+pad<=lo for lo,hi in g)),len(groups[side]))
-                    options.append((rank+distance*2.6,side,rank))
-                _,side,rank=min(options)
-                if rank==len(groups[side]):
-                    groups[side].append([])
-                groups[side][rank].append((a-pad,b+pad))
-            margin=(7.8+rank*7.15+(1 if i<2 else 0))*k
-            out[i]=(vertical,a,b,span+margin if side else -margin,ref)
-    return out,offsets
+                items.append((a-pad,b+pad,i,ref))
+        groups,outer=_chains(items,span,1-vertical)
+        for i in overall:
+            groups[outer].append([(0,i,0)])
+        for side,rows in enumerate(groups):
+            for rank,row in enumerate(rows):
+                for _,i,_ in row:
+                    _,a,b,_,ref=dims[i]
+                    # Leave the street entrance its own clear band.
+                    inset=12 if not vertical and not side else 6
+                    margin=(inset+rank*6.4+(1 if i<2 else 0))*k
+                    out[i]=(vertical,a,b,span+margin if side else -margin,ref)
+    return out,[0]*len(dims)
 
 
 class Drawing:
@@ -179,8 +220,12 @@ def _floors(d):
             floor_tone(d,"court",poly)
             if d.colour:
                 foliage(d,poly)
-        elif d.colour:
-            d.path(outline,"SOLS",None,.12,"#F7F9F4")
+        else:
+            if d.colour:
+                d.path(outline,"SOLS",None,.12,"#F7F9F4")
+            # A void is not a walkable floor. Its centre label overlays the cross.
+            for j in (0,1):
+                d.path([outline[j],outline[j+2]],"COUR","#93998B",.15)
         d.path(outline+[outline[0]],"COUR","#849173",.2)
         d.rooms.append((dict(name=court["lines"][0][2],role="court",area=poly.area/1e6),poly))
     for o in p["openings"]:
@@ -188,6 +233,10 @@ def _floors(d):
             d.reserved.append(Polygon(o["swing"]))
         if o["kind"]=="door" and o["box"][1]==0 and 0 in (o["a"],o["b"]) and not o.get("vehicle_access"):
             d.street=(o["box"][0]+o["box"][2])/2
+    if d.street is not None:
+        x,k=d.street,d.scale
+        d.path([(x,-.85*k),(x+2*k,-4*k),(x-2*k,-4*k)],"PORTES",None,.1,WINE)
+        d.text((x,-6.4*k),d.tr("ENTRÉE","ENTRY"),7.3,WINE,True)
     if d.colour:
         obstructions=union_all([Polygon(s) for k in ("walls","partitions") for s in p["geometry"][k]])
         # A narrow cast shadow on the inside only. Preserve shafts and holes.
@@ -251,6 +300,34 @@ def _openings(d):
         d.path(points,"PORTES",SOFT if arc else INK,.13 if arc else .19,WHITE if closed else None,arc)
 
 
+def _both_directions(d,s,route,cut):
+    """Intermediate landing. Show each flight from its own point of access."""
+    (x,y),(_,corner),_=route
+    direction=1 if s["turn"]=="right" else -1
+    going=s["going_mm"]
+    top=(s["steps"][cut]["nose"][0][1] if cut is not None else corner)
+    # End the two arrows on their respective sides of the break mark.
+    rise_end=(x,top-.87*going)
+    end_x=s["box"][2 if direction==1 else 0]
+    down_x=end_x-direction*going/2
+    def arrow(start,end,dx,dy):
+        r=going*.28
+        dot=[(start[0]+r*cos(i*pi/8),start[1]+r*sin(i*pi/8)) for i in range(16)]
+        d.path(dot,"ESCALIER",INK,.15,INK)
+        a,b=end[0]-2*r*dx,end[1]-2*r*dy
+        d.path([start,(a,b)],"ESCALIER",INK,.24)
+        d.path([end,(a-dy*r,b+dx*r),(a+dy*r,b-dx*r)],"ESCALIER",INK,.15,INK)
+    arrow((x,y),rise_end,0,1)
+    arrow((down_x,corner),(x,corner),-direction,0)
+    # Tread numbers are on the outside of the L. Label the inside of the turn.
+    label=d.tr("DESCENTE","DOWN")
+    mid=(down_x+x)/2
+    k=min(d.scale,55)
+    w=(stringWidth(label,BOLD,6.7)/mm+1.4)*k
+    d.path(rectangle(mid-w/2,corner-220-1.65*k,w,3.3*k),"ETIQUETTES",None,.1,WHITE)
+    d.text((mid,corner-220),label,6.7*k/d.scale,WINE,True)
+
+
 def _stairs(d):
     p=d.plan
     s=(p.get("level") or {}).get("stairs")
@@ -275,9 +352,12 @@ def _stairs(d):
             d.path(pts,"ESCALIER",INK,.165,None,cut is not None and i>cut)
     for pts in g["stair_rails"]:
         d.path(pts,"ESCALIER",INK,.3)
-    for pts in g["stair_route"]:
-        closed=pts[0]==pts[-1]
-        d.path(pts,"ESCALIER",INK,.23,INK if closed else None)
+    if quarter and s["up"] and s["down"]:
+        _both_directions(d,s,g["stair_route"][0],cut)
+    else:
+        for pts in g["stair_route"]:
+            closed=pts[0]==pts[-1]
+            d.path(pts,"ESCALIER",INK,.23,INK if closed else None)
     if cut is not None:
         d.path(zig,"COUPE-ESCALIER",INK,.34)
     for (x,y),n in cad.step_labels(p):
@@ -363,6 +443,8 @@ def view_box(d):
 def view_bounds(d,indices):
     xs=[0,d.w/d.scale]
     ys=[0,d.h/d.scale]
+    if d.street is not None:
+        ys.append(-9)
     for i,(vertical,_,_,axis,_) in enumerate(d.dims):
         if i in indices:
             (xs if vertical else ys).append(axis/d.scale)
@@ -391,7 +473,7 @@ def _framing(d):
                 v,a,b,_,ref=d.dims[i]
                 extent=d.w if v else d.h
                 high=(not v) if i<2 else ref>extent/2
-                margin=(16 if i<2 else 8)*k
+                margin=(16 if i<2 else 12 if not v and not high else 8)*k
                 d.dims[i]=(v,a,b,extent+margin if high else -margin,ref)
         if r-x<=226 and t-y<=260:
             d.ox=126-(x+r)/2
@@ -421,6 +503,7 @@ def scene(plan,lang="fr",style="presentation"):
             weight=min(weight,.13)
             fill=WHITE if fill else None
         d.path(points,layer,color,weight,fill,dashed)
+    d.plan = studio_symbols.enrich(d.plan)
     studio_symbols.draw(d.plan,draw_symbol,d.text)
     _stairs(d)
     _labels(d)
@@ -453,7 +536,10 @@ def _dimensions(d,out):
             return d.ox+x/k,d.oy+y/k
         start,end=pt(a,axis),pt(b,axis)
         for x in [a,b]:
-            _line(out,[pt(x,span+side*1.2*k),pt(x,axis+side*1.65*k)],"#A59D91",.115)
+            # At small paper scales a witness could run through the entry label.
+            entry=(not v and side<0 and d.street is not None and abs(x-d.street)<7*k)
+            gap=8.5 if entry else 1.2
+            _line(out,[pt(x,span+side*gap*k),pt(x,axis+side*1.65*k)],"#A59D91",.115)
         data.append((start,end,v,metres(b-a,d.fr),i))
     for a,b,v,value,i in data:
         color=INK if i<2 else "#564F48"
@@ -514,7 +600,11 @@ def _panel(d,out):
            "R+3":tr("Troisième étage","Third floor")}.get(level,level)
     idx=(p.get("level") or {}).get("index",0)
     tx(x,275,"SMK  /  STUDIO MADAJI KHAOULA",9.1,BOLD,WINE)
-    tx(r,275,("A" if d.colour else "T")+f"  ·  {idx+1:02d}",9,BOLD,WINE,"right")
+    from section_height import heading as sheet_heading
+    plate_code=tr("Meublé","Furnished") if d.colour else tr("Coté","Dimensioned")
+    if p.get("height_check"):
+        plate_code=sheet_heading(p,d.lang)+"  /  "+plate_code
+    tx(r,275,plate_code+f"  ·  {idx+1:02d}",8.7,BOLD,WINE,"right",75)
     tx(x,261,title,25.3)
     subtitle=tr("Plan meublé","Furnished plan") if d.colour else tr("Plan coté","Dimensioned plan")
     tx(x,250,subtitle+f"   ·   A3   /   1:{k}   ·   "+tr("Cotes en mètres","Dimensions in metres"),9.5,REG,SOFT)
@@ -579,8 +669,13 @@ def _panel(d,out):
     else:
         lines.append(tr("Portes en passage libre, fenêtres en baie brute. Impression à 100 %.",
                         "Door clearances and gross window openings. Print at 100%."))
+    if p.get("height_check"):
+        import section_height
+        lines.insert(0,section_height.caption(p,d.lang))
+        lines.insert(1,section_height.datum(p,d.lang))
     for i,note in enumerate(lines):
-        tx(x,43-5.5*i,note,8.35,limit=137)
+        emphasis = i==0 and p.get("height_check")
+        tx(x,44.5-4.85*i,note,8.5 if emphasis else 8.15,BOLD if emphasis else REG,WINE if emphasis else INK,limit=137)
     unit=1 if k<=75 else max(2,round(k/50))
     step=1000*unit/k
     for i in range(4):
@@ -600,15 +695,9 @@ def _render(d,out):
         for at,txt,sz,ink,bold in items:
             out.label(*place(at),txt,sz,BOLD if bold else REG,ink,"center",vertical)
     _dimensions(d,out)
-    if d.street is not None:
-        a=d.ox+d.street/k
-        arrow_y = d.oy-1.2 if d.colour else 18
-        out.path([(a-2.25,arrow_y-3.4),(a+2.25,arrow_y-3.4),(a,arrow_y)],None,fill=WINE)
-        out.label(a,10,d.tr("ENTRÉE","ENTRY"),7.6,BOLD,WINE,"center",False)
     direction=d.plan["_guide"].get("street")
     if direction:
-        street_x=126 if d.street is None or abs(a-126)>46 else 184
-        out.label(street_x,10,direction,8.2,BOLD,SOFT,"center",False)
+        out.label(126,10,direction,8.2,BOLD,SOFT,"center",False)
     _panel(d,out)
 
 

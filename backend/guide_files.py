@@ -19,6 +19,9 @@ def _model(plan, lang):
     fr = lang == "fr"
     notes = ["Étude provisoire. Vérifier le plan d’impact." if fr
              else "Provisional study. Check the approved site layout."]
+    if plan.get("height_check"):
+        import section_height
+        notes.extend([section_height.caption(plan,lang),section_height.datum(plan,lang)])
     guide = {"notes": notes}
     if plan.get("level", {}).get("section"):
         section = plan["level"]["section"]
