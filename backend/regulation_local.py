@@ -1,0 +1,295 @@
+"""Explicit local clauses from the architect's own PDF. No legal defaults.
+
+Read -> candidate on native text -> scoped attestation -> remeasure every
+variant. Neither the catalogue nor an OCR result can supply a numeric limit.
+"""
+
+from decimal import Decimal, InvalidOperation
+import json
+import re
+from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
+from guide_rules import norm
+import regulation_catalog
+
+PLOT = ("city", "zone", "phase", "lot", "usage", "reference", "note")
+# Exact, narrow vocabulary. Keep mixed definitions outside the numeric workflow.
+LABELS = {
+    "height": ("Hauteur totale maximale", "Maximum total height"),
+    "coverage": ("Emprise maximale du RDC", "Maximum ground coverage"),
+    "court_area": ("Surface minimale de cour", "Minimum courtyard area"),
+    "court_span": ("Petit côté minimal de cour", "Minimum short side of courtyard"),
+    "front_setback": ("Recul minimal sur rue", "Minimum street setback"),
+    "back_setback": ("Recul minimal au fond", "Minimum rear setback"),
+    "left_setback": ("Recul minimal à gauche", "Minimum left setback"),
+    "right_setback": ("Recul minimal à droite", "Minimum right setback"),
+}
+RULES = {
+    ("height", "maximum", "m"): ["height"],
+    ("coverage", "maximum", "%"): ["coverage"],
+    ("court", "minimum", "m²"): ["court_area"],
+    ("court", "minimum", "m"): ["court_span"],
+    ("setback", "minimum", "m"): [k for k in LABELS if k.endswith("_setback")],
+}
+UNITS = {
+    "m2": "m²",
+    "mètre": "m",
+    "mètres": "m",
+    "م": "m",
+    "متر": "m",
+    "أمتار": "m",
+    "م²": "m²",
+    "م2": "m²",
+    "م٢": "m²",
+    "متر مربع": "m²",
+    "أمتار مربعة": "m²",
+    "mètres carrés": "m²",
+    "mètre carré": "m²",
+    "٪": "%",
+}
+DECIMAL = re.compile(r"\d{1,5}(?:[.,٫]\d{1,3})?")
+
+
+def _pack(key, payload):
+    raw = json.dumps(
+        dict(payload, version=regulation_catalog.REVISION), ensure_ascii=False, separators=(",", ":")
+    ).encode()
+    return key.encrypt(raw).decode()
+
+
+def _open(key, receipt):
+    try:
+        record = json.loads(key.decrypt(receipt.encode()))
+        if record["version"] != regulation_catalog.REVISION:
+            raise ValueError
+        return record
+    except (ValueError, InvalidToken, KeyError) as exc:
+        raise HTTPException(
+            422, "Justificatif périmé ou étranger au projet. Relisez le PDF. / Reopen this project's PDF."
+        ) from exc
+
+
+def _scope_labels(text):
+    # Only explicit labelled lines count. A multi-zone page is for manual review.
+    found = {}
+    for raw in text.splitlines():
+        m = re.fullmatch(
+            r"\s*(commune|zone|tranche|lot|جماعة|المنطقة|الشطر|القطعة)\s*(?:[:：]| de | d[’\x27])\s*(.{1,80}?)\s*",
+            raw,
+            re.I,
+        )
+        if m:
+            key = {
+                "commune": "city",
+                "tranche": "phase",
+                "جماعة": "city",
+                "المنطقة": "zone",
+                "الشطر": "phase",
+                "القطعة": "lot",
+            }.get(m[1].lower(), m[1].lower())
+            found.setdefault(key, set()).add(norm(m[2]))
+    return {k: sorted(values) for k, values in found.items()}
+
+
+def decorate(batch, key):
+    if batch["matches"]:
+        return batch
+    for page in batch["pages"]:
+        if page["source"] != "text":
+            continue
+        scope = _scope_labels(page["text"])
+        for hint in page["prescriptions"]:
+            if hint["warnings"] or not hint["nearby_article"] or hint["source"] != "text":
+                continue
+            unit = UNITS.get(hint["unit"].casefold(), hint["unit"].casefold())
+            keys = RULES.get((hint["field"], hint.get("qualifier"), unit))
+            if not keys:
+                continue
+            if hint["field"] == "setback":
+                directions = {"sur rue": "front", "au fond": "back", "à gauche": "left", "à droite": "right"}
+                specified = [
+                    side + "_setback"
+                    for label, side in directions.items()
+                    if label in hint["excerpt"].casefold()
+                ]
+                if len(specified) > 1:
+                    continue
+                keys = specified or keys
+            # A width or a depth is not necessarily the shortest dimension.
+            if "court_span" in keys and not re.search(
+                r"petit c[oô]t[ée]|dimension minimale|plus petite dimension", hint["excerpt"], re.I
+            ):
+                continue
+            try:
+                value = Decimal(hint["value"].replace(",", ".").replace("٫", "."))
+            except (InvalidOperation, AttributeError):
+                continue
+            if not value.is_finite() or not 0 < value <= (100 if unit == "%" else 99999):
+                continue
+            if not DECIMAL.fullmatch(format(value, "f")):
+                continue
+            proposal = dict(
+                targets=keys,
+                fingerprint=batch["fingerprint"],
+                page=page["page"],
+                line=hint["line"],
+                article=hint["nearby_article"],
+                excerpt=hint["excerpt"],
+                scope=scope,
+                value=str(value),
+                unit=unit,
+            )
+            hint["local"] = dict(targets=keys, unit=unit, proof=_pack(key, proposal))
+    return batch
+
+
+def bind(form, read_key, approval_key):
+    item = _open(read_key, form.proof)
+    if (
+        not form.checked
+        or form.target not in item["targets"]
+        or not re.search(r"\b(?:19|20)\d{2}\b", form.edition)
+    ):
+        raise HTTPException(
+            422, "Vérifiez la définition et l’année de l’édition. / Verify definition and edition year."
+        )
+    plot = {k: getattr(form.plot, k) for k in PLOT}
+    if not all(plot.values()) or any(v != [norm(plot[k])] for k, v in item["scope"].items()):
+        raise HTTPException(
+            422,
+            "Parcelle incomplète, différente ou ambiguë sur la page. / Incomplete, conflicting or ambiguous parcel.",
+        )
+    if not DECIMAL.fullmatch(form.readback) or Decimal(
+        form.readback.replace(",", ".").replace("٫", ".")
+    ) != Decimal(item["value"]):
+        raise HTTPException(
+            422, "La valeur relue diffère de l’extrait. Vérifiez l’unité. / Check value and unit."
+        )
+    record = dict(item, plot=plot, edition=form.edition, target=form.target)
+    return dict(record, receipt=_pack(approval_key, record))
+
+
+def resolve(receipts, territory, approval_key):
+    records = []
+    for token in receipts:
+        item = _open(approval_key, token)
+        if any(territory.get(k) != v for k, v in item["plot"].items()):
+            raise HTTPException(
+                422,
+                "Parcelle modifiée. Retirez les règles liées et relisez leur source. / Parcel changed. Review linked rules.",
+            )
+        records.append(item)
+    return records
+
+
+def compare(records, checks, ctx, plans, doc, paused, lang):
+    """No mixing declared thresholds with signed evidence, no partial success on missing geometry."""
+    from regulation_checks import _coverage, _section, _void, _rule, _number
+
+    def t(fr, en):
+        return fr if lang == "fr" else en
+
+    def fmt(v):
+        return _number(v).replace(".", ",") if lang == "fr" else _number(v)
+
+    for item in records:
+        key = item["target"]
+        cap = Decimal(item["value"])
+        unit = item["unit"]
+        title = t(*LABELS[key])
+        source = (
+            f"{item['edition']} · {item['article']} · p. {item['page']} · l. {item['line']}"
+            f" · PDF {item['fingerprint'][:16]}"
+        )
+        provenance = {
+            k: item[k]
+            for k in ("fingerprint", "article", "page", "line", "excerpt", "value", "unit", "edition", "plot")
+        }
+
+        def add(status, detail, variant=None, blocking=False):
+            row = dict(
+                code="local_" + key,
+                label=title,
+                source=source,
+                status=status,
+                detail=detail,
+                blocking=blocking,
+                evidence=provenance,
+            )
+            if variant is not None:
+                row["variant"] = variant
+            checks.append(row)
+
+        values = {Decimal(r["value"]) for r in records if r["target"] == key}
+        unclear = False
+        if key == "height":
+            limit, _, unclear = _rule(doc, "maximum", ctx["usage"])
+            if limit is not None:
+                values.add(Decimal(str(limit)))
+        manual = (
+            ctx.get("max_coverage_pct")
+            if key == "coverage"
+            else ctx.get("measurements", {}).get("max_height" if key == "height" else key)
+        )
+        if ctx.get("confirmed") and manual is not None:
+            values.add(Decimal(str(manual)))
+        if len(values) > 1:
+            add(
+                "warning",
+                t("Seuils contradictoires. Relire les pièces.", "Conflicting thresholds. Review sources.")
+                + " · "
+                + " / ".join(fmt(n) for n in sorted(values))
+                + " "
+                + unit,
+                blocking=True,
+            )
+            continue
+        if paused or any(c["code"] == "usage" and c["blocking"] for c in checks):
+            add(
+                "warning",
+                t(
+                    "Comparaison suspendue. Vérifiez le lot et le périmètre.",
+                    "Check parcel and scope before comparison.",
+                ),
+                blocking=True,
+            )
+            continue
+        if not plans:
+            add("missing", t("En attente des tracés.", "Awaiting plans."))
+        for i, stack in enumerate(plans):
+            actual = None
+            denominator = Decimal(1)
+            if key == "height":
+                h = _section(stack)
+                if h:
+                    actual = Decimal(h) / 1000
+            elif key.startswith("court_"):
+                void = _void(stack)
+                if void and all(_coverage(p) for p in stack[void[0] :]):
+                    _, w, d, _ = void
+                    actual = Decimal(w * d) / 1000000 if key == "court_area" else Decimal(min(w, d)) / 1000
+            elif stack:
+                geom = _coverage(stack[0])
+                if geom and key == "coverage":
+                    actual, denominator = geom["built"] * 100, geom["plot"]
+                elif geom and not stack[0].get("parcel"):
+                    actual = geom[key] / 1000
+            if actual is None or denominator <= 0:
+                add(
+                    "warning",
+                    t("Mesure indisponible pour cette géométrie.", "Cannot measure this geometry."),
+                    i,
+                    True,
+                )
+                continue
+            upwards = key not in ("height", "coverage")
+            fail = actual < cap * denominator if upwards else actual > cap * denominator
+            sign = ("<" if fail else "≥") if upwards else (">" if fail else "≤")
+            rounded = (actual / denominator).quantize(Decimal("0.000001"))
+            label = ("≈ " if rounded * denominator != actual else "") + fmt(rounded)
+            msg = f"{label} {unit} {sign} {fmt(cap)} {unit}"
+            if unclear:
+                msg += t(
+                    " · Le cahier présente une autre lecture à vérifier.", " · Check ambiguous specification."
+                )
+            add("warning" if fail or unclear else "checked", msg, i, fail)

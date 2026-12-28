@@ -5,7 +5,9 @@ import { useAuth } from "@/org/context/AuthContext";
 import { LangProvider } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import ArchicadBridge, { validReport } from "./ArchicadBridge";
-import { checkDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
+import ArchicadTest from "./ArchicadTest";
+import { compareCounts } from "./ArchicadQuantities";
+import { checkDrawing, inspectDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
 
 jest.mock("@/org/context/AuthContext", () => ({ useAuth: jest.fn() }));
 jest.mock("@/org/lib/api", () => ({
@@ -213,4 +215,110 @@ test("a returned DXF may start at a different corner or reverse winding without 
   expect(checkDrawing(flipped.replace("7000","7001"),drawn,true)).toBe("mismatch");
   expect(checkDrawing(flipped.replace("70\n4","70\n6"),drawn,true)).toBe("units");
   expect(checkDrawing(flipped.replace("LWPOLYLINE","LWPOLYLINE\n38\n20"),drawn,true)).toBe("invalid");
+});
+
+const door=[[1000,200],[1000,1000],[1800,200]];
+const windowLine=[[500,50],[2400,50]];
+const enhanced={
+  ...drawn, cells:[{name:"Séjour",polygon:surface}],
+  geometry:{...drawn.geometry,doors:[door], windows:[windowLine], limits:[], court:[]},
+};
+function richDrawing(fn=([x,y])=>[x,y]) {
+  const line=windowLine.map(fn);
+  return [0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    ...entity("SMK-MURS",wall.map(fn)),...entity("SMK-CLOISONS",partition.map(fn)),...entity("SMK-SURFACES",surface.map(fn)),
+    0,"LWPOLYLINE",8,"SMK-PORTES",70,0,90,door.length,...door.map(fn).flatMap(([x,y])=>[10,x,20,y]),
+    0,"LINE",8,"SMK-FENETRES",10,line[0][0],20,line[0][1],11,line[1][0],21,line[1][1],
+    0,"ENDSEC",0,"EOF"].join("\n");
+}
+
+test("opening geometry is checked even when the wall mask is unchanged",()=>{
+  const raw=richDrawing();
+  expect(inspectDrawing(raw,enhanced).status).toBe("ok");
+  for (const [find,replace] of [["1800","1802"],["2400","2350"],["SMK-FENETRES","REMOVED"],
+    ["SMK-PORTES","OTHER"],["SMK-PORTES\n70\n0","SMK-PORTES\n70\n1"]]) {
+    const text=raw.replace(find,replace);
+    expect(checkDrawing(text,enhanced)).not.toBe("ok");
+    expect(checkDrawing(text,enhanced,true)).not.toBe("ok");
+  }
+  expect(checkDrawing(raw.replace("SMK-FENETRES","SMK-FENETRES\n31\n200"),enhanced,true)).toBe("invalid");
+  expect(checkDrawing(raw.replace("SMK-PORTES","SMK-PORTES\n42\n1"),enhanced,true)).toBe("invalid");
+});
+
+test("recognise frame changes only when the same rigid transform explains every layer",()=>{
+  for (const [fn,degrees] of [ [([x,y])=>[x+20,y+10],0], [([x,y])=>[-y+20,x+10],90],
+    [([x,y])=>[-x+20,-y+10],180], [([x,y])=>[y+20,-x+10],270] ]) {
+    const report=inspectDrawing(richDrawing(fn),enhanced,true);
+    expect(report.motion).toEqual({degrees,dx:20,dy:10});
+    expect(report.status).toBe("mismatch");
+  }
+  const mirror=inspectDrawing(richDrawing(([x,y])=>[7000-x,y]),enhanced,true);
+  expect(mirror.motion).toBeNull();
+  expect(mirror.status).toBe("mismatch");
+  expect(inspectDrawing(richDrawing(([x,y])=>[x+20,y+10]).replace("2420","2421"),enhanced,true).motion).toBeNull();
+});
+
+test("room displacement still identifies the missing reference by name when areas agree",()=>{
+  const moved=surface.map(([x,y])=>[x+2,y]);
+  const report=inspectDrawing(richDrawing().replace(entity("SMK-SURFACES",surface).join("\n"),
+    entity("SMK-SURFACES",moved).join("\n")),enhanced,true);
+  const row=report.rows.find(r=>r.key==="surfaces");
+  expect(row.area).toBeCloseTo(row.returnedArea);
+  expect(row.ok).toBe(false);
+  expect(row.missing).toEqual(["Séjour"]);
+});
+
+const floors=["RDC","R+1"].map((label,i)=>({label,cad:{...enhanced,id:"floor"+i,
+  quantities:{Door:2,Window:1,Zone:1,area_m2:10.58}}}));
+test("compare building quantities with measured native zones only when complete",()=>{
+  const complete={...report,measured_zones:2,area_m2:21.16};
+  expect(compareCounts(floors,complete).map(r=>r.delta)).toEqual([-3,1,0,0]);
+  expect(compareCounts(floors,report)[3].delta).toBeNull();
+  expect(compareCounts(floors,{...complete,counts:{...report.counts,Zone:3}})[3].delta).toBeNull();
+  expect(compareCounts([{},...floors],complete)).toBeNull();
+  expect(compareCounts(floors,{...complete,project:"private"})).toBeNull();
+});
+
+test("local BIM review needs explicit scope and resets after changing options",async()=>{
+  const show=async (role,options)=>{
+    useAuth.mockReturnValue({user:{role}});
+    await act(async()=>root.render(<ArchicadTest plan={options[0].cad} floors={options} fr/>));
+  };
+  await show("collaborator",floors);
+  expect(find("native")).toBeNull();
+  await show("direction",floors);
+  await act(async()=>{
+    const picker=find("native-file");
+    Object.defineProperty(picker,"files",{value:[{name:"local.json",size:620,text:async()=>JSON.stringify(report)}]});
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  expect(find("native-counts")).toBeNull();
+  await act(async()=>find("native-scope").click());
+  expect(find("native-counts")).toBeTruthy();
+  expect(find("partial")).toBeTruthy();
+  await show("direction",floors.slice(1));
+  expect(find("native-counts")).toBeNull();
+  expect(find("native-scope")).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.get).not.toHaveBeenCalled();
+});
+
+test("a wrong return prevents a receipt and the recheck cannot inherit confirmations",async()=>{
+  useAuth.mockReturnValue({user:{role:"direction"}});
+  await act(async()=>root.render(<ArchicadTest plan={enhanced} fr/>));
+  await selectDrawing(richDrawing());
+  await input("width","7000"); await input("depth","5000"); await input("version","28");
+  const review=async()=>{for (const k of ["layers","openings","annotations"]) await act(async()=>find("review-"+k).click());};
+  const inspect=async text=>act(async()=>{
+    const picker=find("return");
+    Object.defineProperty(picker,"files",{configurable:true,value:[{name:"test.dxf",size:text.length,text:async()=>text}]});
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await inspect(richDrawing().replace("1800","1802"));
+  await review();
+  expect(find("receipt").disabled).toBe(true);
+  await inspect(richDrawing());
+  expect(find("receipt").disabled).toBe(true);
+  await review();
+  expect(find("receipt").disabled).toBe(false);
 });

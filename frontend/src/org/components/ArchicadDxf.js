@@ -1,84 +1,171 @@
-// Deliberately narrow reader for the untouched, text-based SMK DXF. Compare
-// model-space geometry locally. This is independent of the ezdxf export audit
-// and cannot tell whether a CAD application successfully imported the file.
-const contours = {
-  "SMK-MURS": "walls", "SMK-CLOISONS": "partitions", "SMK-SURFACES": "surfaces",
+// Narrow model-space reader. A returned file is compared in memory only.
+// No DXF entity is executed, rendered, attached or used to change a plan.
+const layers = {
+  "SMK-MURS":"walls", "SMK-CLOISONS":"partitions", "SMK-SURFACES":"surfaces",
+  "SMK-PORTES":"doors", "SMK-FENETRES":"windows", "SMK-LIMITES":"limits", "SMK-COUR":"court",
 };
-
+const closedLayers = new Set(["walls","partitions","surfaces","court"]);
+const own = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
 const numeric = value => {
   if (value === undefined || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return NaN;
   return Number(value);
 };
+const same = ([x,y],[u,v]) => x===u && y===v;
+const validPoint = p => p.every(n => Number.isFinite(n) && Math.abs(n)<1e9);
 
-// Some CAD writers change entity order, winding and the start vertex. Keep
-// the original export check strict and normalise only explicit return files.
-function boundaryKey(path) {
-  const points=path.map(([x,y])=>Math.round(x*1000)+","+Math.round(y*1000));
-  if(points[0]===points[points.length-1]) points.pop();
-  if(points.length<3 || new Set(points).size!==points.length) return null;
-  const start=points.reduce((best,x,i)=>x<points[best]?i:best,0);
-  const sequence=points.slice(start).concat(points.slice(0,start));
-  const reversed=[sequence[0],...sequence.slice(1).reverse()];
-  return [sequence.join(";"),reversed.join(";")].sort()[0];
+// Match studio_dxf._path's closing convention, including door jambs.
+function stroke(points, closed) {
+  const repeated = points.length>1 && same(points[0],points[points.length-1]);
+  return {closed:closed || repeated, points:repeated ? points.slice(0,-1) : points};
 }
 
-export function checkDrawing(text, plan, roundTrip=false) {
-  if (!text || text.length > 2000000 || text.includes("\0")) return "invalid";
-  const lines = text.replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/, 120001);
-  if (lines.length % 2 || lines.length > 120000) return "invalid";
-  const geometry = { walls:[], partitions:[], surfaces:[] };
-  let units = 0, section = "", entity = null, complete = false;
+function read(text, roundTrip, keys) {
+  const invalid = {status:"invalid"}, units = {status:"units"};
+  if (!text || text.length>2000000 || text.includes("\0")) return invalid;
+  const lines = text.replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/,120001);
+  if (lines.length%2 || lines.length>120000) return invalid;
+  const geometry = Object.fromEntries(keys.map(k=>[k,[]]));
+  let mm=false, section="", entity=null, complete=false, count=0;
   function collect() {
     if (!entity || entity.paper) return true;
-    const key = Object.prototype.hasOwnProperty.call(contours, entity.layer) && contours[entity.layer];
-    if (!key) return true;
-    if (entity.type !== "LWPOLYLINE" || !entity.closed || entity.curved ||
-        entity.x.length < 3 || entity.x.length !== entity.y.length || entity.x.length !== entity.count) return false;
-    const points = entity.x.map((x,i) => [x, entity.y[i]]);
-    if (points.some(p => !p.every(Number.isFinite))) return false;
-    geometry[key].push(points);
+    const {type,layer,x,y,closed,curved,end} = entity;
+    if (!own(layers,layer) || !own(geometry,layers[layer])) return true;
+    const key=layers[layer];
+    if (key==="court" && type==="TEXT") return true;
+    if (++count>5000 || curved || x.length!==y.length) return false;
+    let points;
+    if (type==="LINE" && x.length===1 && end.length===2 && !closed) {
+      points=[[x[0],y[0]],end];
+    } else if (type==="LWPOLYLINE" && x.length===entity.count && !end.length) {
+      points=x.map((a,i)=>[a,y[i]]);
+    } else return false;
+    if (points.length<(closed?3:2) || !points.every(validPoint) ||
+        (closedLayers.has(key) && !closed)) return false;
+    // Keep the actual closure flag. An open surface must never pass, even
+    // when its final vertex happens to coincide with its starting vertex.
+    geometry[key].push(roundTrip && closed ? stroke(points,true) : {closed,points});
     return true;
   }
-  for (let i = 0; i < lines.length; i += 2) {
-    const code = numeric(lines[i].trim()), value = lines[i+1].trim();
-    if (!Number.isInteger(code) || complete) return "invalid";
-    if (code === 0) {
-      if (!collect()) return "invalid";
-      entity = null;
-      if (value === "SECTION") {
-        if (section || lines[i+2]?.trim() !== "2") return "invalid";
-        section = lines[i+3]?.trim();
-        i += 2;
-      } else if (value === "ENDSEC") section = "";
-      else if (value === "EOF" && !section) complete = true;
-      else if (section === "ENTITIES") entity = { type:value, x:[], y:[] };
-    } else if (section === "HEADER" && code === 9 && value === "$INSUNITS") {
-      if (units || lines[i+2]?.trim() !== "70" || lines[i+3]?.trim() !== "4") return "units";
-      units++;
+  for (let i=0;i<lines.length;i+=2) {
+    const code=numeric(lines[i].trim()), value=lines[i+1].trim();
+    if (!Number.isInteger(code) || complete) return invalid;
+    if (code===0) {
+      if (!collect()) return invalid;
+      entity=null;
+      if (value==="SECTION") {
+        if (section || lines[i+2]?.trim()!=="2") return invalid;
+        section=lines[i+3]?.trim(); i+=2;
+      } else if (value==="ENDSEC") section="";
+      else if (value==="EOF" && !section) complete=true;
+      else if (section==="ENTITIES") entity={type:value,x:[],y:[],end:[],closed:false};
+    } else if (section==="HEADER" && code===9 && value==="$INSUNITS") {
+      if (mm || lines[i+2]?.trim()!=="70" || lines[i+3]?.trim()!=="4") return units;
+      mm=true;
     } else if (entity) {
-      if (code === 8) entity.layer = value;
-      if (code === 67) entity.paper = value === "1";
-      if (code === 70) entity.closed = value === "1" || (roundTrip && value === "129");
-      if (roundTrip && (([30,38,210,220].includes(code) && numeric(value)!==0)
-          || (code===230 && numeric(value)!==1))) entity.curved=true;
-      if (code === 90) entity.count = numeric(value);
-      if (code === 10) entity.x.push(numeric(value));
-      if (code === 20) entity.y.push(numeric(value));
-      if (code === 42 && numeric(value) !== 0) entity.curved = true;
+      if (code===8) entity.layer=value;
+      if (code===67) entity.paper=value==="1";
+      if (code===70) {
+        entity.closed=value==="1" || (roundTrip && value==="129");
+        if (!entity.closed && value!=="0" && !(roundTrip && value==="128")) entity.curved=true;
+      }
+      if (([30,31,38,39,40,41,42,43,210,220].includes(code) && numeric(value)!==0) ||
+          (code===230 && numeric(value)!==1)) entity.curved=true;
+      if (code===90) entity.count=numeric(value);
+      if (code===10) entity.x.push(numeric(value));
+      if (code===20) entity.y.push(numeric(value));
+      if (code===11) entity.end[0]=numeric(value);
+      if (code===21) entity.end[1]=numeric(value);
     }
   }
-  if (!complete || !units) return complete ? "units" : "invalid";
-  const paths = { ...plan.geometry, surfaces:plan.cells.map(c => c.polygon) };
-  for (const key of Object.keys(geometry)) {
-    if (!geometry[key].length || geometry[key].length!==paths[key]?.length) return "mismatch";
-    if (roundTrip) {
-      const keys=geometry[key].map(boundaryKey).sort();
-      const expected=paths[key].map(boundaryKey).sort();
-      if (keys.some((k,i)=>!k || k!==expected[i])) return "mismatch";
-    } else if (JSON.stringify(geometry[key])!==JSON.stringify(paths[key])) return "mismatch";
-  }
-  return "ok";
+  if (!complete) return invalid;
+  return mm ? {geometry} : units;
 }
+
+// Re-export may reverse a stroke or rotate the vertices of a closed contour.
+// Correlated coordinates are compared at one micrometre, never rescaled.
+function signature({points,closed}) {
+  const seq=points.map(([x,y])=>Math.round(x*1000)+","+Math.round(y*1000));
+  if (seq.length<(closed?3:2) || new Set(seq).size!==seq.length) return null;
+  if (closed) {
+    const i=seq.reduce((best,x,j)=>x<seq[best]?j:best,0);
+    seq.push(...seq.splice(0,i));
+  }
+  const reversed=closed ? [seq[0],...seq.slice(1).reverse()] : [...seq].reverse();
+  return (closed?"C":"L")+[seq.join(";"),reversed.join(";")].sort()[0];
+}
+
+function surfaceArea(strokes) {
+  return strokes.reduce((sum,{points})=>sum+Math.abs(points.reduce((area,[x,y],i)=>{
+    const [u,v]=points[(i+1)%points.length];
+    return area+x*v-y*u;
+  },0))/2000000,0);
+}
+
+function compare(expected, actual, keys, roundTrip, cells) {
+  return keys.map(key=>{
+    const source=expected[key], result=actual[key];
+    const have=new Map();
+    for (const path of result) {
+      const sig=signature(path);
+      if (sig) have.set(sig,(have.get(sig)||0)+1);
+    }
+    const missing=[];
+    let matched=0;
+    source.forEach((path,i)=>{
+      const sig=signature(path);
+      if (sig && have.get(sig)) {
+        matched++; have.set(sig,have.get(sig)-1);
+      } else if (key==="surfaces") missing.push(cells[i].name || "#"+(i+1));
+    });
+    const ok=source.length===result.length && matched===source.length &&
+      (roundTrip || JSON.stringify(source)===JSON.stringify(result));
+    const areas = key==="surfaces" ? {area:surfaceArea(source),returnedArea:surfaceArea(result)} : {};
+    return {key,ok,matched,expected:source.length,actual:result.length,missing,...areas};
+  });
+}
+
+function minXY(paths) {
+  let left=Infinity, bottom=Infinity;
+  for (const path of paths) for (const [x,y] of path.points) {
+    left=Math.min(left,x); bottom=Math.min(bottom,y);
+  }
+  return [left,bottom];
+}
+
+// Diagnose a different CAD origin or quarter turn only when *all* layers
+// match under the same rigid motion. This is still a failed check.
+function displacement(expected,actual,keys,cells) {
+  if (!actual.walls.length || keys.some(k=>expected[k].length!==actual[k].length)) return null;
+  const [a,b]=minXY(actual.walls);
+  const rotations=[([x,y])=>[x,y],([x,y])=>[-y,x],([x,y])=>[-x,-y],([x,y])=>[y,-x]];
+  for (const [i,rotate] of rotations.entries()) {
+    const [x0,y0]=minXY(expected.walls.map(p=>({points:p.points.map(rotate)})));
+    const dx=a-x0, dy=b-y0;
+    const adjusted=Object.fromEntries(keys.map(k=>[k,expected[k].map(p=>({
+      closed:p.closed, points:p.points.map(point=>{
+        const [x,y]=rotate(point);
+        return [x+dx,y+dy];
+      }),
+    }))]));
+    if (compare(adjusted,actual,keys,true,cells).every(r=>r.ok)) return {degrees:i*90,dx,dy};
+  }
+  return null;
+}
+
+export function inspectDrawing(text,plan,roundTrip=false) {
+  const paths={...plan.geometry,surfaces:plan.cells.map(c=>c.polygon)};
+  const keys=Object.values(layers).filter(k=>own(paths,k));
+  if (!paths.walls?.length || !paths.partitions?.length || !paths.surfaces.length) return {status:"mismatch"};
+  const readback=read(text,roundTrip,keys);
+  if (readback.status) return readback;
+  const expected=Object.fromEntries(keys.map(k=>[k,paths[k].map(path=>stroke(path,closedLayers.has(k)))]));
+  const rows=compare(expected,readback.geometry,keys,roundTrip,plan.cells);
+  const ok=rows.every(r=>r.ok);
+  const motion=roundTrip && !ok ? displacement(expected,readback.geometry,keys,plan.cells) : null;
+  return {status:ok?"ok":"mismatch",rows,motion};
+}
+
+export const checkDrawing=(text,plan,roundTrip=false)=>inspectDrawing(text,plan,roundTrip).status;
 
 // Values are measured in mm. Do not silently scale a reading entered in metres.
 export function measuredMm(input) {

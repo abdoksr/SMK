@@ -64,7 +64,8 @@ def arm(app, pin):
     async def state(request: Request):
         auth(request)
         return dict(busy=busy or building, records=records, housing=list(housing),
-                    builder=builder, edits=report.get("edits", []), built=bool(report))
+                    builder=builder, edits=report.get("edits", []), built=bool(report),
+                    linked_rules=report.get("linked_rules", []))
 
     @app.post("/api/_preview/regulations", include_in_schema=False, status_code=202)
     async def accept(request: Request, tasks: BackgroundTasks):

@@ -1,12 +1,53 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
+import ArchicadQuantities from "./ArchicadQuantities";
 import { PrimaryBtn } from "./kit";
-import { checkDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
+import { inspectDrawing, measuredMm, scaleCheck } from "./ArchicadDxf";
 
 const muted = { color:"var(--ink-muted)" };
 const border = { borderColor:"var(--org-border)" };
 const input = "min-w-0 w-full rounded-lg border px-2 py-2 text-sm";
 const field = { ...border, backgroundColor:"var(--surface)", color:"var(--ink)" };
+
+function measurements(report,tr) {
+  if (!report?.rows) return [];
+  const labels={
+    walls:tr("Murs","Walls"), partitions:tr("Cloisons","Partitions"),
+    surfaces:tr("Contours des pièces","Room contours"), doors:tr("Tracés des portes","Door strokes"),
+    windows:tr("Tracés des fenêtres","Window strokes"), court:tr("Cour ou patio","Court or patio"),
+    limits:tr("Limites","Limits"),
+  };
+  const lines=[];
+  const number=n=>Number(n.toFixed(3)).toLocaleString(tr("fr-FR","en-GB"),{maximumFractionDigits:3});
+  if (report.motion) {
+    const {degrees,dx,dy}=report.motion;
+    lines.push(tr("Même géométrie dans un autre repère.","Same geometry in a different frame.")+
+      " "+tr("Rotation","Rotation")+" "+degrees+"° · ΔX "+number(dx)+" mm · ΔY "+number(dy)+" mm. "+
+      tr("Rétablissez l’origine et l’orientation avant toute superposition.",
+         "Restore the origin and orientation before overlaying drawings."));
+  }
+  for (const r of report.rows) {
+    if (!r.expected && !r.actual) continue;
+    const extras = r.actual-r.matched;
+    lines.push((r.ok?"✓ ":"⚠ ")+labels[r.key]+" · "+r.matched+"/"+r.expected+
+      (extras ? tr(" · tracés non reconnus "," · unmatched strokes ")+extras : ""));
+    if (r.key==="surfaces") {
+      lines.push(tr("Somme des contours","Sum of outlines")+" · "+number(r.area)+" → "+number(r.returnedArea)+" m²");
+      if (r.missing.length && !report.motion)
+        lines.push(tr("Contours à revoir · ","Check contours · ")+r.missing.join(", "));
+    }
+  }
+  return lines;
+}
+
+function Checks({report,tr}) {
+  const lines=measurements(report,tr);
+  if (!lines.length) return null;
+  return <details open={report.status!=="ok"} className="rounded-lg border p-2 text-sm" style={border}>
+    <summary className="cursor-pointer">{tr("Tracés identiques par calque","Matching strokes by layer")}</summary>
+    <ul className="mt-1 space-y-1">{lines.map((line,i)=><li className="break-words" key={i}>{line}</li>)}</ul>
+  </details>;
+}
 
 function Workstation({ plan, fr }) {
   const tr = (a,b) => fr ? a : b;
@@ -14,6 +55,8 @@ function Workstation({ plan, fr }) {
   const autocad = software==="AutoCAD";
   const [status, setStatus] = useState("pending");
   const [returned, setReturned] = useState("pending");
+  const [original,setOriginal]=useState(null);
+  const [comparison,setComparison]=useState(null);
   const [width, setWidth] = useState("");
   const [depth, setDepth] = useState("");
   const [version, setVersion] = useState("");
@@ -60,11 +103,12 @@ function Workstation({ plan, fr }) {
     const file = event.target.files[0];
     if (!file) return;
     event.target.value = "";
-    setReturned("pending"); setStatus("reading");
+    setReturned("pending"); setStatus("reading"); setOriginal(null); setComparison(null);
     setChecks({}); setWidth(""); setDepth(""); setVersion("");
     try {
       const eligible = /\.dxf$/i.test(file.name) && file.size > 0 && file.size <= 2000000;
-      setStatus(eligible ? checkDrawing(await file.text(), plan) : "invalid");
+      const result=eligible ? inspectDrawing(await file.text(), plan) : {status:"invalid"};
+      setOriginal(result); setStatus(result.status);
     } catch {
       setStatus("invalid");
     }
@@ -73,10 +117,11 @@ function Workstation({ plan, fr }) {
     const file=e.target.files?.[0];
     e.target.value="";
     if(!file) return;
-    setReturned("reading");setChecks({});
+    setReturned("reading");setComparison(null);setChecks({});
     try {
       if(!/\.dxf$/i.test(file.name) || file.size>2000000) throw new Error();
-      setReturned(checkDrawing(await file.text(),plan,true));
+      const result=inspectDrawing(await file.text(),plan,true);
+      setComparison(result); setReturned(result.status);
     } catch {setReturned("invalid");}
   }
   const returnMessage={
@@ -85,8 +130,8 @@ function Workstation({ plan, fr }) {
     invalid:tr("DXF de retour non comparable. Conserver les polylignes fermées 2D et les calques SMK.",
       "Cannot compare. Keep the closed 2D polylines and SMK layers."),
     units:tr("Unité modifiée ou absente. Vérifiez l’export en millimètres.","Missing or changed units. Check the millimetre export."),
-    mismatch:tr("Écart de tracé ou de calques. Contrôlez les murs, cloisons et contours de pièces.",
-      "Geometry or layer mismatch. Check walls, partitions and room outlines."),
+    mismatch:tr("Écart de tracé ou de calques. Vérifiez le niveau, la variante et le détail ci-dessous.",
+      "Geometry or layer mismatch. Check the floor, option and details below."),
     ok:tr("Contours de retour identiques au micromètre près. Logiciel d’origine non vérifiable.",
       "Return contours match to the nearest micrometre. Source software cannot be verified."),
   };
@@ -100,7 +145,9 @@ function Workstation({ plan, fr }) {
       tr("Référence SMK", "SMK reference")+" · "+dimensions,
       tr("Contrôle local du DXF", "Local DXF check")+" · "+dxfLabels.ok,
       tr("Mesures déclarées", "Entered measurements")+" · "+measured.map(measuredMm).join(" × ")+" mm",
+      ...measurements(original,tr),
       returnMessage[returned],
+      ...measurements(comparison,tr),
       ...checklist.map(([, label]) => "✓ "+label),
       tr("Essai manuel. Aucune validation BIM, réglementaire ou de conception.",
         "Manual check only. No BIM, regulatory or design approval."),
@@ -124,7 +171,7 @@ function Workstation({ plan, fr }) {
       <label className="flex flex-wrap items-center gap-2">{tr("Logiciel testé", "Application tested")}
         <select data-testid="cad-software" className="rounded-lg border p-2" style={field} value={software}
           disabled={status==="reading" || returned==="reading"} onChange={e=>{
-            selectSoftware(e.target.value); setReturned("pending"); setChecks({});setWidth("");setDepth("");setVersion("");
+            selectSoftware(e.target.value); setComparison(null); setReturned("pending"); setChecks({});setWidth("");setDepth("");setVersion("");
           }}>
           <option value="Archicad">Archicad</option>
           <option value="AutoCAD">AutoCAD</option>
@@ -141,6 +188,7 @@ function Workstation({ plan, fr }) {
       </label>
       <p data-testid="archicad-dxf-result" data-state={status} role="status"
         style={["pending","reading","ok"].includes(status) ? muted : {color:"var(--danger)"}}>{dxfLabels[status]}</p>
+      <Checks report={original} tr={tr}/>
       {status==="ok" && <>
         <h5 className="font-medium">{tr("2. Mesurer dans ", "2. Measure in ")}{software}</h5>
         <p>{tr("Ouvrez le DXF dans un document vierge, en millimètres. Mesurez les faces extérieures des murs, sans reprendre les cotes écrites ou le format de présentation.",
@@ -167,9 +215,10 @@ function Workstation({ plan, fr }) {
             <input type="file" className="block w-full min-w-0" accept=".dxf" data-testid="archicad-return"
               disabled={returned==="reading"} onChange={inspectReturn}/>
           </label>
-          <p style={muted}>{tr("Facultatif. Contrôle des calques SMK des murs, cloisons et surfaces, en 2D et en millimètres. L’ordre des contours et leur sens peuvent changer.",
-            "Optional. Tests 2D SMK walls, partitions and surface layers in millimetres, regardless of contour order and winding.")}</p>
+          <p style={muted}>{tr("Facultatif. Activez SMK-SURFACES avant de réexporter en 2D et en millimètres. Gardez les calques SMK, les lignes et les polylignes. Les nombres indiquent des tracés, pas un décompte des portes ou fenêtres.",
+            "Optional. Enable SMK-SURFACES before re-exporting a 2D drawing in millimetres. Keep the SMK layers, lines and polylines. Counts refer to strokes, not individual doors or windows.")}</p>
           <p role="status" data-testid="archicad-return-result" data-state={returned}>{returnMessage[returned]}</p>
+          <Checks report={comparison} tr={tr}/>
         </div>
         {match && <>
           <h5 className="font-medium">{tr("3. Comparer au PDF", "3. Compare with the PDF")}</h5>
@@ -192,13 +241,17 @@ function Workstation({ plan, fr }) {
   </details>;
 }
 
-export default function ArchicadTest({ plan, fr }) {
-  if (plan?.kind !== "architecture" || !plan.geometry || !plan.cells?.length ||
+export default function ArchicadTest({ plan, fr, floors }) {
+  if (!["architecture","studio"].includes(plan?.kind) || !plan.geometry || !plan.cells?.length ||
       ![plan.width,plan.depth].every(n => Number.isFinite(n) && n>0) || plan.issues?.some(i => i.severity==="critical")) {
     return <p style={muted}>{fr ? "Tracez une esquisse contrôlée pour tester l’import DXF sur le poste." :
       "Draw a checked sketch to test the DXF import on your workstation."}</p>;
   }
   // Opening any new geometry or revision clears the prior user's assertions.
-  return <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.geometry,plan.cells.map(c=>c.polygon)])}
-    plan={plan} fr={fr}/>;
+  return <>
+    <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.level?.label,plan.level?.elevation_mm,plan.geometry,plan.cells.map(c=>[c.name,c.polygon])])}
+      plan={plan} fr={fr}/>
+    {!!floors?.length && <ArchicadQuantities key={JSON.stringify(floors.map(f=>f.cad?.id))}
+      floors={floors} fr={fr}/>}
+  </>;
 }

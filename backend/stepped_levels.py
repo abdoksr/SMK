@@ -351,6 +351,8 @@ class Plate(Drawing):
                 self.ops[-1]["court_access"] = True
         from residential_edit import side_window
         side_window(self)
+        from residential_climate import add_court_window
+        add_court_window(self)
         plan = self.finish()
         plan.setdefault("covered_area", self.outer.area/1e6)
         i = self.index

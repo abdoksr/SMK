@@ -38,11 +38,13 @@ def _face(bounds, court, width):
     return "boundary", None, None
 
 
-def _bays(floors, front):
+def _bays(floors, front, by_floor=None):
     bays, blind_violations, dual = [], 0, []
     for p in floors:
         rooms = {c["number"]: c for c in p["cells"]}
         faces = {}
+        if by_floor is not None:
+            by_floor.append([])
         for o in p["openings"]:
             if o["a"] and o["b"]:
                 continue
@@ -58,10 +60,23 @@ def _bays(floors, front):
             bearing = _COMPASS[(_COMPASS.index(front)+shift) % 4] if front else None
             bays.append(dict(level=p["label"], room=rooms[n]["name"], side=side,
                              orientation=bearing, width_mm=length))
+            if by_floor is not None:
+                x, y, r, u = o["box"]
+                by_floor[-1].append((n, dict(side=side, axis=shift % 4, orientation=bearing,
+                                             width_mm=length, box=o["box"], reveal_mm=min(r-x, u-y),
+                                             fixed=o.get("operable") is False or bool(o.get("fixed")))))
             faces.setdefault(n, set()).add(side)
         dual.extend(dict(level=p["label"], room=rooms[n]["name"]) for n, sides in faces.items()
                     if {"street", "court"} <= sides)
     return bays, blind_violations, dual
+
+
+def diagnostics(stack, front=None):
+    """Read P17 and P18 stacks with exactly the same geometry checks."""
+    from residential_airlight import analyse
+    by_floor = []
+    _bays(stack, front, by_floor)
+    return analyse(stack, by_floor)
 
 
 def _sun(front, court, wall, patio=False):
@@ -125,7 +140,9 @@ def assess(floors, *, phrase, rules, lang="fr", raw_rules=()):
     bearings = {CARDINALS.get(s, s) for s in STREET.findall(text)}
     bearings.update(p.get("quality", {}).get("frontage") for p in floors if p.get("quality", {}).get("frontage"))
     front = bearings.pop() if len(bearings) == 1 and bearings.issubset(_COMPASS) else None
-    bays, violations, dual = _bays(floors, front)
+    from residential_airlight import analyse
+    by_floor = []
+    bays, violations, dual = _bays(floors, front, by_floor)
     street, court = (sum(w["width_mm"] for w in bays if w["side"] == side) for side in ("street","court"))
     west = sum(w["width_mm"] for w in bays if w["orientation"] == "west") if front else None
     area = round(floors[0]["width"]*floors[0]["depth"], 6)
@@ -190,5 +207,45 @@ def assess(floors, *, phrase, rules, lang="fr", raw_rules=()):
     lines.append(tr("Relire les sources et la note urbanistique du lot. Aucune conformité certifiée.",
                     "Review the sources and plot planning notice. No certified compliance."))
     return dict(lines=lines, city=city, frontage=front, street_mm=street, court_mm=court, west_mm=west,
+                diagnostics=analyse(floors, by_floor),
                 boundary_openings=violations, dual_aspect_levels=list(dict.fromkeys(x["level"] for x in dual)),
                 dual_aspect_rooms=dual, windows=bays, solar=solar, site_m2=area, court_m2=void, height_mm=height, **refs)
+
+
+def add_court_window(plate):
+    """Try one protected landing bay before cutting walls and validating the floor.
+
+    The residential plate is drawn before reflection. Never cut a neighbour's
+    side, use a shop/family boundary or replace the entrance to the courtyard.
+    Dimensions are design choices in mm. No allowance for an inward swing.
+    """
+    if (not plate.site.reception or not plate.cut or plate.roof or plate.shop
+            or getattr(plate.site, "units", "family") != "family"):
+        return
+    from shapely import Polygon, box
+    hall = next((i for i, c in plate.cells.items() if c["role"] == "corridor"), None)
+    if hall is None or any(o.get("unit_access") for o in plate.ops):
+        return
+    # The recess is on the right in the local frame even for a left courtyard.
+    room = Polygon(plate.cells[hall]["polygon"])
+    y = plate.recess
+    left = plate.corner + plate.a
+    right = min(plate.hall_end, left + plate.site.court_width, room.bounds[2])
+    margin, span = 150, 900
+    if right - left < span + 2*margin:
+        return
+    occupied = [Polygon(o["polygon"]) for o in plate.objects]
+    occupied += [Polygon(o["swing"]) for o in plate.ops if o.get("swing")]
+    slots = [box(*o["box"]) for o in plate.ops if o["kind"] != "open"]
+    mid = (left+right-span)/2
+    for x in sorted(range(left+margin, int(right)-margin-span+1, 50), key=lambda pos: abs(pos-mid)):
+        bay = [x, y, x+span, y+plate.a]
+        opening = box(*bay)
+        approach = box(x, y-800, x+span, y)
+        if (room.covers(approach) and plate.outer.covers(opening)
+                and not plate.inside.intersection(opening).area
+                and all(opening.distance(other) >= margin for other in slots)
+                and all(approach.intersection(other).area == 0 for other in occupied)):
+            plate.window(hall, bay)
+            plate.ops[-1]["court_landing_bay"] = True
+            return

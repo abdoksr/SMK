@@ -21,6 +21,8 @@ import guide
 import guide_rules
 import regulation_catalog
 import regulation_checks
+import regulation_local
+from archicad_reference import drawing_reference
 
 PDF_LIMIT = 8*1024**2
 JSON_LIMIT = 768*1024
@@ -45,7 +47,7 @@ Metres = Annotated[float, Field(strict=True, gt=0, le=1000, allow_inf_nan=False)
 Measurement = Literal["court_width", "court_depth", "max_height", "road_width", "front_setback", "back_setback", "left_setback", "right_setback"]
 
 
-class Territory(Input):
+class ParcelContext(Input):
     city: ShortLabel = ""
     zone: ShortLabel = ""
     lot: ShortLabel = ""
@@ -53,6 +55,23 @@ class Territory(Input):
     usage: Literal["", "R+2", "R+2 C", "R+3", "R+3 C"] = ""
     note: ShortLabel = ""
     reference: ShortLabel = ""
+
+
+
+ClauseToken = Annotated[str, StringConstraints(min_length=1, max_length=6000)]
+
+
+class LinkClause(Input):
+    plot: ParcelContext
+    proof: ClauseToken
+    edition: str = Field(min_length=3, max_length=120)
+    target: str = Field(min_length=1, max_length=32)
+    readback: str = Field(min_length=1, max_length=10)
+    checked: bool = Field(strict=True)
+
+
+class Territory(ParcelContext):
+    local_rules: list[ClauseToken] = Field(default_factory=list, max_length=12)
     source_ids: list[Annotated[str, StringConstraints(pattern=r"^(0[1-9]|[12][0-9]|3[0-6])$")]] = Field(
         default_factory=list, max_length=36)
     max_coverage_pct: Annotated[float, Field(strict=True, gt=0, le=100, allow_inf_nan=False)] | None = None
@@ -129,12 +148,19 @@ def cipher(secret, scope, purpose="document"):
     return Fernet(urlsafe_b64encode(signature(secret, scope, purpose, b"")))
 
 
-def read_regulation(data, start, count, ocr_lang):
+def link_clause(body, secret, scope):
+    return regulation_local.bind(body, cipher(secret,scope,"local-excerpt"), cipher(secret,scope,"local-rule"))
+
+
+def read_regulation(data, start, count, ocr_lang, secret=None, scope=None):
     # Share the existing gate with the other PDF and geometry jobs.
     if not _gate.acquire(timeout=4):
         raise HTTPException(503, "Lecture occupée. Réessayez. / Reader busy.")
     try:
-        return regulation_catalog.inspect_pdf(data, start, count, ocr_lang)
+        batch = regulation_catalog.inspect_pdf(data, start, count, ocr_lang)
+        if secret and scope:
+            regulation_local.decorate(batch,cipher(secret,scope,"local-excerpt"))
+        return batch
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
@@ -192,6 +218,9 @@ def evaluate(body, secret, scope):
     if not body.text and doc is None:
         raise HTTPException(422, "Ajoutez une phrase ou un PDF. / Add a brief or PDF.")
     data = body.model_dump(include=set(Review.model_fields))
+    territory = data.get("territory") or {}
+    local = regulation_local.resolve(territory.get("local_rules",[]),territory,
+                                     cipher(secret,scope,"local-rule")) if territory.get("local_rules") else []
     try:
         result, plans = guide.Conversation(body.text, data["answers"], doc, body.lang, body.balanced,
                                            impact=survey, adjustments=body.adjustments).run()
@@ -200,7 +229,7 @@ def evaluate(body, secret, scope):
     except (ValueError, ArithmeticError) as error:
         raise HTTPException(422, "Programme non vérifiable. Revoyez les cotes. / Cannot verify dimensions.") from error
     if plans or body.territory or (doc and not result.get("question")):
-        review = regulation_checks.assess(data.get("territory") or {}, result, plans, doc, survey, body.lang)
+        review = regulation_checks.assess(territory, result, plans, doc, survey, body.lang, local_rules=local)
         result["regulation"] = review
         if plans and any(x.get("blocking") for x in review["checks"]):
             result["warnings"].append(
@@ -262,7 +291,7 @@ def serve(body, secret, scope, fmt):
         if fmt == "preview":
             section = (guide_files.section_svg(stack, body.lang) if len(stack) in (4,5) and
                        all(p.get("level", {}).get("section") for p in stack) else None)
-            return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang)) for p in stack],
+            return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang), cad=drawing_reference(p)) for p in stack],
                         warnings=result["warnings"], section_svg=section)
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:

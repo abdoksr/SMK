@@ -165,3 +165,32 @@ test("numeric clues and uncertain Arabic headers stay literal and require human 
   expect(find("coverage").value).toBe("");
   expect(find("confirm").checked).toBe(false);
 });
+
+test("only a reviewed source is linked, editing the lot suspends use",async()=>{
+  const plot={city:"Marrakech",usage:"R+2",zone:"X",phase:"B",lot:"17",reference:"Dessin",note:"Note"};
+  for(const [key,value] of Object.entries(plot)) await field(key,value);
+  const doc=result(1);
+  const row={field:"court",unit:"m²",page:1,line:2,nearby_article:"Article 1",value:"12",
+    excerpt:"Cour minimale de 12 m².",local:{targets:["court_area"],proof:"excerpt",unit:"m²"}};
+  doc.data.pages[0].prescriptions=[row];
+  api.post.mockResolvedValueOnce(doc);
+  await click("read");
+  expect(find("link").disabled).toBe(true);
+  await field("edition","Test 2026");
+  await field("readback","12,0");
+  await click("checked");
+  expect(find("link").disabled).toBe(false);
+  const link={...row,plot,edition:"Test 2026",target:"court_area",article:"Article 1",
+    fingerprint:doc.data.fingerprint,receipt:"bound"};
+  api.post.mockResolvedValueOnce({data:link});
+  await click("link");
+  expect(api.post.mock.calls[1].slice(0,2)).toEqual(["/project/regulations/link",
+    {plot,edition:"Test 2026",target:"court_area",readback:"12,0",checked:true,proof:"excerpt"}]);
+  expect(find("linked").textContent).toContain(row.excerpt);
+  expect(territoryPayload({...plot,links:[link]}).territory.local_rules).toEqual(["bound"]);
+  await field("lot","18");
+  expect(territoryPayload({...plot,lot:"18",links:[link]})).toBeNull();
+  expect(host.textContent).toContain("La parcelle ou la source a changé");
+  await act(async()=>find("linked").querySelector("button").click());
+  expect(find("linked")).toBeNull();
+});

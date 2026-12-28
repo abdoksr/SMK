@@ -35,9 +35,20 @@ async def regulations(pid: str, user=Depends(director)):
 async def read_regulation(pid: str, request: Request, start: int = 1, count: int = 3,
                           ocr_lang: Literal["fra", "ara", "fra+ara", "ara+fra"] = "fra+ara",
                           user=Depends(director)):
-    await access(pid, user)
+    _, scope = await access(pid, user)
     raw = await bounded(request, "application/pdf", regulation_reader.PDF_LIMIT)
-    return await run_in_threadpool(service.read_regulation, raw, start, count, ocr_lang)
+    return await run_in_threadpool(service.read_regulation, raw, start, count, ocr_lang, JWT_SECRET_ORG, scope)
+
+
+@router.post("/regulations/link")
+async def link_clause(pid: str, request: Request, user=Depends(director)):
+    _, scope = await access(pid,user)
+    data = await bounded(request, "application/json", 16384)
+    try:
+        payload = service.LinkClause.model_validate_json(data)
+    except ValueError as exc:
+        raise HTTPException(422, "Référence incomplète. / Incomplete reference.") from exc
+    return service.link_clause(payload,JWT_SECRET_ORG,scope)
 
 
 @router.post("/document")

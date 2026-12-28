@@ -1,3 +1,4 @@
+import {LocalClause, LinkedClauses, outdated} from "./LocalClause";
 import { useEffect, useRef, useState } from "react";
 import {Clues, useLocalPdf} from "./RegulationClues";
 import api from "@/org/lib/api";
@@ -31,6 +32,8 @@ function metres(raw) {
 export function territoryPayload(draft) {
   const data = {};
   for (const key of [...plotKeys,"note"]) if (draft[key]?.trim()) data[key] = draft[key].trim();
+  if (outdated(draft)) return null;
+  if (draft.links?.length) data.local_rules=draft.links.map(r=>r.receipt);
   if (draft.source_ids?.length) data.source_ids = draft.source_ids;
   for (const [key,raw] of Object.entries(draft.measurements || {})) {
     if (!raw.trim()) continue;
@@ -105,7 +108,7 @@ function Library({endpoint,tr,selected,change}) {
   </details>;
 }
 
-function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
+function RegulationReader({endpoint,tr,selected,choose,reference,cite,draft,update}) {
   const [file,select] = useState(null);
   const [start,page] = useState("1");
   const [end,finish] = useState("");
@@ -158,10 +161,11 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
         });
         if (controller.signal.aborted) return;
         const received = data?.pages;
-        const following = cursor+(received?.length || 0);
+        const initialPage=cursor;
+        const following = initialPage+(received?.length || 0);
         if (!Array.isArray(received) || !received.length || received.length>count ||
             !Number.isInteger(data.total) || data.total<following-1 || data.total>2000 ||
-            received.some((item,i)=>item.page!==cursor+i) ||
+            received.some((item,i)=>item.page!==initialPage+i) ||
             (long && !/^[0-9a-f]{64}$/.test(data.fingerprint || "")) ||
             (accumulated && (data.total!==accumulated.total || data.fingerprint!==accumulated.fingerprint)) ||
             (last!==null && (data.next ?? null)!==(following<=data.total ? following : null))) {
@@ -207,11 +211,13 @@ function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
     const ref = "PDF "+reading.fingerprint.slice(0,16)+" · p. "+d.page+" · l. "+row.line;
     const previous = reference?.trim();
     const proposal = previous ? previous+" · "+ref : ref;
-    return <GhostBtn disabled={loading || proposal.length>140 || previous?.endsWith(ref) || previous?.includes(ref+" · ")}
+    return <>
+      {row.local && <LocalClause {...{endpoint,tr,row,draft,update}} fingerprint={reading.fingerprint}/>}
+      <GhostBtn disabled={!!draft.links?.length || loading || proposal.length>140 || previous?.endsWith(ref) || previous?.includes(ref+" · ")}
       onClick={()=>{cite(proposal);status(tr("Référence ajoutée. Relisez les cotes et confirmez à nouveau.",
         "Reference added. Review the dimensions and confirm again."));}}>
       {tr("Citer la ligne","Cite line")}
-    </GhostBtn>;
+    </GhostBtn></>;
   }
   return <details className="min-w-0 border-t pt-2" style={border}>
     <summary className="cursor-pointer font-medium">{tr("Lire un PDF réglementaire","Read a regulation PDF")}</summary>
@@ -339,6 +345,7 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
     front_setback:tr("Recul rue min.","Min. front setback"),back_setback:tr("Recul fond min.","Min. rear setback"),
     left_setback:tr("Recul gauche min.","Min. left setback"),right_setback:tr("Recul droit min.","Min. right setback")};
   const set = patch=>change({...draft,confirmed:false,...patch});
+  const update=links=>change({...draft,links});
   const identified = plotKeys.every(key=>draft[key]?.trim());
   const textField = key=><label key={key} className="min-w-0">{labels[key]}
     <input type="text" style={field} className={input} maxLength={140} data-testid={"reg-"+key}
@@ -396,11 +403,18 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
             "To confirm, enter municipality, zone, lot, phase, type and reference.")}</p>}
       </details>
       <Library endpoint={endpoint} tr={tr} selected={draft.source_ids || []} change={ids=>change({...draft,source_ids:ids})}/>
-      <RegulationReader endpoint={endpoint} tr={tr} reference={draft.reference}
+      <LinkedClauses {...{draft,update,tr}}/>
+      <p style={muted}>{tr("Sur un PDF local, les clauses explicites en texte natif peuvent être reliées au lot après relecture. Les scans, guides et références du catalogue restent indicatifs.",
+        "Explicit local text clauses can be linked after review. Scans, guides and catalogue references are informational.")}
+        {" "}<a className="underline" target="_blank" rel="noopener noreferrer" href="https://aum.docurbainonline.com/index.php?lang=fr">{tr("Géoportail de Marrakech","Marrakech planning portal")}</a>
+      </p>
+      <RegulationReader {...{draft,update}} endpoint={endpoint} tr={tr} reference={draft.reference}
         selected={draft.source_ids || []} choose={id=>set({source_ids:[...(draft.source_ids || []),id]})}
         cite={reference=>set({reference})}/>
     </details>
-    {!valid && <p role="alert" style={danger}>{tr("Vérifiez les cotes du plan. Valeurs positives limitées à 1 000 m ou 100 %, avec trois décimales au plus.",
+    {outdated(draft) && <p role="alert" style={danger}>{tr("La parcelle ou la source a changé. Retirez les liens précédents et vérifiez les extraits à nouveau.",
+      "Parcel or source changed. Remove previous links and recheck excerpts.")}</p>}
+    {!valid && !outdated(draft) && <p role="alert" style={danger}>{tr("Vérifiez les cotes du plan. Valeurs positives limitées à 1 000 m ou 100 %, avec trois décimales au plus.",
       "Check plan dimensions. Use positive values up to 1,000 m or 100%, with at most three decimals.")}</p>}
     {dirty && <PrimaryBtn testId="reg-apply" disabled={!valid} onClick={apply}>
       {tr("Actualiser l’analyse de la parcelle","Refresh lot review")}</PrimaryBtn>}
@@ -422,6 +436,10 @@ export function RegulationFindings({checks,index,label,tr}) {
       {c.blocking ? tr("Bloquant","Blocked") : states[c.status] || states.review}
     </span>
     <p>{c.detail}</p>
+    {c.evidence && <details><summary className="cursor-pointer">{tr("Relire le justificatif","Review evidence")}</summary>
+      <p dir="auto">{c.evidence.excerpt}</p>
+      <p>{Object.values(c.evidence.plot).join(" · ")}</p>
+      <p>SHA-256 · {c.evidence.fingerprint}</p></details>}
     {c.source && <p style={muted}>{tr("Source","Source")} · {c.source}</p>}
   </li>;
   return <div className="space-y-1 border-l-2 pl-3 text-xs" style={{borderColor:"var(--org-accent)"}} data-testid="reg-checks">

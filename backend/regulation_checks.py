@@ -127,7 +127,7 @@ def _rule(doc, code, kind):
     return None if uncertain else value, ' p. '+pages, uncertain
 
 
-def assess(context, result, plans, doc, survey, lang='fr'):
+def assess(context, result, plans, doc, survey, lang='fr', *, local_rules=()):
     """Pure function. The input context contains unverified project declarations."""
 
     def t(fr, en):
@@ -388,6 +388,9 @@ def assess(context, result, plans, doc, survey, lang='fr'):
                 detail = t('Voie ','Road ')+m(street)+' → '+m(projection)+'. '+detail
             add('road',status,t('Saillies','Projections'),detail,specs+page if page else ref,i,blocking=status=='warning')
 
+    if local_rules:
+        from regulation_local import compare
+        compare(local_rules, checks, ctx, plans, doc, paused, lang)
     counts = Counter(r['status'] for r in checks)
     return dict(checks=checks,counts=dict(counts),blocking=any(r['blocking'] for r in checks),
                 status='warning' if counts['warning'] else 'missing' if counts['missing'] else 'review')

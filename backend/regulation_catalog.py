@@ -9,9 +9,10 @@ from pathlib import Path
 import re
 
 import regulation_reader
-from regulation_clauses import directory_header, directory_line, prescriptions
+from regulation_clauses import (ARTICLE, _CES, _NUM, _UNIT, directory_header, directory_line,
+                                heading as marker, prescriptions)
 
-REVISION = "2026-12-28-P17"
+REVISION = "2026-12-28-P18"
 _ROWS = json.loads(Path(__file__).with_name("regulations_ma.json").read_text("utf8"))
 IDS = frozenset(d["id"] for d in _ROWS)
 _DIGESTS = {r["sha256"]: r["id"] for r in reversed(_ROWS) if r.get("sha256")}
@@ -28,13 +29,12 @@ def identified(data):
 # Keep offsets in the original Unicode text, including Arabic page order.
 # A detected value is a review suggestion, never an implicit legal limit.
 _MARKERS = re.compile(
-    r"(?P<article>\b(?:art(?:icle)?\.?|chapitre|section|titre)\s{0,6}(?:premier|unique|[0-9]{1,4}(?:er|[.-]\d{1,3})?|[ivx]{1,6})\b|"
-    r"(?:المادة|الفصل|الباب)\s{0,6}(?:\d{1,4}|الأول[ى]?|الثاني[ة]?))"
+    rf"(?P<article>\b(?:{ARTICLE}|(?:chapitre|section|titre|الباب)\s{{0,6}}(?:premier|unique|\d{{1,4}}|[ivx]{{1,6}}|الأول[ى]?|الثاني[ة]?))\b)"
     r"|(?P<reference>\b(?:loi(?: organique)?|décret|dahir|arr[eê]té|قانون|مرسوم|ظهير|قرار)"
     r"\s{0,6}(?:(?:n[º°o?]?|رقم)\s{0,5})?\d{1,4}(?:[-.]\d{1,4}){1,3}\b)"
-    r"|(?P<dimension>(?<![\w.])\d{1,4}(?:[.,٫]\d{1,3})?[ \u00a0]{0,3}(?:m²|m2|mètres?|m|cm|mm|%|٪|متر|أمتار|سم|م²|م)(?!\w))"
+    rf"|(?P<dimension>(?<![\w./٫,-]){_NUM}[ \u00a0]{{0,3}}{_UNIT}(?!\w)(?:[.,] *\d{{1,2}}\b|[?’°£*])?)"
     r"|(?P<topic>\b(?:[ée]paisseur|dégagements?|ventilation|accessibilité|hauteurs?|reculs?|alignement|"
-    r"thermique|énergétique|parasismique|incendie|mitoyenneté|éclairage|emprise|retraits?|saillies?|prospects?|الارتفاع|البناء|البنايات|التعمير|الولوجيات|التراجع|البروز|المساحة)\b)",
+    r"thermique|énergétique|parasismique|incendie|TGBV|aération|lumière naturelle|vue directe|mitoyenneté|éclairage|emprise|retraits?|saillies?|prospects?|الارتفاع|البناء|البنايات|التعمير|الولوجيات|التراجع|البروز|(?:و?ال)?مساح(?:ة|ات)|(?:و?ال)?(?:تهوية|إنارة|إضاءة|علو|فناء|نوافذ|ارتفاع))\b)",
     re.I)
 _NAMES = {"article":"Article / section", "reference":"Référence", "dimension":"Mesure", "topic":"Thème"}
 
@@ -58,10 +58,9 @@ def signals(text):
 _COLUMNS = re.compile(r"[ \u00a0]{2,}|\t+|[|│؛;]")
 _FIELD = re.compile(
     r"\b(?:zone|lot|secteur|hauteurs?|reculs?|retraits?|saillies?|emprise|cour|"
-    r"C[. ]?E[. ]?S|C[. ]?O[. ]?S|R\s*\+\s*\d|المنطقة|القطعة|الارتفاع|التراجع|البروز|المساحة)\b",
+    rf"{_CES}|(?-i:COS)|C[. ]O[. ]S|R\s*\+\s*\d{{1,2}}(?![.,]\d)|المنطقة|القطعة|الارتفاع|التراجع|البروز|(?:و?ال)?مساح(?:ة|ات)|(?:و?ال)?(?:تهوية|إنارة|إضاءة|علو|فناء|نوافذ|ارتفاع))\b",
     re.I)
 _NUMBER = re.compile(r"(?<![\w./-])\d+(?:[.,٫]\d+)?(?![\w/.-])")
-_ARTICLE = re.compile(r"^(?:art(?:icle)?\.?\s|المادة\s|الفصل\s)", re.I)
 
 
 def row_hints(text):
@@ -76,9 +75,9 @@ def row_hints(text):
         offset += len(raw)
         if not line:
             continue
-        section = _MARKERS.match(line)
-        if section and section.lastgroup == 'article':
-            heading = section[0] if _ARTICLE.match(section[0]) else None
+        section = marker(line)
+        if section:
+            heading = section[1] if section[0]=="article" else None
         if len(line) > 360:
             continue
         if directory is not None and start > directory and directory_line(line):

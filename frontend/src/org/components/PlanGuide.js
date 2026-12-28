@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
+import ClimateReview from "./ClimateReview";
+import ArchicadTest from "./ArchicadTest";
 import RegulationPanel, { RegulationFindings, territoryPayload } from "./RegulationPanel";
 import { downloadLocal } from "./studyFiles";
 
@@ -669,6 +671,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       <Comparison choices={choices} fr={fr} tr={tr}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
       <SiteReview choice={choice} tr={tr}/>
+      <ClimateReview {...{choice,choices,tr,fr}}/>
       <FloorSummary floors={choice.floors} fr={fr} tr={tr}/>
       <RegulationFindings checks={checks} index={index} label={choice.label} tr={tr}/>
       <label className="flex items-start gap-2">
@@ -703,6 +706,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {["pdf","dxf"].map(format=><GhostBtn key={format} testId={"guide-"+format} onClick={()=>download(format)}>
             <Download size={15}/>{format.toUpperCase()}</GhostBtn>)}
         </div>
+        {preview.floors[floor].cad && <ArchicadTest floors={preview.floors} key={index+"-"+floor} plan={preview.floors[floor].cad} fr={fr}/>}
       </div>}
     </>}
     <FieldReview tr={tr} balanced={balanced} index={index} drawn={!!preview && ready}

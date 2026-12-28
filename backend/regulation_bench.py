@@ -52,6 +52,8 @@ def summary(result):
 def observed_housing():
     """Read aggregates for the selected drawings, keeping frozen tests unchanged."""
     from residential_edit import measurement_log
+    from residential_climate import diagnostics
+    from archicad_reference import drawing_reference
     from verify_quality17 import opposed_doors
     capture = []
     token = measurement_log.set(capture)
@@ -63,7 +65,9 @@ def observed_housing():
                 for measures, stack in zip(*capture[-1], strict=True):
                     q = measures["quality"]
                     stats.append(dict(
-                        chosen=measures["preferred"], opposed=opposed_doors(stack), exposed=len(q["views"]),
+                        climate=diagnostics(stack)["summary"],
+                        cad_levels=sum(drawing_reference(p) is not None for p in stack),
+                        levels=len(stack), chosen=measures["preferred"], opposed=opposed_doors(stack), exposed=len(q["views"]),
                         blind=len(q["blind"]), light=q["light_min_cm_m2"],
                         circulation=q["circulation_pct"], night=len(q["night_offsets"]),
                         service=measures["service"], screened=measures["screened"]))
@@ -81,9 +85,12 @@ def run(commit):
     for row in observed_housing():
         results["housing"].append(row)
         if len(results["housing"]) % 20 == 0:
-            print("P17 housing", len(results["housing"]), flush=True)
+            print("P18 housing", len(results["housing"]), flush=True)
     results["edits"] = list(verify_edits16.edits())
-    print("P17 revisions", len(results["edits"]), flush=True)
+    print("P18 revisions", len(results["edits"]), flush=True)
+    from verify_local18 import exercise
+    results["linked_rules"] = list(exercise())
+    print("P18 local documents", sum(x["passed"] for x in results["linked_rules"]), flush=True)
     end = monotonic() + 540
     for record in regulation_catalog.items():
         key = record["id"]
@@ -93,9 +100,9 @@ def run(commit):
             data = fetch(key, record["url"])
             rows = [verify_p16.document(key, data, mode) for mode in (False, True)]
             results["records"][key] = {r["mode"]: r for r in rows}
-            print("P17 reference", key, [r["read"] for r in rows], flush=True)
+            print("P18 reference", key, [r["read"] for r in rows], flush=True)
         except Exception as exc:
-            print("P17 reference pending", key, type(exc).__name__, flush=True)
+            print("P18 reference pending", key, type(exc).__name__, flush=True)
     REPORT.write_text(json.dumps(results), encoding="utf-8")
 
 
