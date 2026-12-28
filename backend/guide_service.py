@@ -19,6 +19,8 @@ from fastapi import HTTPException
 
 import guide
 import guide_rules
+import regulation_catalog
+import regulation_checks
 
 PDF_LIMIT = 8*1024**2
 JSON_LIMIT = 768*1024
@@ -38,7 +40,27 @@ class Evidence(Input):
     receipt: str = Field(min_length=1, max_length=600000)
 
 
+ShortLabel = Annotated[str, StringConstraints(max_length=140)]
+Metres = Annotated[float, Field(strict=True, gt=0, le=1000, allow_inf_nan=False)]
+Measurement = Literal["court_width", "court_depth", "max_height", "road_width"]
+
+
+class Territory(Input):
+    city: ShortLabel = ""
+    zone: ShortLabel = ""
+    lot: ShortLabel = ""
+    phase: ShortLabel = ""
+    usage: Literal["", "R+2", "R+2 C", "R+3 C"] = ""
+    note: ShortLabel = ""
+    reference: ShortLabel = ""
+    source_ids: list[Annotated[str, StringConstraints(pattern=r"^(0[1-9]|[12][0-9]|3[0-6])$")]] = Field(
+        default_factory=list, max_length=36)
+    confirmed: bool = Field(default=False, strict=True)
+    measurements: dict[Measurement, Metres] = Field(default_factory=dict)
+
+
 class Review(Input):
+    territory: Territory | None = None
     text: str = Field(max_length=4000, default="")
     answers: list[Reply] = Field(default_factory=list, max_length=16)
     document: Evidence | None = None
@@ -104,6 +126,18 @@ def cipher(secret, scope, purpose="document"):
     return Fernet(urlsafe_b64encode(signature(secret, scope, purpose, b"")))
 
 
+def read_regulation(data, start, count, ocr_lang):
+    # Share the existing gate with the other PDF and geometry jobs.
+    if not _gate.acquire(timeout=4):
+        raise HTTPException(503, "Lecture occupée. Réessayez. / Reader busy.")
+    try:
+        return regulation_catalog.inspect_pdf(data, start, count, ocr_lang)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        _gate.release()
+
+
 def document(data, secret, scope):
     content = worker(data)
     receipt = cipher(secret, scope).encrypt(zlib.compress(content))
@@ -162,11 +196,21 @@ def evaluate(body, secret, scope):
         raise HTTPException(422, str(error)) from error
     except (ValueError, ArithmeticError) as error:
         raise HTTPException(422, "Programme non vérifiable. Revoyez les cotes. / Cannot verify dimensions.") from error
+    if plans or body.territory or (doc and not result.get("question")):
+        review = regulation_checks.assess(data.get("territory") or {}, result, plans, doc, survey, body.lang)
+        result["regulation"] = review
+        if plans and any(x.get("blocking") for x in review["checks"]):
+            result["warnings"].append(
+                "Une contradiction avec les pièces confirmées suspend le tracé. Vérifiez le dossier et les cotes."
+                if body.lang == "fr" else
+                "Drawing paused due to conflicting confirmed evidence. Review the file and measurements.")
+            result.update(choices=[], floors=[], alternatives=0, token=None, ready=False)
+            return result, []
     if plans:
         views = [[{k: p.get(k) for k in ("cells", "geometry", "openings", "objects", "level", "width",
                                           "depth", "court_mm", "height_mm", "elevation_mm", "quality")} for p in stack]
                  for stack in plans]
-        payload = json.dumps([data, views], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+        payload = json.dumps([data, views, result["regulation"], regulation_catalog.REVISION], sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
         result["token"] = signature(secret, scope, "review", sha256(payload).digest()).hex()
     return result, plans
 

@@ -1125,6 +1125,10 @@ async def verify(app):
 async def run(app):
     if not selected():
         return
+    if os.getenv("SMK_PREVIEW_SUITE", "").startswith("regulations:"):
+        from regulation_probe import arm
+        arm(app, os.environ["SMK_PREVIEW_SUITE"])
+        return
     if os.getenv("SMK_PREVIEW_SUITE") == "habitat":
         from verify_p14 import preview
         app.state.habitat_check = asyncio.create_task(asyncio.to_thread(preview, log))

@@ -194,6 +194,7 @@ class Conversation:
                 self.block(t("Ligne non confirmée. Vérifiez le lot.", "Unconfirmed row. Check the lot."))
         self.out["rules"] = self.out["rules"][:1] + public(self.rules, self.lang, kind)
         self.out["rules"][0]["status"] = "ok" if kind == r["kind"] else "review"
+        self.out["selected_lot"] = dict(number=number, phase=r["phase"], kind=kind, page=r["page"])
         if kind.split()[0] != "R+2":
             self.block(t("Type identifié, hors du modèle R+2 avec cour. Aucune réduction à trois niveaux.",
                          "Outside the R+2 courtyard model. No floor has been removed."))

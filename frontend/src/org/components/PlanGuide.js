@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
+import RegulationPanel, { RegulationFindings, territoryPayload } from "./RegulationPanel";
 import { downloadLocal } from "./studyFiles";
 
 const muted = { color:"var(--ink-muted)" };
@@ -260,6 +261,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const tr = (a,b)=>fr ? a : b;
   const [file,attach] = useState(null);
   const [reading,read] = useState(null);
+  const [territory,setTerritory] = useState({});
+  const [dirty,setDirty] = useState(false);
+  const [session,setSession] = useState(0);
+  const context = territoryPayload(territory);
   const [impactFile,attachImpact] = useState(null);
   const [impactReading,readImpact] = useState(null);
   const [adjustments,setAdjustments] = useState({});
@@ -284,12 +289,14 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const question = report?.question;
   const rules = report?.rules ?? reading?.rules ?? [];
   const warnings = [...new Set([...(report?.warnings ?? reading?.warnings ?? []),...(preview?.warnings || [])])];
-  const provisional = warnings.length>0 || rules.some(r=>r.status!=="ok");
+  const checks = report?.regulation?.checks;
+  const provisional = warnings.length>0 || rules.some(r=>r.status!=="ok") ||
+    checks?.some(c=>(c.variant==null || c.variant===index) && ["missing","warning","review"].includes(c.status));
   const choices = report?.choices?.length ? report.choices : [{floors:report?.floors}];
   const choice = choices[index];
-  const ready = (!impactFile || !!impactReading) && report?.ready===true && !!report.token && !question && !rules.some(r=>r.status==="blocked")
+  const ready = !dirty && !checks?.some(c=>c.blocking) && (!impactFile || !!impactReading) && report?.ready===true && !!report.token && !question && !rules.some(r=>r.status==="blocked")
     && report.alternatives===choices.length && !!choice?.floors?.length;
-  const canStart = (!!text.trim() || !!file) && text.length<=4000;
+  const canStart = !!context && (!!text.trim() || !!file) && text.length<=4000;
   const canReply = !!reply.trim() && reply.length<=500 && history.length<16;
   const checkImpact = ["impact","impact_source","survey","void","corner"].includes(question?.key)
     || report?.impact_comparison?.status==="conflict";
@@ -298,11 +305,16 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   function invalidate() {
     show(null); selectFloor(0); approve(false); fail("");
   }
+  function changeTerritory(next) {
+    toggle(true); invalidate(); setTerritory(next); setDirty(!!report);
+  }
   function edit() {
+    setDirty(false); setTerritory(t=>({...t,confirmed:false}));
     invalidate(); remember([]); setReport(null); pick(0); write(""); setAdjustments({}); setChange("");
   }
   useEffect(()=>{
     if (!guided) {
+      setTerritory({}); setDirty(false); setSession(n=>n+1);
       attach(null); read(null); attachImpact(null); readImpact(null); setAdjustments({}); setChange(""); remember([]); setReport(null); write("");
       pick(0); approve(false); show(null); selectFloor(0); fail("");
     }
@@ -350,7 +362,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     });
   }
   function payload(turns=history,mode=balanced,doc=reading,im=impactReading) {
-    return {text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value})),
+    return {...context,text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value})),
       ...(im?.impact ? {impact:im.impact} : {}), ...(Object.keys(adjustments).length ? {adjustments} : {})};
   }
   function review(turns=[],mode=balanced,restore="",plan=impactFile,im=impactReading) {
@@ -373,7 +385,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         im = result.data; readImpact(im);
       }
       const {data} = await api.post(endpoint+"review",payload(turns,mode,doc,im),{timeout});
-      invalidate(); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data); setAwaitingReply(false);
+      invalidate(); setDirty(false); setBalanced(mode); pick(0); remember(turns); write(restore); setReport(data); setAwaitingReply(false);
       setRevision(n=>n+1);
     });
   }
@@ -399,7 +411,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   function changeMode(next) {
     if (next===balanced) return;
     invalidate();
-    if (report) review(history,next,reply);
+    if (report && !dirty) review(history,next,reply);
     else setBalanced(next);
   }
   function approval() {
@@ -508,6 +520,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           <p style={muted}>{turn.prompt}</p><p className="font-medium">{turn.label || turn.value}</p>
         </li>)}</ol>
       </details>}
+      {!dirty && <>
       {!!report.summary?.length && <div className="space-y-1">
         <h3 className="font-semibold">{tr("Ce que SMK a compris","What SMK understood")}</h3>
         <ul>{report.summary.map((s,i)=><li key={i}>{s}</li>)}</ul>
@@ -548,6 +561,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {tr("Esquisse indisponible. Vérifiez les points signalés ou reprenez le programme manuellement.",
             "Sketch unavailable. Review the issues below or continue manually.")}
         </p>}
+        {!ready && <RegulationFindings checks={checks} tr={tr}/>}
         <Findings warnings={!question && !ready ? [...warnings].reverse() : warnings} {...{rules,tr}}/>
       </div>
       <div className="space-y-2 rounded-lg border p-3" style={border}>
@@ -566,7 +580,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           "Pour un R+2, modifiez le terrain, la cour, la façade sur rue, les chambres, le salon, la cuisine ou l’intimité à l’entrée. Précisez « garage simple », « garage double » ou « sans garage ». Pour changer de type de logement, reprenez la demande initiale.",
           "For R+2, change the plot, courtyard, street frontage, bedroom count, reception, kitchen or entry privacy. Specify single garage, double garage or no garage. Edit the original brief to change dwelling type.")}</p>
       </div>
+      </>}
     </>}
+    <RegulationPanel key={session} endpoint={endpoint} tr={tr} draft={territory} change={changeTerritory}
+      dirty={dirty} valid={!!context} apply={()=>review(history,balanced,reply)}/>
     <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
       {tr("Mode de recherche","Search mode")}
       <select data-testid="guide-mode" className="rounded-lg border px-2 py-1.5 text-sm" style={field}
@@ -588,6 +605,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
       <SiteReview choice={choice} tr={tr}/>
       <FloorSummary floors={choice.floors} fr={fr} tr={tr}/>
+      <RegulationFindings checks={checks} index={index} label={choice.label} tr={tr}/>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1" data-testid="guide-confirm" checked={consent}
           onChange={e=>{invalidate();approve(e.target.checked);}}/>
@@ -625,7 +643,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     {pending && <p role="status" style={muted}>{pending}</p>}
     {error && <p ref={errorBox} role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
     {guided && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>
-      {!!history.length && <GhostBtn testId="guide-back" onClick={()=>{
+      {!dirty && !!history.length && <GhostBtn testId="guide-back" onClick={()=>{
         const previous = history[history.length-1];
         review(history.slice(0,-1),balanced,previous.label ? "" : previous.value);
       }}><ArrowLeft size={14}/>{tr("Réponse précédente","Previous answer")}</GhostBtn>}

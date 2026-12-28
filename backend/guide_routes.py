@@ -8,6 +8,8 @@ from org_routes import JWT_SECRET_ORG
 from space_program import access
 from studio_ops import director
 import guide_service as service
+import regulation_catalog
+import regulation_reader
 
 router = APIRouter(prefix="/api/org/projects/{pid}/design/guide")
 
@@ -21,6 +23,21 @@ async def bounded(request, media_type, limit):
             raise HTTPException(413, "Taille limite dépassée. / Upload too large.")
         data.extend(chunk)
     return bytes(data)
+
+
+@router.get("/regulations")
+async def regulations(pid: str, user=Depends(director)):
+    await access(pid, user)
+    return dict(items=regulation_catalog.items(), revision=regulation_catalog.REVISION)
+
+
+@router.post("/regulations/read")
+async def read_regulation(pid: str, request: Request, start: int = 1, count: int = 3,
+                          ocr_lang: Literal["fra", "ara", "fra+ara", "ara+fra"] = "fra+ara",
+                          user=Depends(director)):
+    await access(pid, user)
+    raw = await bounded(request, "application/pdf", regulation_reader.PDF_LIMIT)
+    return await run_in_threadpool(service.read_regulation, raw, start, count, ocr_lang)
 
 
 @router.post("/document")

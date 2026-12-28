@@ -384,3 +384,116 @@ test("P14 mixed-use example is editable and does not submit automatically",async
   expect(find("design-text").value).toContain("un appartement indépendant par étage");
   expect(api.post).not.toHaveBeenCalled();
 });
+
+test("P15 keeps parcel evidence tied to each review, revision and export, then revokes approval on edit",async()=>{
+  await mount();
+  await field("design-text",text);
+  const location = {city:"Marrakech",zone:"E2",usage:"R+2",phase:"3",lot:"122",reference:"Plan 1, p. 2"};
+  expect(find("reg-confirm").disabled).toBe(true);
+  for (const [key,value] of Object.entries(location)) await field("reg-"+key,value);
+  await field("reg-max_height","10,5001");
+  expect(find("guide-start").disabled).toBe(true);
+  await field("reg-max_height","10,5"); await click("reg-confirm");
+  const territory = {...location,confirmed:true,measurements:{max_height:10.5}};
+  const reviewed = {...ready,regulation:{checks:[
+    {code:"scope",label:"Commune",source:"Règlement local",status:"review",detail:"À préciser"},
+    {code:"height",label:"Hauteur A",variant:0,status:"warning",detail:"Valeur dépassée",source:"Plan 1"},
+    {code:"height",label:"Hauteur B",variant:1,status:"checked",detail:"Comparaison",source:"Plan 1"}]}};
+  response(start); await click("guide-start");
+  expect(latest()[1].territory).toEqual(territory);
+  response(reviewed); await click("guide-option-0");
+  expect(find("reg-checks").textContent).toContain("Hauteur A");
+  expect(find("reg-checks").textContent).not.toContain("Hauteur B");
+  expect(find("reg-checks").textContent).toContain("Règlement local");
+  await field("guide-change","2 chambres");
+  response({report:reviewed,adjustments:{rooms:"2"},answers:[{key:"court",value:"3x4"}]});
+  await click("guide-revise");
+  expect(latest()[1].territory).toEqual(territory);
+  await click("guide-choice-1");
+  expect(find("reg-checks").textContent).toContain("Hauteur B");
+  expect(find("reg-checks").textContent).not.toContain("Hauteur A");
+  await click("guide-confirm");
+  response(preview(choice)); await click("guide-draw");
+  expect(latest()[1].territory).toEqual(territory);
+  response(new Blob(["drawing"])); await click("guide-pdf");
+  expect(latest()[1].territory).toEqual(territory);
+  await field("reg-lot","123");
+  expect(find("reg-confirm").checked).toBe(false);
+  for (const id of ["guide-preview","guide-pdf","guide-confirm","reg-checks"]) expect(find(id)).toBeNull();
+  await field("guide-mode","standard");
+  response(reviewed); await click("reg-apply");
+  expect(latest()[1]).toMatchObject({balanced:false,territory:{lot:"123"},answers:[{key:"court",value:"3x4"}],adjustments:{rooms:"2"}});
+  expect(latest()[1].territory.confirmed).toBeFalsy();
+  expect(find("guide-confirm").checked).toBe(false);
+  await click("guide-manual");
+  expect(find("reg-city").value).toBe("");
+});
+
+test("P15 regulation reading uses a separate PDF, requires explicit upload and shows original pages as text",async()=>{
+  await mount("en"); await attach(pdf);
+  const regulation = new File(["%PDF-1.7"],"law.pdf",{type:"application/pdf"});
+  const pick = file=>act(async()=>{
+    const el = find("reg-file");
+    Object.defineProperty(el,"files",{value:[file],configurable:true});
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await pick({name:"large.pdf",size:16*1024*1024+1});
+  expect(host.textContent).toContain("16 MiB");
+  expect(find("reg-read")).toBeNull();
+  await pick(regulation);
+  await field("reg-page","63");
+  expect(api.post).not.toHaveBeenCalled();
+  response({pages:[{page:63,source:"ocr",text:"<em>قانون</em>",signals:[{reference:"Loi",excerpt:"Extrait"}]}],
+    total:80,next:64,partial:true,matches:[{id:"02",title:"Urbanisme"}]});
+  await click("reg-read");
+  expect(latest()).toEqual([url+"regulations/read",regulation,expect.objectContaining({params:{start:63,count:3,ocr_lang:"fra+ara"}})]);
+  expect(find("reg-reading").querySelector("em")).toBeNull();
+  for (const word of ["قانون","63 / 80","Urbanisme","Partial","Extrait"]) expect(find("reg-reading").textContent).toContain(word);
+  response({pages:[{page:64,source:"text",text:"Text"}],total:80});
+  await click("reg-next"); expect(latest()[2].params.start).toBe(64);
+  expect(find("reg-reading").textContent).not.toContain("قانون");
+  response(documentData); response(start); await click("guide-start");
+  expect(api.post.mock.calls.at(-2)[1]).toBe(pdf);
+  expect(latest()[1]).not.toHaveProperty("territory");
+  expect(latest()[1].document).toEqual(documentData.document);
+});
+
+test("P15 catalogue filtering and user choice keep the municipal source explicit",async()=>{
+  await mount();
+  api.get.mockResolvedValue({data:{items:[
+    {id:"01",title:"Profession",url:"https://example.org/regulation"},
+    {id:"21",title:"Arrêté",scope:"Casablanca",url:"javascript:alert(0)"},
+  ]}});
+  await act(async()=>{
+    const library = find("reg-library").parentElement;
+    library.open=true;
+    library.dispatchEvent(new Event("toggle"));
+  });
+  expect(api.get).toHaveBeenCalledWith(url+"regulations",expect.anything());
+  expect(find("reg-list").querySelectorAll("a")).toHaveLength(1);
+  await field("reg-search","arrete");
+  expect(find("reg-source-01")).toBeNull();
+  await click("reg-source-21"); await field("reg-city","Marrakech");
+  await field("design-text",text); response(start); await click("guide-start");
+  expect(latest()[1].territory).toEqual({source_ids:["21"],city:"Marrakech"});
+});
+
+test("P15 shows every blocking variant in full, outside disclosures, with no drawing or export",async()=>{
+  await mount();
+  await field("design-text",text);
+  const checks = [0,1,2].map(variant=>({code:"court",status:"warning",blocking:true,variant,
+    label:"Cour",detail:"Écart mesuré pour le dessin "+variant,source:"Source "+variant}));
+  response({ready:false,choices:[],regulation:{checks}});
+  await click("guide-start");
+  const blockers = find("reg-blockers");
+  expect(blockers.closest("details")).toBeNull();
+  expect(blockers.querySelectorAll("li")).toHaveLength(3);
+  for (const c of checks) {
+    expect(blockers.textContent).toContain("Variante "+String.fromCharCode(c.variant+65));
+    expect(blockers.textContent).toContain(c.detail);
+    expect(blockers.textContent).toContain(c.source);
+  }
+  expect(find("guide-confirm")).toBeNull();
+  expect(find("guide-draw")).toBeNull();
+  expect(find("guide-pdf")).toBeNull();
+});
