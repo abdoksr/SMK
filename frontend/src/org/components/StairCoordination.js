@@ -64,7 +64,7 @@ export function StairComparison({ original, choice, tr, fr }) {
   </div>;
 }
 
-export function BuildingExchange({ endpoint, approval, levels, perform, busy, fr, tr }) {
+export function BuildingExchange({ endpoint, approval, levels, perform, busy, fr, tr, dual }) {
   const picker=useRef(null);
   const [file,select]=useState(null);
   const [result,show]=useState(null);
@@ -84,7 +84,7 @@ export function BuildingExchange({ endpoint, approval, levels, perform, busy, fr
       if (!data?.size || !["application/zip","application/octet-stream"].includes(data.type)) {
         throw new Error("Invalid package");
       }
-      downloadLocal(data,"SMK-L-V"+(approval().index+1)+".zip");
+      downloadLocal(data,"SMK-L-V"+(approval().index+1)+(dual ? "-A3" : "")+".zip");
     });
   }
   function check() {
@@ -105,6 +105,9 @@ export function BuildingExchange({ endpoint, approval, levels, perform, busy, fr
   }
   return <div className="space-y-3 rounded-lg border p-3" style={border} data-testid="guide-building">
     <h3 className="font-medium">{tr("Tous les niveaux","All floors")} · {levels.length}</h3>
+    {dual && <p data-testid="building-dual" className="text-sm">{tr(
+      "Deux planches par niveau, présentation et technique, plus la coupe de l’escalier.",
+      "Presentation and technical sheets for each floor, plus the stair section.")}</p>}
     <p className="text-xs" style={muted}>{tr("Les dessins utilisent la même origine. Vérifiez le fichier IFC d’étude dans votre logiciel.",
       "The drawings share an origin. Review the study IFC in your software.")}</p>
     <PrimaryBtn testId="building-export" onClick={download} disabled={busy}>
@@ -112,6 +115,9 @@ export function BuildingExchange({ endpoint, approval, levels, perform, busy, fr
     </PrimaryBtn>
     <details data-testid="building-return">
       <summary className="cursor-pointer font-medium">{tr("Comparer un retour DXF complet","Compare a returned DXF set")}</summary>
+      {dual && <p className="mt-2 text-xs font-medium">{tr(
+        "Utilisez uniquement les DXF techniques à la racine du ZIP. Excluez le dossier Presentation.",
+        "Use only the technical DXFs at the top level of the ZIP. Exclude the Presentation folder.")}</p>}
       <p className="my-2 text-xs">{tr(
         "Réexportez chaque niveau en millimètres avec son nom de fichier d’origine, puis regroupez uniquement les DXF dans un ZIP de 4 Mio maximum.",
         "Re-export each floor in millimetres with its original filename, then zip the DXFs only, up to 4 MiB.")}</p>

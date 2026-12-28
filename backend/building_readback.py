@@ -50,7 +50,11 @@ def _geometry(counts, pts, closed):
         counts[b, axis] -= 1
 
 
-def _collect(entity, result):
+ART = {"SMK-P22-"+n for n in ("MURS","CLOISONS","PORTES","FENETRES","ESCALIER","COUPE-ESCALIER",
+                              "MOBILIER-DETAIL","SANITAIRES-DETAIL","ANNOTATIONS","COUR","LIMITES")}
+
+
+def _collect(entity, result, visible=False):
     if not entity:
         return
     kind = entity[0][1]
@@ -72,13 +76,16 @@ def _collect(entity, result):
         return _number(one(k)), _number(one(k+10))
 
     layer = one(8, "0")
-    if layer not in LAYERS or one(67, "0") == "1":
+    # Hatches are graphic fills only. Compare their editable outlines and
+    # the original P21 geometry independently, never rely on hidden layers alone.
+    artwork = visible and layer in ART
+    if (layer not in LAYERS and not artwork) or one(67, "0") == "1" or (artwork and kind=="HATCH"):
         return
     if (one(67,"0") != "0" or any(float(v) != 0 for k in (30,31,32,33,34,38,39,210,220)
                                   for v in args[k]) or float(one(230,"1")) != 1):
         raise ValueError("Invalid elevation")
     counts = result[layer]
-    if kind == "TEXT" and layer in TEXT:
+    if kind == "TEXT" and (layer in TEXT or layer=="SMK-P22-ANNOTATIONS"):
         h, v = int(one(72, "0")), int(one(73, "0"))
         anchor = point(11 if h or v else 10)
         counts["label", normalize("NFC", one(1)), anchor, h, v, _number(one(50, "0")) % 360000] += 1
@@ -102,7 +109,7 @@ def _collect(entity, result):
         raise ValueError("Unsupported entity on compared layer")
 
 
-def signature(data):
+def signature(data, *, visible=False):
     if not data or len(data) > 2_000_000 or b"\x00" in data or data.count(b"\n") > 120000:
         raise ValueError("DXF size")
     lines = data.decode("utf-8-sig").splitlines()
@@ -115,7 +122,7 @@ def signature(data):
         if eof:
             raise ValueError("Extra data after EOF")
         if k == 0:
-            _collect(entity, result)
+            _collect(entity, result, visible)
             entity = []
             if v == "SECTION":
                 if section or i+1 >= len(pairs) or pairs[i+1][0] != 2:
@@ -148,9 +155,9 @@ def signature(data):
     return result
 
 
-def compare(original, data, fr):
+def compare(original, data, fr, *, visible=False):
     try:
-        returned = signature(data)
+        returned = signature(data,visible=visible)
     except ValueError as err:
         if str(err) == "units":
             return ["Unité millimètre absente." if fr else "Missing millimetre unit."]
@@ -158,5 +165,5 @@ def compare(original, data, fr):
             return ["Origine décalée." if fr else "Shifted origin."]
         return ["DXF illisible, incomplet ou entités non prises en charge." if fr
                 else "Unreadable, incomplete or unsupported DXF."]
-    changed = sorted(k for k in LAYERS if original.get(k) != returned.get(k))
+    changed = sorted(k for k in (LAYERS | ART if visible else LAYERS) if original.get(k) != returned.get(k))
     return [("Écart sur " if fr else "Changed layer ")+name for name in changed]

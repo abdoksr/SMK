@@ -112,6 +112,8 @@ class Revision(Review):
 
 
 class Choice(Review):
+    # A graphic view of the same approved study, never a solver input.
+    sheet_style: Literal["classic","presentation","technique"] = "classic"
     token: str = Field(pattern="^[a-f0-9]{64}$")
     confirmed: bool = Field(strict=True)
     index: int = Field(ge=0, le=2, strict=True)
@@ -328,14 +330,22 @@ def serve(body, secret, scope, fmt, raw=None):
         if body.index >= len(plans) or body.floor >= len(plans[body.index]):
             raise HTTPException(422, "Variante ou niveau absent. / Invalid option or level.")
         stack = plans[body.index]
+        style = body.sheet_style
+        alternate = style != "classic"
+        if alternate:
+            import studio_sheets
+            if not all(studio_sheets.supports(p) for p in stack):
+                if fmt != "preview":
+                    raise HTTPException(422,"Utilisez la planche classique pour cette géométrie. / Use the classic sheet for this geometry.")
+                style = "classic"
         if fmt in ("building","check"):
             if body.stair_kind != "l" or not stack[0].get("stair_review"):
                 raise HTTPException(422, "Une étude en L est requise. / An L study is required.")
             import building_exchange
             try:
                 if fmt == "check":
-                    return building_exchange.check(stack,body.lang,raw)
-                return building_exchange.package(stack,body.lang)
+                    return building_exchange.check(stack,body.lang,raw,studio=alternate)
+                return building_exchange.package(stack,body.lang,studio=alternate)
             except ValueError as exc:
                 raise HTTPException(422, "Échange non vérifiable. / Invalid exchange.") from exc
         if fmt == "preview":
@@ -344,9 +354,25 @@ def serve(body, secret, scope, fmt, raw=None):
             if body.stair_kind == "l":
                 import vertical_section
                 section = vertical_section.svg(stack,body.lang)
-            return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang), cad=drawing_reference(p),
+            view = {}
+            if alternate:
+                view["sheet_style"] = style
+                if style == "classic":
+                    view["sheet_warning"] = ("Cette géométrie utilise la planche classique." if body.lang=="fr" else
+                                             "The classic sheet is used for this geometry.")
+            def render(p):
+                if style=="classic":
+                    return guide_files.svg(p,body.lang)
+                return studio_sheets.svg(p,body.lang,style)
+            return dict(floors=[dict(guide.floor_summary(p), svg=render(p), cad=drawing_reference(p),
                                     stairs=_stair_seed(p)) for p in stack],
-                        warnings=result["warnings"], section_svg=section)
+                        warnings=result["warnings"], section_svg=section, **view)
+        if alternate:
+            import studio_cad
+            try:
+                return {"pdf": studio_sheets.pdf,"dxf": studio_cad.dxf}[fmt](stack[body.floor],body.lang,style)
+            except ValueError as exc:
+                raise HTTPException(422,"Planche non vérifiable. / Unverified sheet.") from exc
         return {"pdf": guide_files.pdf, "dxf": guide_files.dxf}[fmt](stack[body.floor], body.lang)
     finally:
         _gate.release()

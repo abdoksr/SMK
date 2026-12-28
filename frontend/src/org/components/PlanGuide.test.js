@@ -82,7 +82,7 @@ test("one sentence leads to one question. Options, variants, explicit review and
   await click("guide-confirm");
   response(preview(choice)); await click("guide-draw");
   const approved = {...answered,token:ready.token,confirmed:true,index:1};
-  expect(latest()).toEqual([url+"preview",approved,{timeout:180000}]);
+  expect(latest()).toEqual([url+"preview",{...approved,sheet_style:"presentation"},{timeout:180000}]);
   expect(find("guide-preview").querySelector("svg text")).toBeNull();
   expect(find("guide-preview").querySelector("img").src).toBe("blob:local-test");
   await click("guide-zoom");
@@ -870,4 +870,88 @@ test("unknown beams remain unknown, surveyed beams are checked and bound to ever
   await click("beam-0-remove");
   response(offerL);await click("guide-study-l");
   expect(latest()[1].beams).toBeUndefined();
+});
+
+test("an approved sheet changes view, keeps its selected level and exports only the displayed style",async()=>{
+  await mount();
+  await field("design-text",text);
+  response(ready); await click("guide-start");
+  await click("guide-confirm");
+  response({...preview(floors),sheet_style:"presentation"}); await click("guide-draw");
+  expect(find("guide-sheet-presentation").getAttribute("aria-pressed")).toBe("true");
+  await field("guide-floor","1");
+  response(pdf); await click("guide-pdf");
+  expect(latest()[1]).toMatchObject({sheet_style:"presentation",floor:1});
+  expect(downloadLocal).toHaveBeenLastCalledWith(pdf,"SMK-V1-R+1-presentation.pdf");
+  response({...preview(floors),sheet_style:"technique"}); await click("guide-sheet-technique");
+  expect(latest()[1]).toMatchObject({sheet_style:"technique",token:ready.token,index:0,confirmed:true});
+  expect(find("guide-floor").value).toBe("1");
+  expect(find("guide-sheet-technique").getAttribute("aria-pressed")).toBe("true");
+  const dxf=new Blob(["DXF"]);
+  response(dxf); await click("guide-dxf");
+  expect(latest()[1]).toMatchObject({sheet_style:"technique",floor:1});
+  expect(downloadLocal).toHaveBeenLastCalledWith(dxf,"SMK-V1-R+1-technique.dxf");
+  response(preview(floors)); await click("guide-sheet-classic");
+  expect(latest()[1].sheet_style).toBeUndefined();
+  expect(find("guide-sheet-classic").getAttribute("aria-pressed")).toBe("true");
+  response(pdf); await click("guide-pdf");
+  expect(downloadLocal).toHaveBeenLastCalledWith(pdf,"SMK-V1-R+1.pdf");
+  const n=api.post.mock.calls.length;
+  await click("guide-sheet-classic");
+  expect(api.post).toHaveBeenCalledTimes(n);
+});
+
+test("a classic fallback is announced and never downloads a presentation file by mistake",async()=>{
+  await mount("en"); await field("design-text",text);
+  response(ready); await click("guide-start"); await click("guide-confirm");
+  response({...preview(floors),sheet_style:"classic",sheet_warning:"Layout not supported here."});
+  await click("guide-draw");
+  expect(find("guide-sheet-detail").textContent).toBe("Layout not supported here.");
+  expect(find("guide-sheet-classic").getAttribute("aria-pressed")).toBe("true");
+  response(pdf);await click("guide-pdf");
+  expect(latest()[1].sheet_style).toBeUndefined();
+  expect(downloadLocal).toHaveBeenLastCalledWith(pdf,"SMK-V1-RDC.pdf");
+  api.post.mockRejectedValueOnce({response:{status:422,data:{detail:"Sheet unavailable"}}});
+  await click("guide-sheet-technique");
+  expect(find("guide-error").textContent).toContain("Sheet unavailable");
+  expect(find("guide-sheet-classic").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("dual L folder includes both views, follows confirmation and compares the technical DXFs",async()=>{
+  await originalU();
+  response(offerL); await click("guide-study-l"); await click("guide-confirm");
+  response({...previewL(),sheet_style:"presentation"}); await click("guide-draw");
+  expect(find("building-export")).toBeNull();
+  await click("guide-retain-l");
+  response({...previewL(),sheet_style:"technique"}); await click("guide-sheet-technique");
+  expect(find("building-dual").textContent).toContain("Deux planches");
+  expect(find("building-return").textContent).toContain("Excluez le dossier Presentation");
+  const archive=new File(["PK"],"return.zip",{type:"application/zip"});
+  response(archive);await click("building-export");
+  expect(latest()[1]).toMatchObject({sheet_style:"presentation",token:"signed-L",stair_kind:"l"});
+  expect(downloadLocal).toHaveBeenCalledWith(archive,"SMK-L-V1-A3.zip");
+  await act(async()=>{
+    const el=find("building-file");
+    Object.defineProperty(el,"files",{value:[archive],configurable:true});
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  response({ok:false,levels:[],issues:["RDC manquant"]});await click("building-check");
+  expect(JSON.parse(latest()[1].get("choice"))).toMatchObject({sheet_style:"presentation",token:"signed-L"});
+  response(previewL());await click("guide-sheet-classic");
+  expect(find("building-dual")).toBeNull();
+  expect(find("building-report")).toBeNull();
+  expect(find("building-check").disabled).toBe(true);
+  await click("guide-cancel-l");
+  expect(find("building-export")).toBeNull();
+  expect(find("guide-sheet-classic").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("changing the drawing style cannot substitute a different staircase",async()=>{
+  await originalU();
+  const wrong=preview(levelsU);
+  wrong.floors[0].stairs={risers:16};
+  response({...wrong,sheet_style:"technique"});await click("guide-sheet-technique");
+  expect(find("guide-preview")).toBeNull();
+  expect(find("guide-confirm").checked).toBe(false);
+  expect(find("guide-error").textContent).toContain("diffère");
 });

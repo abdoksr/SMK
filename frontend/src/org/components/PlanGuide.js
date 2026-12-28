@@ -3,7 +3,7 @@ import { StairLink } from "./StairStudy";
 import FieldReview from "./FieldReview";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { BeamEditor, beamMeasurements, BuildingExchange, canCoordinate, matchesProposal, StairComparison } from "./StairCoordination";
-import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
+import { Armchair, ArrowLeft, ArrowUp, Download, Layers, Paperclip, Ruler, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
@@ -281,6 +281,38 @@ function FloorSummary({ floors, fr, tr }) {
   </div>;
 }
 
+function sheetViews(tr) {
+  return {
+    presentation:{icon:Armchair, label:tr("Présentation","Presentation"),
+      detail:tr("Plan meublé en couleur, sans cotes intérieures.","Furnished colour plan without internal dimensions.")},
+    technique:{icon:Ruler, label:tr("Technique","Technical"),
+      detail:tr("Plan sobre avec les chaînes de cotes à l’extérieur.","Line drawing with external dimension chains.")},
+    classic:{icon:Layers, label:tr("Classique","Classic"),
+      detail:tr("Plan coté d’origine avec les repères des pièces.","Original dimensioned drawing with room markers.")},
+  };
+}
+
+function SheetSelector({tr,selected,choose,busy,warning}) {
+  const views=sheetViews(tr);
+  return <div className="space-y-2">
+    <div role="group" aria-label={tr("Style de planche","Sheet style")} data-testid="guide-sheets"
+      className="grid grid-cols-3 gap-1 rounded-lg border p-1 sm:inline-flex" style={border}>
+      {Object.entries(views).map(([value,{label,icon:Icon}])=>{
+        const active=selected===value;
+        return <button key={value} type="button" data-testid={"guide-sheet-"+value}
+          aria-pressed={active} disabled={busy} onClick={()=>{if (!active) choose(value);}}
+          className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-xs font-medium sm:flex-row sm:gap-2 sm:px-3 sm:text-sm"
+          style={active ? {background:"var(--org-accent)",color:"white"} : muted}>
+          <Icon size={15} aria-hidden="true"/><span>{label}</span>
+        </button>;
+      })}
+    </div>
+    <p role="status" className="text-xs" style={muted} data-testid="guide-sheet-detail">
+      {warning || views[selected].detail}
+    </p>
+  </div>;
+}
+
 function matchesChoice(data, choice) {
   const expected = choice?.floors;
   return !!expected?.length && data?.floors?.length===expected.length && data.floors.every((f,i)=>{
@@ -317,6 +349,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const [index,pick] = useState(0);
   const [consent,approve] = useState(false);
   const [preview,show] = useState(null);
+  const [preferredSheet,preferSheet] = useState("presentation");
+  // Exports follow the acknowledged preview, including a classic fallback.
+  const sheet=preview?.sheet_style || "classic";
+  const dual=sheet!=="classic";
   const [original,keepOriginal] = useState(null);
   const [retained,retain] = useState(false);
   const [beams,setBeams] = useState([]);
@@ -367,7 +403,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       setTerritory({}); setDirty(false); setSession(n=>n+1);
       attach(null); read(null); attachImpact(null); readImpact(null); setAdjustments({}); setChange(""); remember([]); setReport(null); write("");
       pick(0); approve(false); show(null); selectFloor(0); fail("");
-      keepOriginal(null); retain(false); setBeams([]); guidedRevision.current={};
+      keepOriginal(null); retain(false); setBeams([]); guidedRevision.current={}; preferSheet("presentation");
     }
   },[guided]);
   useEffect(()=>{
@@ -503,7 +539,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           "The beam check does not match your survey. The U is unchanged."));
         return;
       }
-      keepOriginal({report,preview,index,floor,beams,request});
+      keepOriginal({report,preview,index,floor,beams,request,preferredSheet});
       invalidate();
       setReport(data);
       pick(Math.max(0,data.choices.findIndex(c=>c.label===choice.label)));
@@ -522,23 +558,34 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   function restoreU() {
     if (!original || busy) return;
     invalidate();
-    setReport(original.report); pick(original.index); show(original.preview);
+    setReport(original.report); pick(original.index); show(original.preview); preferSheet(original.preferredSheet);
     selectFloor(original.floor); setBeams(original.beams); approve(true); keepOriginal(null);
   }
-  function approval() {
-    return {...payload(),token:report.token,confirmed:true,index};
+  function approval(style=sheet) {
+    return {...payload(),token:report.token,confirmed:true,index,...(style==="classic" ? {} : {sheet_style:style})};
   }
-  function draw() {
+  function bundleApproval() {
+    return approval(dual ? "presentation" : "classic");
+  }
+  function draw(style=preferredSheet) {
     if (!ready || !consent || busy) return;
     perform(tr("Préparation de l’esquisse…","Preparing your sketch…"),async ()=>{
-      const {data} = await api.post(endpoint+"preview",approval(),{timeout});
-      if (!matchesChoice(data,choice) || (original && data.floors.some(f=>f.stairs?.kind!=="l"))) {
+      const {data} = await api.post(endpoint+"preview",approval(style),{timeout});
+      const actual=data?.sheet_style ?? "classic";
+      if (!matchesChoice(data,choice) || (original && data.floors.some(f=>f.stairs?.kind!=="l")) ||
+          (actual!==style && actual!=="classic") ||
+          (preview && data.floors.some((f,i)=>f.cad?.id!==preview.floors[i].cad?.id ||
+            JSON.stringify(f.stairs ?? null)!==JSON.stringify(preview.floors[i].stairs ?? null)))) {
         invalidate();
         fail(tr("L’aperçu diffère du programme confirmé. Vérifiez la demande avant de poursuivre.",
           "The preview differs from the confirmed brief. Please review it before proceeding."));
         return;
       }
-      show(data); selectFloor(0);
+      preferSheet(style);
+      show({...data,sheet_style:actual,sheet_warning:data.sheet_warning || (style!==actual ?
+        tr("La présentation demandée est indisponible pour cette étude. La planche classique sera exportée.",
+           "This study cannot use the requested style. Exports will use the classic sheet.") : "")});
+      if (!preview) selectFloor(0);
     });
   }
   function download(format) {
@@ -546,7 +593,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     perform(tr("Préparation du fichier…","Preparing the file…"),async ()=>{
       const {data} = await api.post(endpoint+"export/"+format,{...approval(),floor},{timeout,responseType:"blob"});
       const label = preview.floors[floor].label.replace(/[^a-z0-9+-]+/gi,"-");
-      downloadLocal(data,(original ? "SMK-L-V":"SMK-V")+(index+1)+"-"+label+"."+format);
+      downloadLocal(data,(original ? "SMK-L-V":"SMK-V")+(index+1)+"-"+label+(dual ? "-"+sheet : "")+"."+format);
     });
   }
 
@@ -745,7 +792,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           tr("Je confirme ce programme et ses hypothèses pour l’esquisse.",
             "I confirm this brief and its assumptions for the sketch.")}</span>
       </label>
-      {!preview ? <PrimaryBtn testId="guide-draw" disabled={!consent || busy} onClick={draw}>
+      {!preview ? <PrimaryBtn testId="guide-draw" disabled={!consent || busy} onClick={()=>draw()}>
         {tr("Tracer l’esquisse 2D","Draw 2D sketch")}
       </PrimaryBtn> : <div ref={previewBox} data-testid="guide-preview" className="scroll-mt-24 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -755,8 +802,9 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
             {preview.floors.map((f,i)=><option key={i} value={i}>{f.label}</option>)}
           </select>
         </div>
-        <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
-          label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
+        <SheetSelector selected={sheet} choose={draw} warning={preview.sheet_warning} {...{tr,busy}}/>
+        <Drawing key={sheet+"-"+floor} tr={tr} svg={preview.floors[floor].svg}
+          label={sheetViews(tr)[sheet].label+" · "+preview.floors[floor].label}/>
         {canStudy && <BeamEditor levels={preview.floors} rows={beams} update={setBeams} {...{fr,tr}}/>}
         {!original && <div className="flex flex-wrap gap-2">
           {canStudy && <PrimaryBtn testId="guide-study-l" disabled={busy || !beamMeasurements(beams)} onClick={studyL}>
@@ -790,13 +838,14 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           </div>
         </div>}
         {(!original || retained) && <>
-        {original && <BuildingExchange {...{endpoint,approval,perform,busy,fr,tr}} levels={preview.floors}/>}
+        {original && <BuildingExchange key={dual?"dual":"classic"} {...{endpoint,perform,busy,fr,tr,dual}}
+          approval={bundleApproval} levels={preview.floors}/>}
         <div className="flex flex-wrap items-center gap-2">
-          <span>{tr("Exporter ce niveau","Export this floor")}</span>
+          <span>{tr("Exporter","Export")} · {preview.floors[floor].label} · {sheetViews(tr)[sheet].label}</span>
           {["pdf","dxf"].map(format=><GhostBtn key={format} testId={"guide-"+format} onClick={()=>download(format)}>
             <Download size={15}/>{format.toUpperCase()}</GhostBtn>)}
         </div>
-        {preview.floors[floor].cad && <ArchicadTest floors={preview.floors} key={index+"-"+floor} plan={preview.floors[floor].cad} fr={fr}/>}
+        {preview.floors[floor].cad && <ArchicadTest floors={preview.floors} key={index+"-"+floor+"-"+sheet} plan={preview.floors[floor].cad} fr={fr}/>}
         </>}
       </div>}
     </>}

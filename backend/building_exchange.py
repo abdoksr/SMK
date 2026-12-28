@@ -73,17 +73,30 @@ paper layout and software provenance are outside its scope.
 """
 
 
-def package(stack, lang="fr"):
+def package(stack, lang="fr", *, studio=False):
     names = _names(stack)
     target = BytesIO()
     pages = []
     meta = dict(units="mm", origin_xy=[0, 0], drawing="2D", levels=[], status="concept")
+    if studio:
+        import studio_sheets, studio_cad
+        meta.update(styles=list(studio_sheets.STYLES), dimensioned_at_root=True)
     with ZipFile(target, "w", compression=ZIP_DEFLATED) as archive:
         for name, plan in zip(names, stack):
             source = guide_files.dxf(plan, lang)
             signature(source)
-            archive.writestr(name, source)
-            pages.append(guide_files.pdf(plan, lang))
+            if studio:
+                for style in studio_sheets.STYLES:
+                    drawing=studio_sheets.scene(plan,lang,style)
+                    data=studio_cad.dxf(plan,lang,style,drawing=drawing,source=source)
+                    path="Presentation/"+name if style=="presentation" else name
+                    if style=="technique":
+                        signature(data,visible=True)
+                    archive.writestr(path,data)
+                    pages.append(studio_sheets.pdf(plan,lang,style,drawing=drawing))
+            else:
+                archive.writestr(name, source)
+                pages.append(guide_files.pdf(plan, lang))
             stair = plan["level"]["stairs"]
             meta["levels"].append(dict(
                 file=name, label=plan["label"], elevation_mm=plan["elevation_mm"],
@@ -100,11 +113,15 @@ def package(stack, lang="fr"):
         archive.writestr("Planches.pdf", _merge(pages))
         archive.writestr("Maquette.ifc", building_ifc.export(stack, lang))
         archive.writestr("Manifeste.json", json.dumps(meta, ensure_ascii=False, indent=2))
-        archive.writestr("Controle.txt", _instructions(lang == "fr"))
+        detail=""
+        if studio:
+            detail=("Deux vues par niveau. Comparer uniquement les DXF techniques à la racine. Les vues du dossier Presentation sont exclues du contrôle. Les calques historiques masqués conservent les données du plan.\n" if lang=="fr" else
+                    "Two sheets per level. Compare only the dimensioned DXFs at the root. Presentation copies excluded. Hidden reference layers preserve source data.\n")
+        archive.writestr("Controle.txt", detail+_instructions(lang == "fr"))
     return target.getvalue()
 
 
-def _read(raw, names):
+def _read(raw, names, *, studio=False):
     """Do not extract paths, process nested archives or open user PDF/IFC content."""
     extras = {"coupe.pdf", "coupe.dxf", "planches.pdf", "maquette.ifc", "manifeste.json", "controle.txt"}
     if not raw.startswith(b"PK\x03\x04") or len(raw) > LIMIT:
@@ -122,6 +139,9 @@ def _read(raw, names):
             if item.is_dir():
                 continue
             base = path.rsplit("/", 1)[-1].casefold()
+            if studio and path.casefold()=="presentation/"+base and base in allowed:
+                # Optional copies have a separate view, never a substitute for the technical level.
+                continue
             if base in extras:
                 continue
             key = allowed.get(base)
@@ -136,12 +156,12 @@ def _read(raw, names):
     return returned
 
 
-def check(stack, lang, raw):
+def check(stack, lang, raw, *, studio=False):
     """Compare each returned model with the server's own recomputed export."""
     names = _names(stack)
     fr = lang == "fr"
     try:
-        returned = _read(raw, names)
+        returned = _read(raw, names,studio=studio)
     except (BadZipFile, UnicodeError, EOFError, CompressionError, ValueError, NotImplementedError):
         error = ("ZIP invalide. Garder uniquement les DXF des niveaux, avec les noms d’origine, sans doublon."
                  if fr else "Invalid ZIP. Keep only the floor DXFs, original names, no duplicates.")
@@ -151,7 +171,12 @@ def check(stack, lang, raw):
         if name not in returned:
             issues = ["Niveau absent." if fr else "Missing level."]
         else:
-            issues = compare(signature(guide_files.dxf(plan, lang)), returned[name], fr)
+            if studio:
+                import studio_cad
+                original=studio_cad.dxf(plan,lang,"technique")
+            else:
+                original=guide_files.dxf(plan,lang)
+            issues = compare(signature(original,visible=studio), returned[name], fr,visible=studio)
         rows.append(dict(label=plan["label"], file=name, elevation_mm=plan["elevation_mm"],
                          ok=not issues, issues=issues))
     return dict(ok=all(row["ok"] for row in rows), levels=rows, issues=[])
