@@ -1,4 +1,4 @@
-"""P15. Compare parcel evidence to generated plates, without changing geometry.
+"""P16. Compare parcel evidence to generated plates, without changing geometry.
 
 Only signed lot evidence or explicitly confirmed local measurements supply
 numbers. The catalogue may suggest reviews, never prescribe a dimension.
@@ -26,8 +26,8 @@ def _number(mm):
 
 
 def _section(stack):
-    # Only plates from the stepped R+2 model carry a connected building section.
-    if len(stack) != 4:
+    # Both stepped families include the rooftop plate.
+    if len(stack) not in (4,5):
         return None
     top = 0
     for p in stack:
@@ -48,10 +48,55 @@ def _void(stack):
     x, y, right, back = rect
     site_w = _mm(stack[start].get('width'))
     site_d = _mm(stack[start].get('depth'))
-    if (not (x < right and y < back) or back != site_d or min(x,y) < 0
-            or site_w is None or right > site_w or (x and right != site_w)):
+    if (site_w is None or site_d is None or not (0 <= x < right <= site_w and 0 <= y < back <= site_d)):
+        return None
+    if x and y and right < site_w and back < site_d:
+        return start, right-x, back-y, 'center'
+    if back != site_d or (x and right != site_w):
         return None
     return start, right-x, back-y, 'left' if not x else 'right'
+
+
+_SETBACKS = {
+    'front_setback': ('Recul côté rue', 'Street setback'),
+    'back_setback': ('Recul au fond', 'Rear setback'),
+    'left_setback': ('Recul à gauche', 'Left setback'),
+    'right_setback': ('Recul à droite', 'Right setback'),
+}
+
+
+def _coverage(ground):
+    """Measure the ground outline with holes, without inferring a legal definition.
+
+    Origin on the street, x right and y into the lot. Both the plate and
+    its void must agree with the drawn polygons before using any measures.
+    """
+    from shapely import Polygon, box, union_all, GEOSException
+    try:
+        width, depth = _mm(ground['width']), _mm(ground['depth'])
+        if width is None or depth is None:
+            return None
+        plot = box(0, 0, float(width), float(depth))
+        parts = [Polygon(cell['polygon']) for cell in ground['cells']]
+        for key in ('walls','partitions'):
+            parts.extend(Polygon(p) for p in ground['geometry'][key])
+        parts.extend(box(*o['box']) for o in ground['openings'] if o['kind'] != 'open')
+        if not parts or any(not p.is_valid or p.is_empty for p in parts):
+            return None
+        outline = union_all(parts)
+        if (not plot.covers(outline) or not outline.area or not outline.is_valid
+                or outline.area != sum(g.area for g in parts)):
+            return None
+        void = ground.get('court_mm')
+        if void and (outline.intersection(box(*void)).area or
+                     not outline.boundary.covers(box(*void).boundary.difference(plot.boundary))):
+            return None
+        left, front, right, back = [Decimal(str(t)) for t in outline.bounds]
+        return dict(front_setback=front, back_setback=depth-back,
+                    left_setback=left, right_setback=width-right,
+                    built=Decimal(str(outline.area)), plot=width*depth)
+    except (ValueError, TypeError, KeyError, IndexError, GEOSException):
+        return None
 
 
 def _rule(doc, code, kind):
@@ -88,7 +133,9 @@ def assess(context, result, plans, doc, survey, lang='fr'):
     city, zone, lot, phase, usage, ref, note = (
         _text(ctx.get(k)) for k in ('city','zone','lot','phase','usage','reference','note'))
     raw = ctx.get('measurements') or {}
-    fields = ('court_width','court_depth','road_width','max_height')
+    fields = ('court_width','court_depth','road_width','max_height',*_SETBACKS)
+    coverage = ctx.get('max_coverage_pct')
+    valid_pct = type(coverage) in (float, int) and 0 < coverage <= 100 and isfinite(coverage)
     dims = {k: _mm(raw.get(k)) for k in fields} if isinstance(raw, dict) else {}
     supplied = [k for k in fields if isinstance(raw, dict) and raw.get(k) is not None]
     missing = [name for name, v in ((t('commune','municipality'),city),(t('zone','zone'),zone),
@@ -172,10 +219,11 @@ def assess(context, result, plans, doc, survey, lang='fr'):
                                            'Matching labels. Verify the original and its approval.'),local)
     paused = bool(outside or collision or (doc and not valid_lot))
     confirmed = (ctx.get('confirmed') is True and not missing and not paused
-                 and usage in ('R+2','R+2 C','R+3 C')
+                 and usage in ('R+2','R+2 C','R+3','R+3 C')
+                 and (coverage is None or valid_pct)
                  and all(dims.get(k) is not None for k in supplied))
     tentative = dims if not confirmed else {}
-    if supplied and not confirmed:
+    if (supplied or coverage is not None) and not confirmed:
         add('evidence','missing',t('Cotes saisies','Entered measurements'),
             t('Compléter le périmètre et confirmer les mesures sur la pièce de référence avant comparaison.',
               'Complete the scope and confirm the measurements against the original before comparison.'),ref or local)
@@ -191,16 +239,53 @@ def assess(context, result, plans, doc, survey, lang='fr'):
     for i, stack in enumerate(plans):
         height = _section(stack)
         if height is None:
-            add('geometry','review',t('Coupe','Section'),t('Coupe R+2 non vérifiable.','No verifiable R+2 section.'),local,i)
+            add('geometry','review',t('Coupe','Section'),t('Coupe de la construction non vérifiable.','No verifiable building section.'),local,i)
             continue
         shop = any(c['role']=='retail' for c in stack[0]['cells'])
-        kind = 'R+2 C' if shop else 'R+2'
+        kind = f'R+{len(stack)-2}'+(' C' if shop else '')
         if (usage and usage != kind) or (selection and selection.get('kind') != kind):
             add('usage','warning',t('Usage dessiné','Drawn use'),
                 t(f'{kind} dessiné. Vérifier le type du lot.',f'{kind} drawn. Check the lot type.'),local,i,blocking=True)
             continue
         if paused:
             continue
+        requested = [k for k in _SETBACKS if k in supplied]
+        if confirmed and (requested or coverage is not None):
+            shape = _coverage(stack[0])
+            if not shape:
+                add('footprint','warning',t('Emprise au RDC','Ground footprint'),
+                    t('Géométrie du RDC incohérente. Comparaison suspendue.',
+                      'Inconsistent ground geometry. Comparison suspended.'),ref,i,blocking=True)
+            else:
+                for key in requested:
+                    distance, threshold = shape[key],dims[key]
+                    short = distance < threshold
+                    add(key,'warning' if short else 'checked',t(*_SETBACKS[key]),
+                        m(distance)+(' < ' if short else ' ≥ ')+m(threshold)
+                        +t(' · RDC, vu depuis la rue.', ' · Ground floor seen from the street.'),
+                        ref,i,blocking=short)
+                if coverage is not None:
+                    limit_pct = Decimal(str(coverage))
+                    built, plot = shape['built'], shape['plot']
+                    above = built*100 > limit_pct*plot
+                    def local_num(v):
+                        return _number(v).replace('.',',') if lang=='fr' else _number(v)
+                    expr = local_num(built/1000000)+' m² / '+local_num(plot/1000000)+' m²'
+                    # Show the exact ratio when short, otherwise keep the
+                    # exact expression and put the approximation separately.
+                    ratio_pct = built*100/plot
+                    rounded = ratio_pct.quantize(Decimal('0.001'))
+                    exact = rounded*plot == built*100
+                    if exact:
+                        expr += ' = '+local_num(rounded)+' %'
+                    expr += (' > ' if above else ' ≤ ')+local_num(limit_pct)+' %'
+                    if not exact:
+                        expr += ' (≈ '+local_num(rounded)+' %'+t(' dessiné', ' drawn')+')'
+                    add('coverage','warning' if above else 'checked',t('Emprise au RDC','Ground footprint'),
+                        expr
+                        +t(' · Murs inclus, cour ouverte au RDC déduite. Vérifier la définition locale.',
+                           ' · Including walls and excluding the open ground court. Check the local definition.'),
+                        ref,i,blocking=above)
         limit, page, unclear = _rule(doc, 'maximum', kind)
         ceiling = _mm(limit)
         manual = dims.get('max_height')

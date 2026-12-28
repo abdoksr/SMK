@@ -1,10 +1,11 @@
-"""P14. Mixed use across a single stair, in measured millimetres.
+"""Mixed use across a single stair, in measured millimetres.
 
 Same room, wall, equipment, stair, route, section and export primitives as
 stepped_levels. Ground flat and duplex share a foyer, not a stair: close the
 private doors and each dwelling becomes a separate connected component.
 """
 from dataclasses import dataclass
+from itertools import product
 
 from shapely import Polygon, box, union_all
 from shapely.errors import GEOSException
@@ -21,6 +22,7 @@ from studio_plan import outline
 class MixedSite(Site):
     garage: int = 0
     units: str = "family"
+    combined: bool = False
 
 
 def schedule(site, layout):
@@ -34,6 +36,9 @@ def schedule(site, layout):
 
 class MixedPlate(Plate):
     private = None
+    service_lobby = None
+    wardrobe_cell = None
+    varied_paths = True
 
     def commercial(self, left):
         if not self.site.garage:
@@ -100,31 +105,110 @@ class MixedPlate(Plate):
             raise ValueError("distribution")
         self.wall(left,self.low,end+self.t,self.low+self.t)
         self.wall(end,self.a,end+self.t,self.low)
-        bed = self.space("bedroom",self.tr("Chambre","Bedroom"),box(left,self.a,end,self.low))
-        self.hinged(bed,self.private,self.core+self.t+50,self.low,-1)
+        shape = box(left,self.a,end,self.low)
+        door = self.core+self.t+50
+        # A walk-in closet entered only from the bedroom frees the hall
+        # from wardrobe traffic. Keep the private hall door, window, bed
+        # and the same 1300 mm hanging rail, and protect bedroom area.
+        x, y = end-1500, self.low-1750
+        closet = (self.varied_paths and layout == 2 and x-self.t >= door+1000
+                  and y-self.t-self.a >= 3400
+                  and shape.area-(1500+self.t)*(1750+self.t) >= 12_000_000)
+        if closet:
+            shape = shape.difference(box(x-self.t,y-self.t,end,self.low))
+        bed = self.space("bedroom",self.tr("Chambre","Bedroom"),shape)
+        self.hinged(bed,self.private,door,self.low,-1)
         self.frontage(bed,left,end)
-        _equip(self,"bedroom",bed,left,end,self.a,self.low,False)
+        if closet:
+            self.wall(x-self.t,y-self.t,x,self.low)
+            self.wall(x,y-self.t,end,y)
+            robe = self.space("storage",self.tr("Dressing de chambre","Walk-in closet"),
+                              box(x,y,end,self.low))
+            self.wardrobe_cell = robe
+            self.hinged(robe,bed,x+10,y-self.t,1)
+            self.item(robe,"wardrobe",end-580,self.low-1370,580,1300)
+            self.item(bed,"bed",end-1980,self.a+225,1950,1400)
+        else:
+            _equip(self,"bedroom",bed,left,end,self.a,self.low,False)
         draw_day(self,end+self.t,self.private,layout)
 
     def services(self, access):
+        # An independent shop/garage starts with direct access to stock and
+        # toilet. Where the store is deep enough, reserve a screened lobby at
+        # its front. B groups deliveries and WC access behind one door. C
+        # keeps direct loading and provides a separate turn into the WC.
+        x, y, t = self.corner+self.t, self.lip+self.t, self.t
+        if (self.shop and self.varied_paths and self.layout and self.right-x >= 2300+t
+                and self.top-y >= 3400+t and self.site.slot >= 2100):
+            shared = self.layout == 1
+            end = self.right if shared else x+1250
+            back = y+1250
+            self.service_lobby = self.space("corridor", self.tr("Sas de service","Service lobby")
+                                           if shared else self.tr("Sas WC","WC lobby"),
+                                           box(x,y,end,back))
+            self.wall(x,back,end if shared else end+t,back+t)
+            if not shared:
+                self.wall(end,y,end+t,back)
+            # Keep the leaf away from the WC door on the left.
+            super().hinged(self.service_lobby,access,end-1020,self.lip,1,opposite=True)
         super().services(self.private or access)
 
+    def item(self, i, kind, x, y, w, h):
+        if self.service_lobby and kind == "basin" and self.cells[i]["role"] == "wc":
+            # Free the right-hand return for the new lateral door.
+            x = int(Polygon(self.cells[i]["polygon"]).bounds[0])
+        super().item(i,kind,x,y,w,h)
+
     def hinged(self, i, j, offset, axis, sign, vertical=False, opposite=False):
+        if self.service_lobby and axis == self.lip and not vertical:
+            room = self.cells[i]
+            if room["role"] == "wc":
+                return super().hinged(i,self.service_lobby,self.lip+self.t+120,self.corner,-1,vertical=True)
+            if room["role"] == "storage" and offset > self.corner:
+                # Split only the reserve under the future courtyard. The
+                # shelf remains on its rear wall and the wet stack is intact.
+                left,front,right,back = Polygon(self.cells[self.service_lobby]["polygon"]).bounds
+                shape = Polygon(room["polygon"]).difference(box(left,front,right+self.t,back+self.t))
+                self.room(i,shape)
+                room["requested"] = round(shape.area/1e6, 2)
+                if self.layout == 1:
+                    return super().hinged(i,self.service_lobby,int(left)+120,int(back),1)
+                return super().hinged(i,j,int(right)+self.t+100,self.lip,1)
         if self.private and not j and axis == self.recess and self.cells[i]["role"] == "corridor":
             i = self.private
         super().hinged(i,j,offset,axis,sign,vertical,opposite)
 
     def draw(self, layout, kinds):
+        self.layout = layout
+        # A serving door for enclosed kitchens, an unobstructed return for
+        # open ones. Neither path replaces the private bedroom route.
+        self.alternate_route = self.varied_paths and layout == 1
         if self.site.units == "duplex" and self.index == 0:
             self.low -= 1000+self.t
         p = super().draw(layout, kinds)
+        if self.service_lobby or self.wardrobe_cell:
+            _route_check(p)
         if self.private:
             p["level"]["court_landing_cell"] = self.private
             areas = {c["number"]: c["area"] for c in p["cells"]}
             p["quality"].update(landing_m2=areas[p["level"]["landing_cell"]],
                                 private_hall_m2=areas[self.private])
-        p["engine_version"] = "P14"
+        p["engine_version"] = "P16"
         return p
+
+
+def _route_check(plan):
+    """New internal doors need an 800 mm path from the street or stairs.
+    A separate door from the courtyard cannot rescue a disconnected wing.
+    """
+    inside = [o for o in plan["openings"] if o["b"] or o["box"][1] == 0]
+    floors = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
+    obstacles = union_all([Polygon(o["polygon"]) for o in plan["objects"]])
+    reach = _reach(dict(plan, openings=inside), floors, obstacles)
+    for o in inside:
+        if o["b"] and o["kind"] == "door":
+            if o["clear"] < 800 or reach.is_empty or reach.distance(box(*o["box"]).centroid) > .01:
+                raise ValueError("service_route")
 
 
 def _parking(plan, count):
@@ -211,6 +295,16 @@ def _units(site, floors):
     expected_gates = set() if site.units == "family" else set("ABC"[:len(homes)])
     if set(gates) != expected_gates or any(roles[k] in ("garage", "retail") for k in common):
         raise ValueError("access")
+    if getattr(site, "combined", False):
+        # Even an indirect connection through a lobby would bypass the
+        # three separate entries. The shop must retain its own WC route.
+        stores = [k for k,v in roles.items() if v == "retail"]
+        bays = [k for k,v in roles.items() if v == "garage"]
+        if len(stores) != 1 or len(bays) != 1:
+            raise ValueError("mixed_access")
+        shop = visit(stores[0])
+        if bays[0] in shop or not any(roles[k] == "wc" and k[0] == 0 for k in shop):
+            raise ValueError("mixed_access")
     result = []
     for j, indices in enumerate(homes):
         key = "ABC"[j]
@@ -250,6 +344,10 @@ def measured(site, floors):
 
 
 _MESSAGES = {
+    "mixed_access": ("Séparation du garage ou accès aux sanitaires du commerce à revoir.",
+                     "Check garage separation and access to shop facilities."),
+    "service_route": ("Passage de 80 cm non vérifié jusqu’aux portes intérieures.",
+                      "Unable to verify an 800 mm route to interior doors."),
     "garage": ("Accès rectiligne et passage libre non vérifiés pour ce garage.",
                "Unable to verify a straight vehicle approach and clear pedestrian lane."),
     "access": ("Les portes ne séparent pas tous les logements.", "Incomplete separation of the dwellings."),
@@ -265,7 +363,7 @@ _MESSAGES = {
 
 def propose(*, width, depth, court_width, court_depth, side="left", start=0, commercial=False,
             heights=(3,3,3), wall=.2, partition=.1, laundry=9, roof_height=2.8, bedrooms=None,
-            balanced=False, lang="fr", profile=None, garage=0, units="family"):
+            balanced=False, lang="fr", profile=None, garage=0, units="family", plate_cls=MixedPlate):
     """Generate complete R+2 options or explain the unsupported combination."""
     result = dict(feasible=False, issues=[], checks=[], variants=[], attempts=0)
     fr = lang == "fr"
@@ -280,7 +378,9 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         return fail("Vérifier le programme, le côté et le départ de la cour.",
                     "Check dwelling type, garage capacity, courtyard side and level.")
     base = commercial or bool(garage)
-    if garage and commercial:
+    dual = bool(garage and commercial)
+    if (not isinstance(plate_cls, type) or not issubclass(plate_cls, MixedPlate)
+            or bool(getattr(plate_cls, "combined", False)) != dual):
         return fail("Commerce et garage simultanés au RDC restent à étudier manuellement.",
                     "A shop and garage on the same floor require a manual study.")
     if start != int(base):
@@ -323,7 +423,7 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         s = MixedSite(_mm(width),_mm(depth),_mm(court_width),_mm(court_depth),_mm(wall),_mm(partition),
                       tuple(map(_mm,heights)),_mm(roof_height),_mm(laundry)*1000,side=="left",start,
                       base,bedrooms,fr,p.get("reception","modern"),p.get("kitchen","open"),
-                      p.get("privacy",False),garage,units)
+                      p.get("privacy",False),garage,units,dual)
     except (ValueError,ArithmeticError):
         return fail("Dimensions en mètres et trois hauteurs requises.", "Provide dimensions in metres and three heights.")
     if (not 150<=s.wall<=400 or not 80<=s.partition<=200 or not 2000<=s.roof_height<=4000
@@ -341,12 +441,20 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
     if s.depth-2*s.wall-s.core_depth-s.partition-1000 < 3550:
         return fail("La profondeur disponible pour la bande sur rue est inférieure à 3,55 m.",
                     "Available front strip depth is below 3.55 m.")
+    # Retain the original direct paths when neither landing depth makes
+    # the optional additional walls and thresholds feasible. Run the same
+    # validation from scratch, and let the measured graph tell them apart.
+    class DirectPlate(plate_cls):
+        varied_paths = False
+
+    halls = (1000,1100) if balanced else (1100,1000)
     reasons = []
     for layout in range(3):
-        for hall in ((1000,1100) if balanced else (1100,1000)):
+        options = (plate_cls, DirectPlate) if layout else (plate_cls,)
+        for candidate, hall in product(options, halls):
             result["attempts"] += 1
             try:
-                option,reason = _option(s, layout, hall, lang, plate_cls=MixedPlate,
+                option,reason = _option(s, layout, hall, lang, plate_cls=candidate,
                                         schedule_fn=schedule, measure_fn=measured)
             except (ValueError,ArithmeticError,GEOSException) as exc:
                 option = None
@@ -354,6 +462,10 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
             if not option:
                 reasons.append(reason)
                 continue
+            if candidate is DirectPlate:
+                option["warnings"].append(s.text(
+                    "Accès alternatifs non vérifiés. Les cheminements directs ont été conservés.",
+                    "Alternative routes could not be verified. Direct paths have been retained."))
             if garage:
                 option["warnings"].append(s.text(
                     "Voiture type de 1,80 × 4,20 m, porte à levage vertical. Vérifier virage depuis la rue, pente et hauteur libre.",

@@ -24,7 +24,13 @@ def envelope_shapes(plan):
     a = round(plan["envelope"]["wall"]*1000)
     outer = box(0, 0, w, h)
     profile = plan.get("footprint")
-    if profile:
+    if profile and profile.get("shape") == "O" and plan.get("extended") == "stepped_levels":
+        x, y, right, top = profile["rect"]
+        margin = 2*a+800
+        if not (margin <= x < w/2 < right <= w-margin and margin <= y < h/2 < top <= h-margin):
+            raise ValueError("Invalid central courtyard")
+        outer = outer.difference(box(x, y, right, top))
+    elif profile:
         x, y = profile["notch_width_mm"], profile["notch_depth_mm"]
         side = profile["side"]
         if (not 0 < x < w-2*a or not 0 < y < h-2*a or
@@ -226,7 +232,11 @@ class Drawing:
                     self.g["partitions"].append(_polygon(p))
         _refresh(self.plan, set(self.cells))
         profile = self.plan.get("footprint")
-        if profile:
+        if profile and profile.get("shape") == "O":
+            x, y, r, u = profile["rect"]
+            self.plan["dimensions"].extend([
+                (0, x, r, u-(u-y)//5, u), (1, y, u, x+(r-x)//5, x)])
+        elif profile:
             # Two native dimensions witnessed on the actual edges of the cut.
             nx, ny = profile["notch_width_mm"], profile["notch_depth_mm"]
             left = {"east": self.w-nx, "west": 0, "center": (self.w-nx)//2}[profile["side"]]

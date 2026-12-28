@@ -200,7 +200,7 @@ def collect(conv, bedrooms, commercial):
         choice = values[key]
         conv.require(choice in options, t("Choisissez une des options proposées pour ", "Choose a listed option for ")+t(*TITLES[key]))
         conv.say(t(*options[choice]))
-        if choice == "both" and bedrooms > (1 if commercial or conv.garage else 3):
+        if choice == "both" and bedrooms > (1 if commercial or conv.garage else 3)+2*(conv.fields.get("storeys",2)-2):
             conv.block(t(f"Le séjour familial et {bedrooms} chambres dépassent la capacité de cette distribution. "
                          "Conservez les chambres avec un seul salon ou reprenez le programme détaillé.",
                          f"The family room and {bedrooms} bedrooms exceed this layout. Choose a single living room or use a detailed brief."))

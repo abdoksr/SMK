@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 
@@ -37,6 +37,11 @@ export function territoryPayload(draft) {
     if (value===null) return null;
     if (!data.measurements) data.measurements = {};
     data.measurements[key] = value;
+  }
+  if (draft.max_coverage_pct?.trim()) {
+    const value = metres(draft.max_coverage_pct);
+    if (value===null || value>100) return null;
+    data.max_coverage_pct = value;
   }
   if (draft.confirmed && plotKeys.every(key=>data[key])) data.confirmed = true;
   return Object.keys(data).length ? {territory:data} : {};
@@ -99,75 +104,178 @@ function Library({endpoint,tr,selected,change}) {
   </details>;
 }
 
-function RegulationReader({endpoint,tr}) {
+function RegulationReader({endpoint,tr,selected,choose,reference,cite}) {
   const [file,select] = useState(null);
   const [start,page] = useState("1");
+  const [end,finish] = useState("");
   const [reading,setReading] = useState(null);
   const [lang,ocr] = useState("fra+ara");
   const [error,fail] = useState("");
   const [loading,wait] = useState(false);
+  const [query,filter] = useState("");
+  const [notice,status] = useState("");
+  const task = useRef(null);
+  useEffect(()=>()=>{ task.current?.abort(); task.current=null; },[]);
+  function reset() {
+    setReading(null); filter(""); fail(""); status("");
+  }
   function pick(file) {
-    select(null); setReading(null); fail(""); page("1");
+    select(null); reset(); page("1"); finish("");
     if (!file) return;
     if (!/\.pdf$/i.test(file.name) || !file.size || file.size>pdfLimit) {
       fail(tr("Choisissez un PDF non vide de 16 Mio maximum.","Choose a non-empty PDF up to 16 MiB."));
     } else select(file);
   }
-  async function read(first) {
-    if (!file || loading) return;
-    wait(true); fail(""); page(String(first)); setReading(null);
+  const valid = /^\d+$/.test(start) && Number(start)>0 && Number(start)<=2000 &&
+    (!end || (/^\d+$/.test(end) && Number(end)>=Number(start) &&
+      Number(end)<=Math.min(Number(start)+11,2000)));
+  async function read(first,last=null,resume=false) {
+    if (!file || task.current) return;
+    const controller = new AbortController();
+    task.current = controller;
+    let cursor = first;
+    let accumulated = resume ? reading : null;
+    if (!resume) {
+      reset(); page(String(first));
+      if (last===null) finish("");
+    }
+    wait(true); fail(""); status("");
     try {
-      const {data} = await api.post(endpoint+"regulations/read",file,{
-        params:{start:first,count:3,ocr_lang:lang},timeout:150000,headers:{"Content-Type":"application/pdf"},
-      });
-      if (!data?.pages?.length) throw new Error();
-      setReading(data);
+      do {
+        const count = last===null ? 3 : Math.min(3,last-cursor+1);
+        const {data} = await api.post(endpoint+"regulations/read",file,{
+          params:{start:cursor,count,ocr_lang:lang},timeout:150000,headers:{"Content-Type":"application/pdf"},
+          signal:controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        const received = data?.pages;
+        const following = cursor+(received?.length || 0);
+        if (!Array.isArray(received) || !received.length || received.length>count ||
+            !Number.isInteger(data.total) || data.total<following-1 || data.total>2000 ||
+            received.some((item,i)=>item.page!==cursor+i) ||
+            (accumulated && (data.total!==accumulated.total || data.fingerprint!==accumulated.fingerprint)) ||
+            (last!==null && (data.next ?? null)!==(following<=data.total ? following : null))) {
+          throw new Error();
+        }
+        const pages = [...(accumulated?.pages || []),...received];
+        accumulated = {...data,pages,goal:last,partial:last===null ? data.partial :
+          pages.some(item=>item.source==="unreadable") || following<=Math.min(last,data.total)};
+        setReading(accumulated);
+        cursor = following;
+        if (last===null || !data.next || cursor>last) break;
+      } while (!controller.signal.aborted);
     } catch (e) {
-      const message = e.response?.data?.detail;
-      fail(typeof message==="string" ? message : tr("Lecture impossible. Vérifiez la page et le PDF.","Could not read this PDF. Check the page and file."));
-    } finally { wait(false); }
+      if (!controller.signal.aborted) {
+        const message = e.response?.data?.detail;
+        fail(typeof message==="string" ? message : tr(
+          "Lecture interrompue à la page "+cursor+". Vérifiez la page et le PDF.",
+          "Reading stopped at page "+cursor+". Check the page and PDF."));
+      }
+    } finally {
+      if (task.current===controller) { task.current=null; wait(false); }
+    }
   }
-  return <details className="border-t pt-2" style={border}>
+  const normalized = v=>v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f\u064b-\u065f]/g,"");
+  const search = normalized(query.trim());
+  const visible = reading?.pages.filter(p=>!search || normalized(p.text || "").includes(search));
+  const resume = reading?.goal && reading.next && reading.next<=reading.goal;
+  const source = reading?.matches?.[0];
+  function citation(d,row) {
+    if (source || !reading?.fingerprint || !row.line) return null;
+    const ref = "PDF "+reading.fingerprint.slice(0,16)+" · p. "+d.page+" · l. "+row.line;
+    const previous = reference?.trim();
+    const proposal = previous ? previous+" · "+ref : ref;
+    return <GhostBtn disabled={loading || proposal.length>140 || previous?.endsWith(ref) || previous?.includes(ref+" · ")}
+      onClick={()=>{cite(proposal);status(tr("Référence ajoutée. Relisez les cotes et confirmez à nouveau.",
+        "Reference added. Review the dimensions and confirm again."));}}>
+      {tr("Citer la ligne","Cite line")}
+    </GhostBtn>;
+  }
+  return <details className="min-w-0 border-t pt-2" style={border}>
     <summary className="cursor-pointer font-medium">{tr("Lire un PDF réglementaire","Read a regulation PDF")}</summary>
-    <p className="my-2" style={muted}>{tr("Français et arabe, 16 Mio maximum. « Lire » envoie le PDF au serveur du studio pour consulter jusqu’à trois pages. Cette lecture reste séparée du cahier des charges.",
-      "French and Arabic, up to 16 MiB. Read sends the file to the studio server to display up to three pages. This is separate from your project brief.")}</p>
+    <p className="my-2" style={muted}>{tr(
+      "Français et arabe, 16 Mio maximum. Indiquez la dernière page pour enchaîner jusqu’à 12 pages. À chaque étape, le serveur du studio reçoit le fichier et traite jusqu’à trois pages ou un scan.",
+      "French and Arabic, up to 16 MiB. Enter an end page to read up to 12 pages. Each step sends the file to the studio server for up to three pages or one scan.")}</p>
     <fieldset disabled={loading} className="min-w-0 space-y-2">
       <input type="file" accept="application/pdf,.pdf" data-testid="reg-file" className="w-full min-w-0"
         aria-label={tr("PDF réglementaire","Regulation PDF")} onChange={e=>pick(e.target.files?.[0])}/>
       {file && <div className="flex flex-wrap items-end gap-2">
         <label>{tr("À partir de la page","Start page")}
-          <input type="number" min={1} step={1} value={start} onChange={e=>page(e.target.value)}
+          <input type="number" min={1} max={2000} step={1} value={start} onChange={e=>{reset();page(e.target.value);}}
             className={input+" max-w-28"} style={field} data-testid="reg-page"/>
         </label>
+        <label>{tr("Jusqu’à (facultatif)","End page (optional)")}
+          <input type="number" min={Number(start)||1} max={Math.min(Number(start)+11,2000)} step={1}
+            value={end} onChange={e=>{reset();finish(e.target.value);}} className={input+" max-w-28"} style={field}
+            data-testid="reg-end"/>
+        </label>
         <label>{tr("Langue du scan","Scan language")}
-          <select data-testid="reg-ocr" value={lang} onChange={e=>{ocr(e.target.value);setReading(null);fail("");}}
+          <select data-testid="reg-ocr" value={lang} onChange={e=>{ocr(e.target.value);reset();}}
             className={input+" max-w-52"} style={field}>
             <option value="fra+ara">{tr("Français et arabe","French and Arabic")}</option>
             <option value="fra">{tr("Français","French")}</option>
             <option value="ara">{tr("Arabe","Arabic")}</option>
           </select>
         </label>
-        <GhostBtn testId="reg-read" disabled={!Number.isSafeInteger(Number(start)) || Number(start)<1}
-          onClick={()=>read(Number(start))}>{tr("Lire","Read")}</GhostBtn>
+        <GhostBtn testId="reg-read" disabled={!valid}
+          onClick={()=>read(Number(start),end ? Number(end) : null)}>{tr("Lire","Read")}</GhostBtn>
       </div>}
-      {loading && <p role="status">{tr("Lecture en cours. Un scan peut prendre jusqu’à deux minutes.","Reading. A scan can take up to two minutes.")}</p>}
-      {error && <p role="alert" style={danger}>{error}</p>}
-      {reading && <div className="space-y-2" data-testid="reg-reading">
-        <p style={muted}>{tr("Extraits indicatifs à vérifier dans l’original.","Check these indicative excerpts against the original.")}</p>
-        {reading.partial && <p style={danger}>{tr("Lecture partielle. Poursuivez à la page indiquée ou vérifiez les erreurs ci-dessous.","Partial reading.")}</p>}
-        {!!reading.matches?.length && <p>{tr("Textes possibles","Possible matches")} · {reading.matches.map(m=>m.id+" · "+m.title).join(" / ")}</p>}
-        {reading.pages.map(d=><details key={d.page} className="rounded-lg border p-2" style={border}>
-          <summary className="cursor-pointer">p. {d.page} / {reading.total} · {method(d.source,tr)}</summary>
-          {d.reason && <p style={danger}>{unreadable(d.reason,tr)}</p>}
-          <div className="max-h-60 space-y-2 overflow-y-auto">
-            {d.signals?.map((s,i)=><p key={i} dir="auto"><strong>{s.reference}</strong> {s.excerpt}</p>)}
-            {d.text && <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]" style={muted}>{d.text}</p>}
-          </div>
-        </details>)}
-        {reading.next && <GhostBtn testId="reg-next" onClick={()=>read(reading.next)}>
-          {tr("Continuer à la page ","Continue on page ")}{reading.next}</GhostBtn>}
-      </div>}
+      {file && !valid && <p role="alert" style={danger}>{tr("Plage invalide. Choisissez de 1 à 12 pages dans l’ordre, entre 1 et 2 000.",
+        "Choose 1 to 12 consecutive pages, numbered between 1 and 2,000.")}</p>}
     </fieldset>
+    {loading && <div className="flex items-center gap-2 py-2">
+      <p role="status">{tr("Lecture en cours. Un scan peut prendre jusqu’à deux minutes.","Reading. A scan can take up to two minutes.")}</p>
+      <GhostBtn testId="reg-stop" onClick={()=>{task.current?.abort();task.current=null;wait(false);
+        status(tr("Lecture interrompue. Les pages reçues restent consultables.","Reading stopped. Received pages remain available."));}}>
+        {tr("Arrêter","Stop")}</GhostBtn>
+    </div>}
+    {error && <p role="alert" style={danger}>{error}</p>}
+    {notice && <p role="status" style={muted}>{notice}</p>}
+    {reading && <div className="mt-2 space-y-2 [overflow-wrap:anywhere]" data-testid="reg-reading">
+      <p style={muted}>{tr("Extraits indicatifs à vérifier dans l’original.","Check these indicative excerpts against the original.")}</p>
+      <p>{tr("Pages reçues","Pages received")} · {reading.pages.map(d=>d.page).join(", ")} / {reading.total}
+        {reading.fingerprint && <span style={muted}> · PDF {reading.fingerprint.slice(0,16)}</span>}</p>
+      {reading.goal>reading.total && <p style={muted}>{tr("Fin du document à la page ","Document ends at page ")}{reading.total}.</p>}
+      {reading.partial && !loading && <p style={danger}>{tr("Lecture partielle. Poursuivez à la page indiquée ou vérifiez les erreurs ci-dessous.","Partial reading.")}</p>}
+      {source && <div className="flex flex-wrap items-center gap-2">
+        <p>{tr("Textes possibles","Possible matches")} · {reading.matches.map(m=>m.id+" · "+m.title).join(" / ")}</p>
+        <GhostBtn disabled={loading || selected.includes(source.id)} onClick={()=>choose(source.id)}>
+          {selected.includes(source.id) ? tr("À relire","For review") : tr("Ajouter aux textes à relire","Add to review list")}</GhostBtn>
+      </div>}
+      <label className="block">{tr("Chercher dans les pages reçues","Search received pages")}
+        <input type="search" value={query} data-testid="reg-query" className={input} style={field}
+          onChange={e=>filter(e.target.value)}/>
+      </label>
+      {!visible.length && <p>{tr("Aucun extrait trouvé.","No matching excerpt.")}</p>}
+      {visible.map(d=><details key={d.page} className="rounded-lg border p-2" style={border}>
+        <summary className="cursor-pointer">p. {d.page} / {reading.total} · {method(d.source,tr)}</summary>
+        {d.reason && <p style={danger}>{unreadable(d.reason,tr)}</p>}
+        <div className="max-h-72 space-y-2 overflow-y-auto">
+          {!!d.rows?.length && <div data-testid={"reg-rows-"+d.page} className="space-y-2">
+            <p style={muted}>{tr(
+              "Lignes et clauses possibles. Vérifiez les colonnes, les titres et les unités sur l’original. Citer ajoute seulement un renvoi, sans recopier de seuil.",
+              "Possible rows and clauses. Verify columns, headings and units against the original. A citation adds only a reference, without transferring a limit.")}</p>
+            {d.rows.map(r=><div key={r.offset} className="border-t pt-1" style={border}>
+              <strong>{tr("Ligne ","Line ")}{r.line}</strong>
+              {r.nearby_article && <span style={muted}> · {tr("Repère précédent","Previous marker")} · {r.nearby_article}</span>}
+              <p dir="auto" className="whitespace-pre-wrap">{r.excerpt}</p>
+              {r.kind==="row" && <div dir="auto" className="flex flex-wrap gap-1">
+                {r.cells.map((cell,i)=><span className="rounded border p-1" key={i} style={border}>{cell}</span>)}
+              </div>}
+              {citation(d,r)}
+            </div>)}
+          </div>}
+          {d.signals?.map((s,i)=><div key={i}>
+            <p dir="auto"><strong>{s.line && "L. "+s.line+" · "}{s.reference}</strong> {s.excerpt}</p>
+            {s.kind==="article" && citation(d,s)}
+          </div>)}
+          {d.text && <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]" style={muted}>{d.text}</p>}
+        </div>
+      </details>)}
+      {reading.next && !loading && <GhostBtn testId="reg-next"
+        onClick={()=>read(reading.next,resume ? reading.goal : null,!!resume)}>
+        {tr("Continuer à la page ","Continue on page ")}{reading.next}</GhostBtn>}
+    </div>}
   </details>;
 }
 
@@ -176,7 +284,9 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
     phase:tr("Tranche","Phase"),reference:tr("Plan approuvé, référence et page","Approved plan reference and page"),
     note:tr("Note de renseignements urbanistiques","Planning information note")};
   const dimensions = {max_height:tr("Hauteur maximale","Maximum height"),road_width:tr("Emprise de la voie","Street width"),
-    court_width:tr("Largeur de cour","Court width"),court_depth:tr("Profondeur de cour","Court depth")};
+    court_width:tr("Largeur de cour","Court width"),court_depth:tr("Profondeur de cour","Court depth"),
+    front_setback:tr("Recul rue min.","Min. front setback"),back_setback:tr("Recul fond min.","Min. rear setback"),
+    left_setback:tr("Recul gauche min.","Min. left setback"),right_setback:tr("Recul droit min.","Min. right setback")};
   const set = patch=>change({...draft,confirmed:false,...patch});
   const identified = plotKeys.every(key=>draft[key]?.trim());
   const textField = key=><label key={key} className="min-w-0">{labels[key]}
@@ -201,6 +311,7 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
             <option value="">{tr("À préciser","Unknown")}</option>
             <option value="R+2">R+2</option>
             <option value="R+2 C">R+2 · {tr("Commerce","Shop")}</option>
+            <option value="R+3">R+3</option>
             <option value="R+3 C">R+3 · {tr("Commerce","Shop")}</option>
           </select>
         </label>
@@ -218,6 +329,13 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
             </label>;
           })}
         </div>
+        <label className="block max-w-sm">{tr("Emprise maximale du RDC (%)","Maximum ground coverage (%)")}
+          <input type="text" inputMode="decimal" maxLength={7} data-testid="reg-coverage" className={input} style={field}
+            value={draft.max_coverage_pct || ""} onChange={e=>set({max_coverage_pct:e.target.value})}/>
+        </label>
+        <p className="my-2" style={muted}>{tr(
+          "Reculs et emprise du RDC, vus depuis la rue. Les murs sont inclus, la cour ouverte au RDC est déduite. Confirmez seulement si ces définitions correspondent au document local.",
+          "Ground-floor setbacks and footprint seen from the street. Walls are included and an open ground court is excluded. Confirm only if your local document uses these definitions.")}</p>
         <label className="flex items-start gap-2"><input type="checkbox" data-testid="reg-confirm" checked={!!draft.confirmed}
           disabled={!valid || !identified} onChange={e=>set({confirmed:e.target.checked})}/>
           {tr("J’ai relu les cotes et l’identification de la parcelle sur le document approuvé.",
@@ -227,10 +345,12 @@ export default function RegulationPanel({endpoint,tr,draft,change,dirty,apply,va
             "To confirm, enter municipality, zone, lot, phase, type and reference.")}</p>}
       </details>
       <Library endpoint={endpoint} tr={tr} selected={draft.source_ids || []} change={ids=>change({...draft,source_ids:ids})}/>
-      <RegulationReader endpoint={endpoint} tr={tr}/>
+      <RegulationReader endpoint={endpoint} tr={tr} reference={draft.reference}
+        selected={draft.source_ids || []} choose={id=>set({source_ids:[...(draft.source_ids || []),id]})}
+        cite={reference=>set({reference})}/>
     </details>
-    {!valid && <p role="alert" style={danger}>{tr("Vérifiez les cotes du plan. Saisissez une valeur positive de 1 000 m maximum avec trois décimales au plus.",
-      "Check plan dimensions. Use a positive value up to 1,000 m with at most three decimal places.")}</p>}
+    {!valid && <p role="alert" style={danger}>{tr("Vérifiez les cotes du plan. Valeurs positives limitées à 1 000 m ou 100 %, avec trois décimales au plus.",
+      "Check plan dimensions. Use positive values up to 1,000 m or 100%, with at most three decimals.")}</p>}
     {dirty && <PrimaryBtn testId="reg-apply" disabled={!valid} onClick={apply}>
       {tr("Actualiser l’analyse de la parcelle","Refresh lot review")}</PrimaryBtn>}
   </>;

@@ -28,6 +28,8 @@ def _face(bounds, court, width):
         a, b, c, d = court
         if u == b and a <= x < r <= c:
             return "court", 2, r-x
+        if y == d and a <= x < r <= c:
+            return "court", 0, r-x
         if b <= y < u <= d:
             if r == a and x < a:
                 return "court", -1, u-y
@@ -45,6 +47,8 @@ def _bays(floors, front):
             if o["a"] and o["b"]:
                 continue
             side, shift, length = _face(o["box"], p.get("court_mm"), round(p["width"]*1000))
+            if side == "boundary" and o.get("side_street") and o["kind"] == "window":
+                side, shift, length = "side_street", (1 if not o["box"][0] else -1), o["box"][3]-o["box"][1]
             if side == "boundary":
                 blind_violations += 1
                 continue
@@ -60,7 +64,7 @@ def _bays(floors, front):
     return bays, blind_violations, dual
 
 
-def _sun(front, court, wall):
+def _sun(front, court, wall, patio=False):
     """An unobstructed vertical wall's noon shadow, not total hours of sunshine."""
     latitude = 31.6
     noon = {season: 90-abs(latitude-dec) for season, dec in (("summer", 23.44), ("winter", -23.44))}
@@ -69,9 +73,9 @@ def _sun(front, court, wall):
     # Project the main facade on the court only if that face points north.
     x, y, r, u = court
     span = None
-    if front == "south":
+    if front == "south" or patio and front == "north":
         span = u-y
-    elif (x == 0 and front == "west") or (x > 0 and front == "east"):
+    elif patio and front in ("east", "west") or (x == 0 and front == "west") or (x > 0 and front == "east"):
         span = r-x
     fraction = {s: round(100*min(1, length/span), 1) for s, length in shadows.items()} if span else None
     return dict(latitude_deg=latitude, wall_mm=wall, altitude_noon_deg={s: round(a, 2) for s,a in noon.items()},
@@ -130,7 +134,7 @@ def assess(floors, *, phrase, rules, lang="fr", raw_rules=()):
     a, b, c, d = start["court_mm"]
     void = (c-a)*(d-b)/1e6
     wall = floors[-1]["elevation_mm"]-start["elevation_mm"]
-    solar = _sun(front, start["court_mm"], wall) if city else None
+    solar = _sun(front, start["court_mm"], wall, (start.get("footprint") or {}).get("shape") == "O") if city else None
     refs = _references(rules, raw_rules, text, height)
 
     lines = [

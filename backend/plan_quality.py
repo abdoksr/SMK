@@ -371,7 +371,7 @@ def _check(plan, report, lang):
 
     level = plan.get("level")
     if level and (level["index"] in (1, 2) or
-                  (level["index"] == 3 and plan.get("extended") == "stepped_levels")):
+                  (level["index"] in (3, 4) and plan.get("extended") == "stepped_levels")):
         # Above grade the checked stair, never a fictitious street door, is the origin.
         stairs = level["stairs"]
         matches = [c["number"] for c in plan["cells"] if c["role"] == "stairs"]

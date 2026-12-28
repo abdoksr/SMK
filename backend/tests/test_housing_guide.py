@@ -50,7 +50,9 @@ class HousingGuide(unittest.TestCase):
         self.assertNotEqual(old["token"], r["token"])
         c = r["choices"][0]
         self.assertEqual((2,5200),(c["residential"]["garage_spaces"],c["residential"]["garage_clear_mm"]))
-        self.assertEqual(c["ground"]["count"],1)
+        from verify_p14 import links
+        self.assertEqual(len({links(stack[0]) for stack in plans}),3)
+        self.assertEqual([item["ground"]["count"] for item in r["choices"]],[3,3,3])
         self.assertEqual(c["climate"]["frontage"],"west")
         self.assertEqual([p["quality"]["wet_room_m2"] for p in plans[0][:3]], [5.94]*3)
         def get(token,fmt):

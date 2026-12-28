@@ -125,6 +125,30 @@ function ImpactFacts({data,comparison,filename,tr}) {
   </details>;
 }
 
+function GuideMeasures({choice,choices,prior,tr,fr}) {
+  const now = choice.measures;
+  if (!now) return null;
+  const prev = prior?.report.choices?.[prior.index]?.measures;
+  const fmt = n => n == null ? "—" : n.toLocaleString(fr ? "fr-FR" : "en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})+" m²";
+  const better = choices.filter(c=>c.measures?.preferred).map(c=>c.label);
+  const location = side => ({left:tr("gauche","left"),right:tr("droite","right"),center:tr("centrale","central")}[side] || "—");
+  return <div data-testid="guide-measures" className="text-sm space-y-1 rounded-lg border p-3" style={border}>
+    {prev && <div data-testid="guide-delta" className="space-y-1">
+      <strong>{tr("Avant / après","Before / after")} · {prior.report.choices[prior.index].label} → {choice.label}</strong>
+      <p>{tr("Salon","Living room")} {fmt(prev.salon_m2)} → {fmt(now.salon_m2)} · {tr("Chambres","Bedrooms")} {prev.rooms} → {now.rooms}</p>
+      <p>{tr("Cour","Court")} {location(prev.side)} → {location(now.side)} · {now.stair===prev.stair ?
+        tr("Escalier inchangé","Stair position unchanged") : tr("Escalier déplacé","Stair moved")}</p>
+    </div>}
+    <details>
+      <summary className="cursor-pointer">{tr("Comparaison des accès","Access comparison")} · {better.join(" / ")}</summary>
+      <p className="mt-1">{tr("SMK privilégie l’axe d’entrée protégé, puis la porte directe cuisine-salon, puis les paliers et escaliers les plus compacts, terrasse comprise.",
+        "Preference order: screened entrance axis, then a direct kitchen-to-living door, then smallest landing and stair area including the roof level.")}</p>
+      {choices.map(c=>c.measures && <p key={c.label} className="mt-1"><b>{c.label}</b> · {c.measures.screened ? tr("axe protégé","screened axis") : tr("axe à revoir","review entrance")} · {c.measures.service ? tr("porte cuisine-salon","kitchen-to-living door") : tr("sans porte cuisine-salon","no kitchen-to-living door")} · {fmt(c.measures.circulation_m2)}</p>)}
+      <p style={muted}>{tr("L’architecte vérifie les vues obliques et la qualité d’usage.","The architect reviews oblique views and usability.")}</p>
+    </details>
+  </div>;
+}
+
 function Comparison({choices,fr,tr}) {
   if (!choices.length || !choices.every(c=>c.floors?.length && c.floors.every(f=>f.quality))) return null;
   const total = (c,key)=>c.floors.every(f=>Number.isFinite(f.quality[key]))
@@ -268,6 +292,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const [impactFile,attachImpact] = useState(null);
   const [impactReading,readImpact] = useState(null);
   const [adjustments,setAdjustments] = useState({});
+  const [prior,savePrior] = useState(null);
   const [change,setChange] = useState("");
   const [awaitingReply,setAwaitingReply] = useState(false);
   const [history,remember] = useState([]);
@@ -306,9 +331,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     show(null); selectFloor(0); approve(false); fail("");
   }
   function changeTerritory(next) {
-    toggle(true); invalidate(); setTerritory(next); setDirty(!!report);
+    toggle(true); invalidate(); savePrior(null); setTerritory(next); setDirty(!!report);
   }
   function edit() {
+    savePrior(null);
     setDirty(false); setTerritory(t=>({...t,confirmed:false}));
     invalidate(); remember([]); setReport(null); pick(0); write(""); setAdjustments({}); setChange("");
   }
@@ -341,7 +367,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       fail(tr("Choisissez un PDF, PNG ou JPEG non vide de 8 Mio maximum.",
         "Choose a non-empty PDF, PNG or JPEG up to 8 MiB.")); return;
     }
-    toggle(true); attachImpact(next); readImpact(null); invalidate();
+    toggle(true); savePrior(null); attachImpact(next); readImpact(null); invalidate();
     if (report) review(history.filter(a=>!["impact","impact_source","survey","void","corner","section","rooms","use","reception","kitchen","privacy"].includes(a.key)),
       balanced,"",next,null);
   }
@@ -398,8 +424,9 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     if (!change.trim() || change.length>500 || busy) return;
     invalidate();
     perform(tr("Révision de la demande…","Revising your brief…"),async ()=>{
-      const {data} = await api.post(endpoint+"revise",{...payload(),change:change.trim()},{timeout});
+      const {data} = await api.post(endpoint+"revise",{...payload(),...(ready && index > 0 ? {index} : {}),change:change.trim()},{timeout});
       if (!data?.report || !Array.isArray(data.answers) || !data.adjustments) throw new Error("Invalid revision");
+      if (ready) savePrior({history,adjustments,report,index});
       remember(data.answers.map(a=>history.find(h=>h.key===a.key && h.value===a.value) || a));
       const sameQuestion = !!question && question.key===data.report.question?.key;
       setAwaitingReply(sameQuestion);
@@ -408,8 +435,15 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       setRevision(n=>n+1);
     });
   }
+  function undoRevision() {
+    if (!prior || busy) return;
+    invalidate(); setChange(""); write(""); setAwaitingReply(false);
+    remember(prior.history); setAdjustments(prior.adjustments); pick(prior.index);
+    setReport(prior.report); savePrior(null); setRevision(n=>n+1);
+  }
   function changeMode(next) {
     if (next===balanced) return;
+    savePrior(null);
     invalidate();
     if (report && !dirty) review(history,next,reply);
     else setBalanced(next);
@@ -577,8 +611,11 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           </PrimaryBtn>
         </div>
         <p className="text-xs" style={muted}>{tr(
-          "Pour un R+2, modifiez le terrain, la cour, la façade sur rue, les chambres, le salon, la cuisine ou l’intimité à l’entrée. Précisez « garage simple », « garage double » ou « sans garage ». Pour changer de type de logement, reprenez la demande initiale.",
-          "For R+2, change the plot, courtyard, street frontage, bedroom count, reception, kitchen or entry privacy. Specify single garage, double garage or no garage. Edit the original brief to change dwelling type.")}</p>
+          "R+2 ou R+3. Modifiez le terrain, la cour, la façade, les chambres, le salon, la cuisine ou le garage. Après sélection, essayez « Agrandis le salon de 2 m² et garde l’escalier ». Vérifiez chaque hypothèse.",
+          "R+2 or R+3. Change the plot, courtyard, frontage, bedrooms, living room, kitchen or garage. After selecting an option try “Increase the living room by 2 m² and keep the stairs”. Review all assumptions.")}</p>
+        {prior && <GhostBtn testId="guide-undo" disabled={busy} onClick={undoRevision}>
+          {tr("Revenir à la variante précédente","Restore previous option")}
+        </GhostBtn>}
       </div>
       </>}
     </>}
@@ -601,6 +638,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {c.label || tr("Variante ","Variant ")+(i+1)}
         </button>)}
       </div>}
+      <GuideMeasures {...{choice,choices,prior,tr,fr}}/>
       <Comparison choices={choices} fr={fr} tr={tr}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
       <SiteReview choice={choice} tr={tr}/>

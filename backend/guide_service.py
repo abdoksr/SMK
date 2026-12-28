@@ -42,7 +42,7 @@ class Evidence(Input):
 
 ShortLabel = Annotated[str, StringConstraints(max_length=140)]
 Metres = Annotated[float, Field(strict=True, gt=0, le=1000, allow_inf_nan=False)]
-Measurement = Literal["court_width", "court_depth", "max_height", "road_width"]
+Measurement = Literal["court_width", "court_depth", "max_height", "road_width", "front_setback", "back_setback", "left_setback", "right_setback"]
 
 
 class Territory(Input):
@@ -50,11 +50,12 @@ class Territory(Input):
     zone: ShortLabel = ""
     lot: ShortLabel = ""
     phase: ShortLabel = ""
-    usage: Literal["", "R+2", "R+2 C", "R+3 C"] = ""
+    usage: Literal["", "R+2", "R+2 C", "R+3", "R+3 C"] = ""
     note: ShortLabel = ""
     reference: ShortLabel = ""
     source_ids: list[Annotated[str, StringConstraints(pattern=r"^(0[1-9]|[12][0-9]|3[0-6])$")]] = Field(
         default_factory=list, max_length=36)
+    max_coverage_pct: Annotated[float, Field(strict=True, gt=0, le=100, allow_inf_nan=False)] | None = None
     confirmed: bool = Field(default=False, strict=True)
     measurements: dict[Measurement, Metres] = Field(default_factory=dict)
 
@@ -65,13 +66,15 @@ class Review(Input):
     answers: list[Reply] = Field(default_factory=list, max_length=16)
     document: Evidence | None = None
     impact: Evidence | None = None
-    adjustments: dict[Literal["site", "court", "side", "rooms", "street", "reception", "kitchen", "privacy", "garage"],
-                      Annotated[str, StringConstraints(min_length=1, max_length=500)]] = Field(default_factory=dict, max_length=9)
+    adjustments: dict[Literal["site", "court", "side", "rooms", "street", "reception", "kitchen", "privacy", "garage",
+                              "lock_side", "lock_court", "lock_rooms", "lock_stair", "rear", "salon_m2"],
+                      Annotated[str, StringConstraints(min_length=1, max_length=500)]] = Field(default_factory=dict, max_length=15)
     balanced: bool = Field(default=False, strict=True)
     lang: Literal["fr", "en"] = "fr"
 
 
 class Revision(Review):
+    index: int = Field(default=0, ge=0, le=2, strict=True)
     change: str = Field(min_length=1, max_length=500)
 
 
@@ -79,7 +82,7 @@ class Choice(Review):
     token: str = Field(pattern="^[a-f0-9]{64}$")
     confirmed: bool = Field(strict=True)
     index: int = Field(ge=0, le=2, strict=True)
-    floor: int = Field(default=0, ge=0, le=3, strict=True)
+    floor: int = Field(default=0, ge=0, le=4, strict=True)
 
 
 def worker(data, page=None, box=None):
@@ -221,10 +224,18 @@ def revise(body, secret, scope):
     try:
         doc, survey = evidence(body, secret, scope), impact_evidence(body, secret, scope)
         try:
+            from guide_revision import SPECIAL
+            baseline = None
+            if SPECIAL.search(guide.norm(body.change)):
+                original = Review(**body.model_dump(exclude={"change","index"}))
+                original_report, previous = evaluate(original, secret, scope)
+                if body.index < len(previous) and any(f.get("court_mm") for f in previous[body.index]):
+                    baseline = guide.edits.snapshot(previous[body.index])
+                    baseline["reception"] = original_report["choices"][body.index].get("residential",{}).get("reception")
             adjustments, answers = guide.revision(body.text, [a.model_dump() for a in body.answers],
                                                    body.adjustments, body.change, doc, body.lang,
-                                                   body.balanced, impact=survey)
-            updated = Review(**body.model_dump(exclude={"change", "answers", "adjustments"}),
+                                                   body.balanced, impact=survey, baseline=baseline)
+            updated = Review(**body.model_dump(exclude={"index", "change", "answers", "adjustments"}),
                              answers=answers, adjustments=adjustments)
         except (guide.InvalidReply, ValueError) as error:
             raise HTTPException(422, str(error)[:400]) from error
@@ -249,7 +260,7 @@ def serve(body, secret, scope, fmt):
             raise HTTPException(422, "Variante ou niveau absent. / Invalid option or level.")
         stack = plans[body.index]
         if fmt == "preview":
-            section = (guide_files.section_svg(stack, body.lang) if len(stack) == 4 and
+            section = (guide_files.section_svg(stack, body.lang) if len(stack) in (4,5) and
                        all(p.get("level", {}).get("section") for p in stack) else None)
             return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang)) for p in stack],
                         warnings=result["warnings"], section_svg=section)

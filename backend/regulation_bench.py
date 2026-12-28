@@ -14,6 +14,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, ProxyHand
 import regulation_catalog
 import regulation_reader
 import verify_p15
+import verify_p16
+import verify_edits16
 
 REPORT = Path("/home/smk/acceptance-p15.json")
 
@@ -51,22 +53,24 @@ def run(commit):
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("A pinned preproduction revision is required")
     results = {"commit": commit, "housing": [], "records": {}}
-    for row in verify_p15.housing():
+    for row in verify_p16.housing():
         results["housing"].append(summary(row))
         if len(results["housing"]) % 20 == 0:
-            print("P15 housing", len(results["housing"]), flush=True)
-    end = monotonic() + 330
+            print("P16 housing", len(results["housing"]), flush=True)
+    results["edits"] = list(verify_edits16.edits())
+    print("P16 revisions", len(results["edits"]), flush=True)
+    end = monotonic() + 540
     for record in regulation_catalog.items():
         key = record["id"]
         if key not in verify_p15.PAGES or monotonic() > end:
             continue
         try:
             data = fetch(key, record["url"])
-            rows = [verify_p15.document(key, data, mode) for mode in (False, True)]
+            rows = [verify_p16.document(key, data, mode) for mode in (False, True)]
             results["records"][key] = {r["mode"]: r for r in rows}
-            print("P15 reference", key, [r["read"] for r in rows], flush=True)
+            print("P16 reference", key, [r["read"] for r in rows], flush=True)
         except Exception as exc:
-            print("P15 reference pending", key, type(exc).__name__, flush=True)
+            print("P16 reference pending", key, type(exc).__name__, flush=True)
     REPORT.write_text(json.dumps(results), encoding="utf-8")
 
 

@@ -22,7 +22,8 @@ def arm(app, pin):
     import regulation_catalog as catalogue
     import regulation_bench
     import regulation_reader
-    import verify_p15 as suite
+    import verify_p16 as suite
+    import verify_p15
     digest = pin.split(":")[1]
     until = monotonic()+2700
     report = regulation_bench.built(os.environ["RENDER_GIT_COMMIT"])
@@ -63,7 +64,7 @@ def arm(app, pin):
     async def state(request: Request):
         auth(request)
         return dict(busy=busy or building, records=records, housing=list(housing),
-                    builder=builder, built=bool(report))
+                    builder=builder, edits=report.get("edits", []), built=bool(report))
 
     @app.post("/api/_preview/regulations", include_in_schema=False, status_code=202)
     async def accept(request: Request, tasks: BackgroundTasks):
@@ -80,7 +81,7 @@ def arm(app, pin):
                 buf.extend(chunk)
             auth(request)
             key = catalogue.identified(buf)
-            if not key or key not in suite.PAGES or key in records:
+            if not key or key not in verify_p15.PAGES or key in records:
                 raise HTTPException(404)
             tasks.add_task(compare,key,bytes(buf))
             return {"doc":key}

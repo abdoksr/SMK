@@ -54,7 +54,12 @@ def _model(plan, lang):
         width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
         x, y, right, top = plan["court_mm"]
         court = box(x, y, right, top)
-        if (not (0 <= x < right <= width and 0 <= y < top == depth and (x == 0 or right == width))
+        profile = plan.get("footprint") or {}
+        patio = profile.get("shape") == "O"
+        valid = (profile.get("rect") == plan["court_mm"] and 0 < x < width/2 < right < width
+                 and 0 < y < depth/2 < top < depth) if patio else (
+                    0 <= x < right <= width and 0 <= y < top == depth and (x == 0 or right == width))
+        if (not valid
                 or abs((width*depth-court.area)/1e6-plan["footprint_area"]) > .000001
                 or any(court.intersection(Polygon(c["polygon"])).area for c in plan["cells"])):
             raise ValueError("Invalid open courtyard")
@@ -65,6 +70,8 @@ def _model(plan, lang):
         mid_y = (y+top)/2
         access = any(o.get("court_access") for o in plan["openings"])
         name = ("Cour" if fr else "Courtyard") if access else ("Vide sur cour" if fr else "Courtyard void")
+        if patio:
+            name = "Patio" if access else ("Vide sur patio" if fr else "Patio void")
         guide["court"] = {
             "outline": [(x, y), (right, y), (right, top), (x, top)],
             "width": (right-x)*.61,
@@ -122,10 +129,12 @@ def section_svg(stack, lang="fr"):
     headroom that is absent from the model is implied.
     """
     fr = lang == "fr"
-    if len(stack) != 4 or not all(p.get("level", {}).get("section") for p in stack):
+    if len(stack) not in (4, 5) or not all(p.get("level", {}).get("section") for p in stack):
         raise ValueError("Missing section levels")
     levels = [p["level"]["section"] for p in stack]
     if (levels[0]["base_mm"] != 0 or any(
+            p["level"]["index"] != i or bool(s["risers"]) != (i+1 < len(stack))
+            for i, (p, s) in enumerate(zip(stack, levels))) or any(
             q["base_mm"] != p["top_mm"] for p,q in zip(levels,levels[1:])) or any(
             s["top_mm"]-s["base_mm"] != s["height_mm"] or s["height_mm"] <= 0 or
             s["base_mm"] != p["elevation_mm"] or s["height_mm"] != p["height_mm"] or
@@ -151,7 +160,9 @@ def section_svg(stack, lang="fr"):
                  10,files.REG,files.INK,"center",False)
         if s["court_open"]:
             sh.path([(230,low),(260,low),(260,high),(230,high),(230,low)],color,.35)
-            sh.label(245,(low+high)/2,"Vide sur cour" if fr else "Court void",
+            patio = (p.get("footprint") or {}).get("shape") == "O"
+            label = ("Vide sur patio" if fr else "Patio void") if patio else ("Vide sur cour" if fr else "Court void")
+            sh.label(245,(low+high)/2,label,
                      9,files.REG,color,"center",False)
     sh.label(172,origin+levels[-1]["top_mm"]*scale,
              "+"+files._area(levels[-1]["top_mm"]/1000,lang)+" m",

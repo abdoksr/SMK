@@ -50,8 +50,12 @@ def check(conv, garage, units):
     commercial = f.get("use") == "shop"
     if garage != 0:
         if commercial:
-            conv.block(t("Garage et commerce simultanés au RDC hors modèle. Choisissez l’un des deux.",
-                         "Choose either a garage or a shop on the ground floor."))
+            if garage != 1 or units!="family" or not f.get("site") or max(f["site"]) < 10 or f.get("storeys")!=2:
+                conv.block(t("Garage et commerce au RDC requièrent un garage simple, une maison R+2 et une façade suffisante.",
+                             "A shop with parking needs one garage bay, an R+2 family home and adequate frontage."))
+            if not re.search(r"\b(?:acces (?:separes|distincts|independants)|entrees separees|separate entrances)\b",conv.phrase):
+                conv.block(t("Garage et commerce au RDC. Précisez « accès séparés » pour étudier trois entrées sur rue.",
+                             "Shop and garage. Specify separate entrances for the study."))
         if re.search(r"\bcour[^.,;\n]{0,40}(?:des le|depuis le|au|on the|from the) (?:rdc|rez|ground)",conv.phrase):
             conv.block(t("Avec garage, la cour commence au R+1. Une cour au RDC exige une autre distribution.",
                          "The courtyard begins above the garage. A ground court requires a different layout."))

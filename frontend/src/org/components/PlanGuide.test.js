@@ -502,3 +502,24 @@ test("P15 shows every blocking variant in full, outside disclosures, with no dra
   expect(find("guide-draw")).toBeNull();
   expect(find("guide-pdf")).toBeNull();
 });
+
+test("guided edit uses the selected variant, shows real delta and restores without prior consent", async()=>{
+  await mount();
+  await field("design-text",text);
+  const cards=(size)=>({...ready,choices:ready.choices.map((c,i)=>({...c,measures:{
+    salon_m2:size+i,rooms:3,side:"left",stair:"1,2,3,4",preferred:i===0,circulation_m2:14.1,
+  }}))});
+  response(cards(24)); await click("guide-start");
+  await click("guide-choice-1");
+  await click("guide-confirm");
+  await field("guide-change","Agrandis le salon de 4 m² et garde les chambres");
+  response({report:cards(29),answers:[],adjustments:{salon_m2:"29",lock_rooms:"3"}});
+  await click("guide-revise");
+  expect(latest()[1].index).toBe(1);
+  expect(find("guide-delta").textContent).toContain("25,00 m² → 29,00 m²");
+  expect(find("guide-confirm").checked).toBe(false);
+  await click("guide-undo");
+  expect(find("guide-delta")).toBeNull();
+  expect(find("guide-confirm").checked).toBe(false);
+  expect(find("guide-choice-1").getAttribute("aria-pressed")).toBe("true");
+});

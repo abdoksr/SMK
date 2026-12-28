@@ -1,4 +1,4 @@
-"""Early stacked house studies with one rear corner cutout.
+"""Stacked houses with a rear recess or an internal patio.
 
 All lengths below the API boundary are integer millimetres. Street is at y=0,
 looking up the drawing. Generate with the void on the right and reflect the
@@ -44,6 +44,13 @@ class Site:
     kitchen: str = "open"
     privacy: bool = False
 
+    patio = False
+
+    @property
+    def court_rect(self):
+        x = 0 if self.left else self.width-self.court_width
+        return [x, self.depth-self.court_depth, x+self.court_width, self.depth]
+
     def text(self, fr, en):
         return fr if self.fr else en
 
@@ -66,12 +73,14 @@ class Plate(Drawing):
         self.site = site
         self.index = level
         self.cut = level >= site.start
-        self.roof = level == 3
+        self.roof = level == len(site.heights)
         self.shop = level == 0 and site.commercial
         self.tr = site.text
         footprint = (dict(shape="L", side="east", edge="north",
                           notch_width_mm=site.court_width, notch_depth_mm=site.court_depth)
                      if self.cut else None)
+        if site.patio:
+            footprint = dict(shape="O", side="center", rect=site.court_rect)
         env = dict(width=site.width/1000, depth=site.depth/1000,
                    wall=site.wall/1000, partition=site.partition/1000, min_door=.8)
         size = (site.width, site.depth, site.wall, site.partition, 800)
@@ -109,7 +118,7 @@ class Plate(Drawing):
 
     def stair(self):
         i = self.index
-        height = self.site.heights[min(i, 2)]
+        height = self.site.heights[min(i, len(self.site.heights)-1)]
         # A double-height shop needs two stacked doglegs and an intermediate
         # landing inside the private stair, separate from any shop mezzanine.
         pairs = 2 if i == 0 and self.shop and height >= 4800 else 1
@@ -257,8 +266,12 @@ class Plate(Drawing):
     def night(self, hall, kinds, layout):
         usable = self.right - self.a - self.t
         split = self.a + round(usable * (.5, .55, .45)[layout])
-        self.wall(split, self.a, split+self.t, self.low)
-        for (role, name), (l, r) in zip(kinds, [(self.a, split), (split+self.t, self.right)]):
+        if len(kinds) == 2:
+            self.wall(split, self.a, split+self.t, self.low)
+            spans = [(self.a, split), (split+self.t, self.right)]
+        else:
+            spans = [(self.a, self.right)]
+        for (role, name), (l, r) in zip(kinds, spans, strict=True):
             if r-l < 2700:
                 raise ValueError("sleep")
             shape = box(l, self.a, r, self.low)
@@ -332,18 +345,21 @@ class Plate(Drawing):
                           self.corner+self.a+(self.site.court_width-self.a-1000)//2)
                 self.hinged(hall, 0, offset, self.recess, -1)
                 self.ops[-1]["court_access"] = True
+        from residential_edit import side_window
+        side_window(self)
         plan = self.finish()
         plan.setdefault("covered_area", self.outer.area/1e6)
         i = self.index
-        labels = self.tr(("RDC", "R+1", "R+2", "Terrasse"), ("Ground floor", "Level 1", "Level 2", "Roof"))
         heights = self.site.heights
+        labels = [self.tr("RDC", "Ground floor"), *[self.tr(f"R+{n}", f"Level {n}") for n in range(1, len(heights))],
+                  self.tr("Terrasse", "Roof")]
         level = dict(index=i, label=labels[i], elevation_mm=sum(heights[:i]),
                      stairs=stairs, landing_depth_mm=self.hall, landing_cell=hall)
-        plan.update(level=level, engine_version="P14" if self.site.reception else "P12", label=level["label"], elevation_mm=level["elevation_mm"],
+        plan.update(level=level, engine_version="P16" if len(heights)==4 or self.site.patio else "P14" if self.site.reception else "P12", label=level["label"], elevation_mm=level["elevation_mm"],
                     height_mm=self.site.roof_height if self.roof else heights[i],
                     court_mm=None, footprint_area=self.outer.area/1e6)
         if self.cut:
-            plan["court_mm"] = [self.corner+self.a, self.recess+self.a, self.w, self.h]
+            plan["court_mm"] = self.site.court_rect
         plan["outdoor"] = round(sum(c["area_mm2"] for c in self.cells.values() if c["role"] == "terrace")/1e6, 2)
         plan["usable_area"] = round(sum(c["area_mm2"] for c in self.cells.values()
                                         if c["role"] not in ("stairs", "terrace"))/1e6, 2)
@@ -374,7 +390,7 @@ def _measures(plan):
             continue
         x,y,r,u = o["box"]
         cx,cy,cr,cu = court
-        if (u == cy and cx <= x < r <= cr or
+        if ((u == cy or y == cu) and cx <= x < r <= cr or
                 cy <= y < u <= cu and (x == cr or r == cx)):
             if rooms[o["a"]]["name"] not in names:
                 names.append(rooms[o["a"]]["name"])
@@ -388,21 +404,33 @@ def _measures(plan):
 def _schedule(site, layout):
     tr = site.text
     night = [("bedroom", tr("Chambre", "Bedroom")+" "+str(n+1)) for n in range(site.bedrooms)]
-    count = 2 if site.commercial else 4
+    count = 2*(len(site.heights)-int(site.commercial)-1)
     if len(night) < count:
         night.append(("family", tr("Salon familial", "Family room")))
     if len(night) < count:
         night.append(("office", tr("Bureau", "Study")))
+    # Five uses on three upper floors. Keep a full-width family room
+    # together instead of inventing a sixth room or repeating a bedroom.
+    if len(night) == 5:
+        bedrooms, family, study = night[:3], night[3], night[4]
+        schedules = ([bedrooms[:2], [bedrooms[2], study], [family]],
+                     [[family], [study, bedrooms[0]], bedrooms[1:]],
+                     [[bedrooms[2], study], [family], bedrooms[:2]])
+        return (None, *schedules[layout], None)
     if layout == 1:
         night.reverse()
     if layout == 2 and len(night) == 4:
         night[1], night[3] = night[3], night[1]
-    return (None, None if site.commercial else night[:2], night[-2:], None)
+    if layout == 2 and len(night) == 6:
+        night[1], night[5] = night[5], night[1]
+    pairs = [night[i:i+2] for i in range(0, len(night), 2)]
+    return (*([None]*(1+int(site.commercial))), *pairs, None)
 
 
 def _validate_stack(site, plans):
     """Check landings on both flights, stacked wet areas, street and court access."""
-    if len(plans) != 4:
+    roof = len(site.heights)
+    if len(plans) != roof+1:
         return False
     shaft = plans[0]["level"]["stairs"]["box"]
     x, y, r, top = shaft
@@ -416,11 +444,11 @@ def _validate_stack(site, plans):
         if (level["index"] != index or level["elevation_mm"] != sum(site.heights[:index])
                 or p["elevation_mm"] != level["elevation_mm"]
                 or p["height_mm"] != (*site.heights, site.roof_height)[index]
-                or (stairs["down"], stairs["up"], stairs["opening"]) != (index > 0, index < 3, index > 0)
+                or (stairs["down"], stairs["up"], stairs["opening"]) != (index > 0, index < roof, index > 0)
                 or stairs["box"] != shaft or stairs["landing_mm"] < LANDING
                 or stairs["flight_width_mm"] != FLIGHT or not 270 <= stairs["going_mm"] <= 300
                 or top-y != stairs["run_mm"]+stairs["landing_mm"]+site.partition
-                or abs(stairs["risers"]*stairs["rise_mm"]-site.heights[min(index, 2)]) > .03):
+                or abs(stairs["risers"]*stairs["rise_mm"]-site.heights[min(index, roof-1)]) > .03):
             return False
         rooms = {c["number"]: Polygon(c["polygon"]) for c in p["cells"]}
         hall = level["landing_cell"]
@@ -437,8 +465,7 @@ def _validate_stack(site, plans):
                 return False
         expected = None
         if index >= site.start:
-            left = 0 if site.left else site.width-site.court_width
-            expected = [left, site.depth-site.court_depth, left+site.court_width, site.depth]
+            expected = site.court_rect
         if expected != p["court_mm"]:
             return False
         court_doors = street_doors = kitchen_doors = 0
@@ -451,7 +478,12 @@ def _validate_stack(site, plans):
             court = expected and (d == expected[1] and expected[0] <= a < c <= expected[2]
                                   or expected[1] <= b < d <= expected[3]
                                   and (a == expected[2] if site.left else c == expected[0]))
-            if not street and not court:
+            if site.patio:
+                court = court or (b == expected[3] and expected[0] <= a < c <= expected[2]
+                                  or a == expected[2] and expected[1] <= b < d <= expected[3])
+            side_street = (o.get("side_street") and o["kind"] == "window"
+                           and (a == 0 or c == site.width) and 0 <= b < d <= site.depth)
+            if not street and not court and not side_street:
                 return False
             if o["kind"] == "door":
                 if street:
@@ -464,7 +496,7 @@ def _validate_stack(site, plans):
                     kitchen_doors += 1
                 else:
                     return False
-        if (street_doors != (1+int(site.commercial) if index == 0 else 0)
+        if (street_doors != (1+int(site.commercial)+int(bool(getattr(site, "combined", False))) if index == 0 else 0)
                 or kitchen_doors != int(site.kitchen == "courtyard" and index == site.start)
                 or court_doors != int(index == site.start)):
             return False
@@ -473,12 +505,12 @@ def _validate_stack(site, plans):
         if len(slab) != 1:
             return False
         if wet is not None:
-            if index < 3 and not wet.equals(slab[0]):
+            if index < roof and not wet.equals(slab[0]):
                 return False
-            if index == 3 and wet.intersection(slab[0]).is_empty:
+            if index == roof and wet.intersection(slab[0]).is_empty:
                 return False
         wet = slab[0]
-        if index == 3 and abs(wet.area-site.laundry) > 5000:
+        if index == roof and abs(wet.area-site.laundry) > 5000:
             return False
     return bedrooms == site.bedrooms
 
@@ -494,17 +526,24 @@ def _option(site, layout, hall, lang, compact=False, niche=False, *,
         # A new courtyard-facing bay must itself be reachable (not merely a
         # disconnected strip of usable area obstructed by existing furniture).
         if plan.get("court_mm"):
-            cx, cy, cr, _ = plan["court_mm"]
-            window_bays = [o for o in plan["openings"] if o["kind"] == "window"
-                           and o["box"][3] == cy and cx <= o["box"][0] < o["box"][2] <= cr]
+            cx, cy, cr, cu = plan["court_mm"]
+            window_bays = []
+            for o in plan["openings"]:
+                if o["kind"] != "window":
+                    continue
+                x, y, r, u = o["box"]
+                if u == cy and cx <= x < r <= cr:
+                    window_bays.append((o["a"], box((x+r)/2-400, y-800, (x+r)/2+400, y)))
+                elif site.patio and y == cu and cx <= x < r <= cr:
+                    window_bays.append((o["a"], box((x+r)/2-400, u, (x+r)/2+400, u+800)))
+                elif site.patio and x == cr and cy <= y < u <= cu:
+                    window_bays.append((o["a"], box(r, (y+u)/2-400, r+800, (y+u)/2+400)))
             if window_bays:
                 floors = {c["number"]: Polygon(c["polygon"]) for c in plan["cells"]}
                 obstacles = union_all([Polygon(o["polygon"]) for o in plan["objects"]])
                 reach = _reach(plan, floors, obstacles)
-                for o in window_bays:
-                    x,y,r,u = o["box"]
-                    square = box((x+r)/2-400,y-800,(x+r)/2+400,y)
-                    if (not floors[o["a"]].covers(square) or obstacles.intersection(square).area > 1
+                for room, square in window_bays:
+                    if (reach.is_empty or not floors[room].covers(square) or obstacles.intersection(square).area > 1
                             or reach.distance(square.centroid) > 0.01):
                         return None, site.text("Accès à la baie sur cour insuffisant.", "Insufficient access to courtyard window.")
         for item in findings:
@@ -538,7 +577,7 @@ def _mm(value):
 
 def propose(*, width, depth, court_width, court_depth, side="left", start=0, commercial=False,
             heights=(3, 3, 3), wall=.2, partition=.1, laundry=9, roof_height=2.8, bedrooms=None,
-            balanced=False, lang="fr", profile=None):
+            balanced=False, lang="fr", profile=None, storeys=3):
     """Propose a programme from a rectangular lot in metres, never a compliance verdict.
 
     The drawing uses a validated common core, an upper wet stack and a front
@@ -552,18 +591,22 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         result["issues"] = [message if fr else english]
         return result
 
+    if type(storeys) is not int or storeys not in (3, 4):
+        return fail("Préciser un R+2 ou R+3.", "Specify three or four storeys.")
     if bedrooms is None:
         bedrooms = 2 if commercial else 3
-    if (side not in ("left", "right") or type(start) is not int or start not in (0, 1)
+    if (side not in ("left", "right", "center") or type(start) is not int or start not in (0, 1)
             or type(commercial) is not bool or type(balanced) is not bool):
         return fail("Préciser le côté de la cour et son départ au RDC ou au R+1.",
                     "Specify the rear corner and the court start level (ground or first floor).")
     if commercial and start != 1:
         return fail("Le schéma avec commerce exige une cour à partir du R+1. Confirmer ce point.",
                     "This retail layout requires a court from level 1. Confirm this choice.")
-    if type(bedrooms) is not int or bedrooms not in ((1, 2) if commercial else (2, 3, 4)):
-        return fail("Cette distribution accueille 1 à 2 chambres avec commerce, 2 à 4 sans commerce.",
-                    "This layout supports 1–2 bedrooms with a shop, 2–4 otherwise.")
+    capacity = 2*(storeys-int(commercial)-1)
+    minimum = max(capacity-3, storeys-1-int(commercial))
+    if type(bedrooms) is not int or not minimum <= bedrooms <= capacity:
+        return fail(f"Cette distribution accueille {minimum} à {capacity} chambres.",
+                    f"This layout supports {minimum} to {capacity} bedrooms.")
     choices = {}
     if profile is not None:
         if (not isinstance(profile, dict) or profile.get("reception", "modern") not in ("moroccan","modern","both")
@@ -573,21 +616,28 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                         "Check reception, kitchen and privacy choices.")
         choices = dict(reception=profile.get("reception","modern"),
                        kitchen=profile.get("kitchen","open"), privacy=profile.get("privacy",False))
-        if choices["reception"] == "both" and bedrooms >= (2 if commercial else 4):
+        if choices["reception"] == "both" and bedrooms >= capacity:
             return fail("Aucun espace libre pour le salon familial avec ce nombre de chambres dans ce modèle.",
                         "No free space for the family room with this bedroom count in this layout family.")
         if choices["kitchen"] == "courtyard" and start != int(commercial):
             return fail("L’accès direct exige une cour qui débute au niveau de la cuisine.",
                         "A direct courtyard door requires the court to start on the kitchen level.")
+    site_cls, plate_cls = Site, Plate
+    if side == "center":
+        if commercial or start != 0 or choices.get("kitchen") == "courtyard":
+            return fail("Patio central étudié depuis le RDC, sans commerce ni accès cuisine direct.",
+                        "Central patio supported from ground level without retail or a direct kitchen door.")
+        from patio_levels import PatioSite, PatioPlate
+        site_cls, plate_cls = PatioSite, PatioPlate
     try:
-        if not isinstance(heights, (list, tuple)) or len(heights) != 3:
+        if not isinstance(heights, (list, tuple)) or len(heights) != storeys:
             raise ValueError("heights")
-        site = Site(_mm(width), _mm(depth), _mm(court_width), _mm(court_depth), _mm(wall), _mm(partition),
+        site = site_cls(_mm(width), _mm(depth), _mm(court_width), _mm(court_depth), _mm(wall), _mm(partition),
                     tuple(map(_mm, heights)), _mm(roof_height), _mm(laundry)*1000,
                     side == "left", start, commercial, bedrooms, fr, **choices)
     except (ValueError, ArithmeticError):
-        return fail("Fournir les dimensions positives en mètres et trois hauteurs de sol à sol.",
-                    "Provide positive dimensions in metres and three floor-to-floor heights.")
+        return fail(f"Fournir les dimensions positives en mètres et {storeys} hauteurs de sol à sol.",
+                    f"Provide positive dimensions in metres and {storeys} floor-to-floor heights.")
     if (not 150 <= site.wall <= 400 or not 80 <= site.partition <= 200
             or not 2000 <= site.roof_height <= 4000
             or not all(2400 <= h <= 3600 or i == 0 and commercial and 4800 <= h <= 6000
@@ -602,6 +652,13 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                     f"The court leaves {site.slot/1000:g} m for wet rooms. This layout needs at least 1.90 m "
                     "beside the stair and a court wide enough for a doorway.")
     front = site.depth-2*site.wall-site.core_depth-site.partition-FLIGHT
+    if site.patio:
+        x, y, r, u = site.court_rect
+        front = y-2*site.wall-site.partition-FLIGHT
+        if (not x < site.width/2 < r or not y < site.depth/2 < u or
+                site.width-r-2*site.wall < 2700 or site.depth-u-2*site.wall < 2900):
+            return fail("Patio intérieur impossible dans ce modèle. Prévoir 2,70 m nets à droite et 2,90 m au fond.",
+                        "This courtyard layout needs 2.70 m clear on the right and 2.90 m behind the patio.")
     if front < 3550:
         return fail(f"La bande sur rue mesure au plus {front/1000:g} m de profondeur dans ce modèle. "
                     "La distribution proposée demande 3,55 m pour le mobilier et les accès.",
@@ -627,7 +684,7 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
     }
     first_failure = None
     compact_possible = site.core_depth == site.court_depth
-    niche_possible = not site.commercial and site.start == 0 and site.slot >= 2400
+    niche_possible = not site.patio and not site.commercial and site.start == 0 and site.slot >= 2400
     refinements = [(c,n) for c,n in ((True,True),(True,False),(False,True),(False,False))
                    if (not c or compact_possible) and (not n or niche_possible)]
     for layout in range(3):
@@ -640,11 +697,17 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         for reroute, hall, compact, niche in [(r,h,c,n) for r in routes for c,n in refinements for h in halls]:
             result["attempts"] += 1
             try:
-                option, reason = _option(site, layout, hall, lang, compact, niche, alternate_route=reroute)
+                option, reason = _option(site, layout, hall, lang, compact, niche, plate_cls=plate_cls, alternate_route=reroute)
             except (ValueError, ArithmeticError, GEOSException) as error:
                 pair = explanations.get(str(error), ("Géométrie non vérifiée.", "Unverified geometry."))
                 option, reason = None, site.text(*pair)
             if option:
+                if site.patio:
+                    option["warnings"].append(site.text(
+                        "Patio intérieur traversant tous les niveaux. Bureau, galerie, bibliothèque et rangements "
+                        "proposés dans les ailes latérale et arrière. Vérifier ces usages, l’éclairement et les vues.",
+                        "Open patio on all levels. Proposed study, gallery, library and storage in the side and rear "
+                        "wings. Review these uses, daylight and overlooking."))
                 if commercial:
                     option["warnings"].append(site.text(
                         "Le palier privé dessert le logement. Mezzanine commerciale et accès dédié à étudier séparément.",

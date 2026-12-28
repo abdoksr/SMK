@@ -7,6 +7,7 @@ from guide_rules import lookup, norm, public
 from guide_revision import InvalidReply, validate_adjustments, parse_change
 import residential_brief as residential
 import housing_intent as housing
+import residential_edit as edits
 
 _NUMBER = r"\d{1,3}(?:[.,]\d{1,3})?"
 _DIMS = re.compile(rf"(?<![\d.,])({_NUMBER})\s*m?\s*(x|\*|sur|by|/)\s*({_NUMBER})(?!\d)")
@@ -41,11 +42,22 @@ def parse(text):
         result[key] = value
         if m[2] == "/" and key == "court":
             result["slash"] = True
+    lateral = re.compile(r"\b(?:deuxieme|seconde|2e) rue (?:a )?(gauche|droite)\b")
+    faces = set(lateral.findall(s))
+    if len(faces)>1 or len(set(_LEVEL.findall(s)))>1:
+        result["ambiguous"] = True
+    if faces:
+        result["lateral"]="left" if "gauche" in faces else "right"
+    corners = lateral.sub(" ", re.sub("limite laterale (?:gauche|droite)", " ", s))
     for word, side in ((r"gauche|left", "left"), (r"droite?|right", "right")):
-        if re.search(r"\b(?:"+word+r")\b", s):
+        if re.search(r"\b(?:"+word+r")\b", corners):
             if "side" in result:
                 result["ambiguous"] = True
             result["side"] = side
+    if re.search(r"\b(?:patio central|central patio)\b",s):
+        if "side" in result:
+            result["ambiguous"]=True
+        result["side"]="center"
     if m := _LEVEL.search(s):
         result["storeys"] = int(m[1])
     elif re.search(r"\b(?:three|3)[ -]store?y\b", s):
@@ -195,14 +207,15 @@ class Conversation:
         self.out["rules"] = self.out["rules"][:1] + public(self.rules, self.lang, kind)
         self.out["rules"][0]["status"] = "ok" if kind == r["kind"] else "review"
         self.out["selected_lot"] = dict(number=number, phase=r["phase"], kind=kind, page=r["page"])
-        if kind.split()[0] != "R+2":
-            self.block(t("Type identifié, hors du modèle R+2 avec cour. Aucune réduction à trois niveaux.",
-                         "Outside the R+2 courtyard model. No floor has been removed."))
+        if kind.split()[0] not in ("R+2","R+3"):
+            self.block(t("Type hors des modèles R+2 et R+3 avec cour. Aucun étage supprimé.",
+                         "Outside the R+2 and R+3 courtyard models. No floor has been removed."))
         use = "shop" if kind.endswith(" C") else "home"
-        if f.get("use", use) != use or f.get("storeys", 2) != 2:
+        levels=int(kind.split()[0][2:])
+        if f.get("use", use) != use or f.get("storeys", levels) != levels:
             self.out["rules"][0]["status"] = "blocked"
             self.block(t("Le nombre de niveaux ou l’usage contredit le lot confirmé.", "Level count or use conflicts with the lot."))
-        f.update(use=use, storeys=2)
+        f.update(use=use, storeys=levels)
         return r["area"]
 
     def measured(self, key, prompt, hint=""):
@@ -244,6 +257,11 @@ class Conversation:
         court = court or self.measured("court", t("Quelles sont les dimensions de la cour arrière ?", "Rear court width and depth?"))
         if not all(0 < c < v for c, v in zip(court, size)):
             self.block(t("La cour doit tenir dans le terrain.", "The court must fit on the plot."))
+        if f.get("side")=="center":
+            if self.impact:
+                self.block(t("L’implantation du patio ne peut pas être comparée à ce plan d’impact.", "Cannot compare the internal patio with this site plan."))
+            self.say(t("Patio intérieur · ", "Interior patio · ")+pair(court))
+            return size,court,"center"
         sides = [("left", t("Au fond à gauche", "Rear left")), ("right", t("Au fond à droite", "Rear right"))]
         if f.get("side") == "right":
             sides.reverse()
@@ -335,7 +353,14 @@ class Conversation:
         f["use"] = use
         housing.check(self, garage, units)
         commercial = use == "shop"
-        kind = "R+2 C" if commercial else "R+2"
+        upper = f["storeys"]
+        kind = f"R+{upper}" + (" C" if commercial else "")
+        if upper==3 and (garage or units!="family"):
+            self.block(t("R+3 avec garage ou logements indépendants hors modèle. Aucun étage supprimé.",
+                         "R+3 with parking or independent units needs a detailed study."))
+        if side=="center" and (commercial or garage or units!="family" or self.doc):
+            self.block(t("Patio intérieur limité à la maison sans garage et sans prescription de lot à rapprocher.",
+                         "Internal patio available only for a family home without garage or subdivision document."))
 
         def get(code):
             return lookup(self.rules, code, kind)
@@ -401,7 +426,7 @@ class Conversation:
             self.say(t(f"Hypothèse à confirmer · {n} chambres au total.", f"Assumption to confirm · {n} bedrooms in total."))
         if n is None:
             choice = self.ask("rooms", t("Combien de chambres pour ce logement ?", "How many bedrooms for this dwelling?"),
-                              [(str(i), t(f"{i} ch.", f"{i} bed")) for i in ((2, 1) if commercial or garage else (3, 2, 4))],
+                              [(str(i), t(f"{i} ch.", f"{i} bed")) for i in (((3, 2, 4) if commercial else (4, 3, 5, 6)) if upper==3 else (2, 1) if commercial or garage else (3, 2, 4))],
                               t("Le total concerne l’ensemble du logement.", "Count bedrooms across the entire home.") if profile_requested else
                               t("Proposition avec séjour et cuisine ouverte, sanitaires, escalier et buanderie.",
                                 "Includes living and open kitchen, bathrooms, stairs and laundry."))
@@ -413,14 +438,21 @@ class Conversation:
         housing.check(self, garage, units)
         profile = residential.collect(self, n, commercial)
         options = {"profile": profile} if profile else {}
-        if garage or units != "family":
+        if upper==3:
+            options["storeys"]=4
+        if garage or units != "family" or (commercial and upper == 2):
             from mixed_residential import propose
+            if garage and commercial:
+                from mixed_shop import CombinedPlate
+                options["plate_cls"]=CombinedPlate
+                self.warn(t("Trois accès distincts sur rue. Vérifier la séparation des usages et la sécurité incendie.",
+                            "Separate street access for each use. Check compartmentation and fire safety."))
             options.update(garage=garage, units=units)
         # Round down to centimetres. Including rooftop volumes is a hypothesis,
         # not a certificate of minimum clear height or construction feasibility.
         retail = round(hsp+.20, 3) if commercial else 0
-        equal = min(3., floor((maximum-top-retail)*100/(2 if commercial else 3)+1e-6)/100) if maximum else 3.
-        heights = (retail or equal, equal, equal)
+        equal = min(3., floor((maximum-top-retail)*100/(upper if commercial else upper+1)+1e-6)/100) if maximum else 3.
+        heights = (retail or equal,) + (equal,) * upper
         total = round(sum(heights)+top, 3)
         if equal < 2.4 or maximum and total > maximum:
             self.check("maximum", "blocked")
@@ -443,15 +475,34 @@ class Conversation:
                     [("yes", t("Étudier ces hypothèses", "Study these assumptions")),
                      ("no", t("Arrêter pour révision", "Stop for review"))]) != "yes":
             self.block(t("Hypothèses à revoir avec Khaoula.", "Review assumptions with Khaoula."))
-        result = propose(width=size[0], depth=size[1], court_width=court[0], court_depth=court[1],
+        desired = float(self.adjustments.get("salon_m2",0))
+        lateral = f.get("lateral","")
+        a = edits.target_m2.set(desired)
+        b = edits.second_front.set(lateral)
+        try:
+            result = propose(width=size[0], depth=size[1], court_width=court[0], court_depth=court[1],
                          side=side, start=start, bedrooms=n, commercial=commercial, heights=heights,
                          laundry=area, roof_height=top, balanced=self.balanced, lang=self.lang,
                          **options)
+        finally:
+            edits.target_m2.reset(a)
+            edits.second_front.reset(b)
+        if not result["feasible"] and desired:
+            self.block(t("Surface demandée du salon non atteinte avec les passages, la cuisine et le mobilier. Réduisez l’écart ou annulez la modification.",
+                         "Living room target not reached with circulation, kitchen and furniture. Try a smaller change or undo."))
+        if lateral:
+            self.warn(t("Seconde façade sur rue déclarée. Vérifier sa limite et le droit d’ouverture au plan d’impact.",
+                        "Second street declared. Check lot boundary and permission for openings."))
         if not result["feasible"]:
             self.block(" ".join(result["issues"]))
         for v in result["variants"]:
             floors = v["floors"]
-            if len(floors) != 4 or any(bool(p["court_mm"]) != (i >= start) for i, p in enumerate(floors)):
+            conflict = edits.mismatch(floors, self.adjustments, t)
+            if conflict:
+                self.block(conflict)
+            if lateral and not any(o.get("side_street") and o["box"][0 if lateral=="left" else 2] == (0 if lateral=="left" else round(size[0]*1000)) for p in floors for o in p["openings"]):
+                self.block(t("Baie sur la seconde rue non résolue.", "Second street window could not be resolved."))
+            if len(floors) != upper+2 or any(bool(p["court_mm"]) != (i >= start) for i, p in enumerate(floors)):
                 self.block(t("Incohérence des vides entre niveaux.", "Inconsistent voids across floors."))
             self.plans.append(floors)
             if profile:
@@ -515,16 +566,28 @@ class Conversation:
         t, f = self.t, self.fields
         if not self.doc and ("storeys" not in f or re.search(r"(?im)^\s*(?:rdc|ground floor)\s*:", self.text)):
             if self.adjustments or self.impact:
-                self.block(t("La comparaison du plan d’impact et les modifications guidées sont réservées à l’étude R+2. Reprenez le programme détaillé.",
-                             "Lot plan comparison and guided changes are available for the R+2 study. Edit the detailed brief."))
+                self.block(t("La comparaison du plan d’impact et les modifications guidées sont réservées à l’étude R+2 ou R+3. Reprenez le programme détaillé.",
+                             "Lot plan comparison and guided changes are available for the R+2 or R+3 study. Edit the detailed brief."))
             return self.traditional()
         if self.adjustments:
             labels = {"site": t("Terrain", "Plot"), "court": t("Cour", "Court"),
                       "side": t("Coin de cour", "Court corner"), "rooms": t("Chambres", "Bedrooms"),
                       "street": t("Façade sur rue", "Street frontage"), "garage": t("Places de garage","Garage bays"),
+                      "lock_court": t("Emprise de la cour verrouillée","Locked court footprint"),
+                      "lock_side": t("Côté de cour verrouillé","Locked courtyard side"),
+                      "lock_stair": t("Escalier verrouillé","Locked stairs"),
+                      "lock_rooms": t("Nombre de chambres verrouillé","Locked bedroom count"),
+                      "rear": t("Escalier en fond","Stair at rear"),
+                      "salon_m2": t("Surface cible du salon en m²","Target living area in m²"),
                       **{k: t(*label) for k,label in residential.TITLES.items()}}
             for k, v in self.adjustments.items():
-                if k == "side":
+                if k in ("lock_stair","lock_court"):
+                    v = t("position conservée","position retained")
+                elif k == "rear":
+                    v = t("position à contrôler, déjà en fond si le plan le permet","check rear alignment, may already be there")
+                elif k == "lock_side" and v=="center":
+                    v = t("Patio intérieur","Interior patio")
+                elif k in ("side","lock_side"):
                     v = t("Au fond à gauche", "Rear left") if v == "left" else t("Au fond à droite", "Rear right")
                 elif k in residential.OPTIONS:
                     v = t(*residential.OPTIONS[k][v])
@@ -539,11 +602,16 @@ class Conversation:
         if "court" in f:
             self.say(t("Cour à confirmer ", "Proposed court ")+pair(f["court"]))
         area = self.read_lot()
-        if f.get("storeys") != 2:
+        if re.search(r"\b(?:trapezoidal\w*|irregulier\w*|oblique|pan coupe|biais|non rectangulaire|trapezoid\w*|irregular)\b",self.phrase):
+            self.block(t("Parcelle non rectangulaire. Le contour coté et les limites obliques nécessitent une étude détaillée. Aucun rectangle substitué.",
+                         "Non-rectangular parcel. A dimensioned outline and detailed study are needed."))
+        if ("terrain d'angle" in self.phrase or "deuxieme rue" in self.phrase) and not f.get("lateral"):
+            self.block(t("Précisez la deuxième rue à gauche ou à droite, vue depuis la rue principale.","Indicate the second street on the left or right."))
+        if f.get("storeys") not in (2,3):
             self.block(t("Pour ce nombre d’étages, utiliser le programme détaillé par niveau.",
                          "Use a detailed floor brief for this number of levels."))
         self.garage, self.units = housing.read(self)
-        self.profile_requested |= (self.garage != 0 or self.units != "family" or "garage" in self.adjustments
+        self.profile_requested |= (f.get("side")=="center" or bool(f.get("lateral")) or f.get("storeys")==3 or "salon_m2" in self.adjustments or self.garage != 0 or self.units != "family" or "garage" in self.adjustments
                                    or bool(re.search(r"\bmarrake(?:ch|sh)\b", self.phrase))
                                    or bool(residential.STREET.search(self.phrase)))
         reason = residential.unsupported(housing.remaining(self.phrase), t)
@@ -563,13 +631,14 @@ class Conversation:
             if self.residential:
                 self.out["choices"][-1].update(residential=self.residential[i], climate=self.climate[i])
         if self.plans and self.residential:
+            edits.compare(self.out["choices"], self.plans)
             housing.describe_paths(self.out["choices"], self.plans, self.t)
         if self.plans:
             self.out.update(ready=True, alternatives=len(self.plans), floors=self.out["choices"][0]["floors"])
         return self.out, self.plans
 
-def revision(text, answers, adjustments, change, document, lang, balanced, impact=None):
-    if not document and (parse(text).get("storeys") != 2 or
+def revision(text, answers, adjustments, change, document, lang, balanced, impact=None, baseline=None):
+    if not document and (parse(text).get("storeys") not in (2,3) or
             re.search(r"(?im)^\s*(?:rdc|ground floor)\s*:", text)):
         raise InvalidReply("Pour ce programme détaillé, modifiez la demande originale. / Edit the original detailed brief.")
     previous = validate_adjustments(adjustments or {})
@@ -579,8 +648,11 @@ def revision(text, answers, adjustments, change, document, lang, balanced, impac
             if answer["key"] == "rooms":
                 value = answer["value"].strip()
                 current_rooms = int(value) if value.isdigit() else parse(value).get("bedrooms")
-    updates = parse_change(change, current_rooms)
+    updates = parse_change(change, current_rooms, baseline)
     new = dict(previous, **updates)
+    for key in ("rooms","side"):
+        if "lock_"+key in new and key in new and new["lock_"+key] != new[key]:
+            raise InvalidReply("Modification incompatible avec le verrou. Annulez d’abord la modification précédente.")
     changed = {"section"} | (updates.keys() & residential.OPTIONS.keys())
     if "garage" in updates:
         changed.update(("garage","impact","impact_source","survey","void","corner"))

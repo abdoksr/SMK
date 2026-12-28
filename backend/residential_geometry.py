@@ -50,6 +50,8 @@ def draw_day(d, left, hall, layout):
     if maximum < minimum or back-front < 3550:
         raise ValueError("day")
     width = max(minimum, min(maximum, round((.34,.39,.31)[layout]*(right-left))))
+    from residential_edit import edited_width
+    width = edited_width(width, minimum, maximum, back-front, right-left-margin)
     k = right-width
     r = k-margin
     if closed:
@@ -261,7 +263,7 @@ def measure(site, floors, *, day_index=None):
             or (not closed and opening < 800) or (closed and opening)
             or site.reception == "both" and not family or (site.reception != "modern") != bool(sedari)
             or (site.privacy or guests) and not screened
-            or shop != (site.commercial and not getattr(site, "garage", 0))):
+            or shop != (site.commercial and (not getattr(site, "garage", 0) or getattr(site, "combined", False)))):
         raise ValueError("profile")
     return dict(reception=site.reception, kitchen=site.kitchen, privacy=site.privacy,
                 guest_door=bool(guests), service_door=bool(service),
