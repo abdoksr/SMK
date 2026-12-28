@@ -145,3 +145,39 @@ async def stair_review(pid: str, request: Request, user=Depends(director)):
 @router.post("/stairs/export/{fmt}")
 async def stair_export(pid: str, fmt: Literal["pdf", "dxf"], request: Request, user=Depends(director)):
     return await _stairs(pid, request, user, fmt)
+
+
+@router.post("/building/export")
+async def building_export(pid: str, request: Request, user=Depends(director)):
+    data = await dispatch(pid,request,user,"building")
+    return Response(data,media_type="application/zip",headers={
+        "Content-Disposition": 'attachment; filename="SMK-Maison-L.zip"', "Cache-Control": "no-store"})
+
+
+@router.post("/building/check")
+async def building_check(pid: str, request: Request, user=Depends(director)):
+    from starlette.formparsers import MultiPartParser, MultiPartException
+    from starlette.datastructures import UploadFile
+    _, scope = await access(pid,user)
+    limit = 4 << 20
+    data = await bounded(request,"multipart/form-data",service.JSON_LIMIT+limit+8192)
+
+    async def stream():
+        yield data
+        yield b""
+
+    try:
+        form = await MultiPartParser(request.headers,stream(),max_files=1,max_fields=1).parse()
+        try:
+            choice, item = form.get("choice"), form.get("file")
+            if not isinstance(choice,str) or len(choice.encode())>service.JSON_LIMIT or not isinstance(item,UploadFile):
+                raise ValueError
+            body = service.Choice.model_validate_json(choice)
+            raw = await item.read(limit+1)
+            if len(raw)>limit:
+                raise HTTPException(413, "ZIP trop volumineux. / ZIP too large.")
+        finally:
+            await form.close()
+    except (ValueError, MultiPartException) as exc:
+        raise HTTPException(422,"Variante et ZIP requis. / Choice and ZIP required.") from exc
+    return await run_in_threadpool(service.serve,body,JWT_SECRET_ORG,scope,"check",raw)

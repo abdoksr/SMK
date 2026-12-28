@@ -12,7 +12,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from shapely import LineString, Polygon, box, covers, get_parts, intersects, prepare, union_all
 from shapely.ops import polylabel
 
-from architecture_cad import denominator
+from architecture_cad import denominator, step_labels
 
 
 def _ink(plan):
@@ -26,6 +26,7 @@ def _ink(plan):
             else:
                 xs, ys = zip(*path)
                 shapes.append(box(min(xs)-1, min(ys)-1, max(xs)+1, max(ys)+1))
+    shapes.extend(box(x-96,y-70,x+96,y+70) for (x,y),_ in step_labels(plan))
     return union_all(shapes)
 
 
@@ -271,10 +272,24 @@ def presentation(plan, lang="fr"):
     """Drop-in copy of the approved drawing, with printable notes and leaders."""
     scale = denominator(*(round(plan[k]*1000) for k in ("width", "depth")))
     ink = _ink(plan)
+    stair = (plan.get("level") or {}).get("stairs") or {}
+    quarter = stair.get("kind") == "l"
+    if quarter:
+        ink = ink.union(Polygon(next(c["polygon"] for c in plan["cells"] if c["number"]==stair["cell"])))
     cells = []
     rooms = [Polygon(c["polygon"]).difference(ink) for c in plan["cells"]]
     for c, room in zip(plan["cells"], rooms):
-        cells.append(dict(c, annotation=_label(c, scale, lang, room)))
+        if quarter and c["number"] == stair["cell"]:
+            # Room index inside the quarter landing, away from the walking
+            # line and riser numbers. The full name remains in the schedule.
+            corner = next(t for t in stair["steps"] if t["landing"])
+            x, y = corner["label"]
+            y -= 510
+            note = dict(number=(x,y),bounds=_rect(x,y,6*scale,5*scale),
+                        lines=[],leader=None,vertical=False)
+        else:
+            note = _label(c, scale, lang, room)
+        cells.append(dict(c, annotation=note))
     for cell, room in zip(cells, rooms):
         if not cell["annotation"]:
             used = union_all([box(*c["annotation"]["bounds"]) for c in cells if c["annotation"]])

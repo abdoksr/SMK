@@ -266,6 +266,8 @@ def _sheet(sheet, plan, lang):
                     fill = color if key == "stair_route" else WHITE
                 sheet.path(points, color, weight, fill)
 
+    for (x,y), num in cad.step_labels(plan):
+        label(*pos(x,y),num,6.3,BOLD,WINE,"center")
     # Place the overall pair outside the footprint. Interior labels use the
     # same crossing-aware shift as the native dimension entities in the DXF.
     dimensions = plan["dimensions"]

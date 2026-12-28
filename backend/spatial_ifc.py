@@ -127,8 +127,9 @@ class _SpatialModel:
 
     def stairs(self, stair):
         pos = self.relative(self.origin)
+        kind = ".QUARTER_TURN_STAIR." if stair.get("kind") == "l" else ".HALF_TURN_STAIR."
         group = self.add("IFCSTAIR", _id(), "$", self.title("stair"), "$", "$",
-                         pos, "$", "$", ".HALF_TURN_STAIR.")
+                         pos, "$", "$", kind)
         parts = []
         for steps in stair["flights"]:
             flight = self.add("IFCSTAIRFLIGHT", _id(), "$", self.title("flight"), "$", "$", self.relative(pos),
@@ -144,6 +145,11 @@ class _SpatialModel:
 
 
 def export(floors, lang="fr"):
+    return _write(components(floors, lang), assumptions(floors, lang), lang)
+
+
+def _write(storey_components, notes, lang):
+    """Both study paths use the same placement, units and decomposition."""
     model = _SpatialModel()
     model.english = lang != "fr"
     model.counts = {}
@@ -153,13 +159,13 @@ def export(floors, lang="fr"):
     volume = add("IFCSIUNIT","*",".VOLUMEUNIT.","$",".CUBIC_METRE.")
     units = add("IFCUNITASSIGNMENT",f"({length},{area},{volume})")
     model.context = add("IFCGEOMETRICREPRESENTATIONCONTEXT","$","'Model'","3","0.00001",model.axis,"$")
-    detail = " ".join(assumptions(floors, lang))
+    detail = " ".join(notes)
     project = add("IFCPROJECT",_id(),"$","'SMK'",_string(detail),"$","$","$",f"({model.context})",units)
     place = model.relative("$")
     building = add("IFCBUILDING",_id(),"$","'SMK'","$","$",place,"$","$",".ELEMENT.","$","$","$")
     model.contains(project, [building])
     storeys = []
-    for _, name, z, rooms, hosts, stair in components(floors, lang):
+    for _, name, z, rooms, hosts, stair in storey_components:
         model.base = z
         model.origin = model.relative(place, z)
         storey = add("IFCBUILDINGSTOREY",_id(),"$",_string(name),"$","$",model.origin,"$","$",".ELEMENT.",_number(z))

@@ -146,7 +146,7 @@ function Measures({ option, tr, fr }) {
   </>;
 }
 
-export default function StairStudy({path,lang,run,busy,active,source,back}) {
+export default function StairStudy({path,lang,run,busy,active,source,back,studyL}) {
   const fr=lang==="fr";
   const tr=(a,b)=>fr?a:b;
   const [draft,setDraft]=useState(()=>initial(source));
@@ -271,6 +271,14 @@ export default function StairStudy({path,lang,run,busy,active,source,back}) {
         "The source has more than two flights. This study uses its dimensions without recreating stacked flights.") :
         tr("La vérification de la trémie et de l’échappée concerne cette seule montée. Les volées de l’étage supérieur sont exclues.",
           "Opening and headroom checks cover this stair alone. Flights on the floor above are excluded.")}</p>
+      {studyL && <>
+        <p className="text-xs" style={muted}>{tr(
+          "Le calcul sur tous les niveaux repart du programme initial. Les cotes modifiées dans cet atelier restent ici.",
+          "The whole-building study uses your original brief. Dimensions changed in this workshop stay here.")}</p>
+        <GhostBtn testId="stairs-integrated" disabled={busy} onClick={studyL}>
+          {tr("Étudier un L dans le bâtiment","Study an L in the building")}
+        </GhostBtn>
+      </>}
     </div>}
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {["width","depth","height","flight"].map(fieldFor)}

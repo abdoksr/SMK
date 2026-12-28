@@ -1,7 +1,8 @@
 import Drawing from "./SheetDrawing";
 import { StairLink } from "./StairStudy";
 import FieldReview from "./FieldReview";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { BeamEditor, beamMeasurements, BuildingExchange, canCoordinate, matchesProposal, StairComparison } from "./StairCoordination";
 import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
@@ -160,8 +161,11 @@ function GuideMeasures({choice,choices,prior,tr,fr}) {
   </div>;
 }
 
-function Comparison({choices,fr,tr}) {
+function Comparison({choices:variants,choice,original,fr,tr}) {
+  const choices = original ? [original.report.choices[original.index],...variants] : variants;
   if (!choices.length || !choices.every(c=>c.floors?.length && c.floors.every(f=>f.quality))) return null;
+  // On narrow screens compare the active L with its original U side by side.
+  const column = (c,i) => "px-2 text-right"+(original && i && choice!==c ? " hidden sm:table-cell" : "");
   const total = (c,key)=>c.floors.every(f=>Number.isFinite(f.quality[key]))
     ? formatArea(c.floors.reduce((sum,f)=>sum+f.quality[key],0),fr)+" m²" : "—";
   const rows = [
@@ -173,9 +177,9 @@ function Comparison({choices,fr,tr}) {
   return <div className="overflow-x-auto rounded-lg border p-2" style={border} data-testid="guide-comparison">
     <h3 className="text-sm font-medium">{tr("Comparer les variantes","Compare options")}</h3>
     <table className="w-full text-xs mt-2">
-      <thead><tr><th scope="col"></th>{choices.map((c,i)=><th scope="col" key={i} className="px-2 text-right">{c.label}</th>)}</tr></thead>
+      <thead><tr><th scope="col"></th>{choices.map((c,i)=><th scope="col" key={i} className={column(c,i)}>{original && (i===0 ? "U · " : "L · ")}{c.label}</th>)}</tr></thead>
       <tbody>{rows.map(([name,val])=><tr key={name}><th scope="row" className="py-1 text-left font-normal">{name}</th>
-        {choices.map((c,i)=><td key={i} className="px-2 text-right whitespace-nowrap">{val(c)}</td>)}</tr>)}</tbody>
+        {choices.map((c,i)=><td key={i} className={column(c,i)+" whitespace-nowrap"}>{val(c)}</td>)}</tr>)}</tbody>
     </table>
     <p className="mt-1 text-xs" style={muted}>{tr("Mesures du dessin, pas une note ni une validation architecturale.",
       "Measurements from the sketch, not a rating or architectural approval.")}</p>
@@ -291,7 +295,7 @@ function matchesChoice(data, choice) {
 
 // The signed document, answers and review token live only for this project
 // and language. Selecting a PDF never uploads it without a user action.
-export default function PlanGuide({path,lang,text,changeText,run,busy,guided,toggle,reset,children,openStairs}) {
+export default function PlanGuide({path,lang,text,changeText,run,busy,guided,toggle,reset,children,openStairs,stairProposal}) {
   const fr = lang==="fr";
   const tr = (a,b)=>fr ? a : b;
   const [file,attach] = useState(null);
@@ -313,6 +317,12 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
   const [index,pick] = useState(0);
   const [consent,approve] = useState(false);
   const [preview,show] = useState(null);
+  const [original,keepOriginal] = useState(null);
+  const [retained,retain] = useState(false);
+  const [beams,setBeams] = useState([]);
+  const guidedRevision = useRef({});
+  const proposalBox = useRef(null);
+  const previewBox = useRef(null);
   const [floor,selectFloor] = useState(0);
   const [pending,wait] = useState("");
   const [revision,setRevision] = useState(0);
@@ -338,7 +348,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     || report?.impact_comparison?.status==="conflict";
   const checkSource = ["kind","line"].includes(question?.key) || (!question && !ready);
 
+  const canStudy = ready && consent && !original && canCoordinate(preview);
   function invalidate() {
+    setBeams([]);
+    guidedRevision.current={}; retain(false);
     show(null); selectFloor(0); approve(false); fail("");
   }
   function changeTerritory(next) {
@@ -354,13 +367,21 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       setTerritory({}); setDirty(false); setSession(n=>n+1);
       attach(null); read(null); attachImpact(null); readImpact(null); setAdjustments({}); setChange(""); remember([]); setReport(null); write("");
       pick(0); approve(false); show(null); selectFloor(0); fail("");
+      keepOriginal(null); retain(false); setBeams([]); guidedRevision.current={};
     }
   },[guided]);
   useEffect(()=>{
     if (!report) return;
+    if (original) {
+      proposalBox.current?.scrollIntoView?.({block:"start"});
+      return;
+    }
     current.current?.focus({preventScroll:true});
     current.current?.scrollIntoView?.({block:"start"});
-  },[report,revision]);
+  },[report,revision,original]);
+  useEffect(()=>{
+    if (preview) previewBox.current?.scrollIntoView?.({block:"start"});
+  },[preview]);
   useEffect(()=>{
     if (error) errorBox.current?.scrollIntoView?.({block:"nearest"});
   },[error]);
@@ -382,12 +403,12 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     if (report) review(history.filter(a=>!["impact","impact_source","survey","void","corner","section","rooms","use","reception","kitchen","privacy"].includes(a.key)),
       balanced,"",next,null);
   }
-  function perform(message,task) {
+  function perform(message,task,keepSketch=false) {
     run(async ()=>{
       fail(""); wait(message);
       try { await task(); }
       catch (error) {
-        if (error.response?.status===409) { edit(); read(null); readImpact(null); }
+        if (error.response?.status===409 && !keepSketch && !original) { edit(); read(null); readImpact(null); }
         let data = error.response?.data;
         if (data instanceof Blob && data.size<=65536) {
           try { data = JSON.parse(await data.text()); } catch { data = null; }
@@ -399,7 +420,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     });
   }
   function payload(turns=history,mode=balanced,doc=reading,im=impactReading) {
-    return {...context,text,lang,balanced:mode,document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value})),
+    return {...context,text,lang,balanced:mode,...(original ? original.request : {}),document:doc?.document ?? null,answers:turns.map(({key,value})=>({key,value})),
       ...(im?.impact ? {impact:im.impact} : {}), ...(Object.keys(adjustments).length ? {adjustments} : {})};
   }
   function review(turns=[],mode=balanced,restore="",plan=impactFile,im=impactReading) {
@@ -459,6 +480,51 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     if (report && !dirty) review(history,next,reply);
     else setBalanced(next);
   }
+  function studyL() {
+    if (!canStudy || busy) return;
+    const measurements=beamMeasurements(beams);
+    if (!measurements) {
+      fail(tr("Vérifiez les cotes des poutres avant de lancer le calcul en L.",
+        "Check the beam dimensions before studying the L stair."));
+      return;
+    }
+    const request={stair_kind:"l",...(measurements.length ? {beams:measurements} : {})};
+    perform(tr("Étude de l’escalier en L sur tous les niveaux…","Studying an L stair on all floors…"),async ()=>{
+      const {data}=await api.post(endpoint+"review",{...payload(),...request},{timeout});
+      if (!matchesProposal(data,preview.floors)) {
+        const reason=[data?.question?.prompt,...(data?.regulation?.checks || []).filter(c=>c.blocking).map(c=>c.detail),
+          ...(data?.warnings || [])].filter(Boolean);
+        fail([tr("Le plan en U est conservé.","The U plan is unchanged."),
+          ...new Set(reason.length ? reason : [tr("Aucun L vérifiable pour ce programme.","No verifiable L for this brief.")])].join(" "));
+        return;
+      }
+      if (data.choices.some(c=>c.coordination.beams_checked!==(measurements.length>0))) {
+        fail(tr("Le contrôle des poutres ne correspond pas à votre relevé. Le U est conservé.",
+          "The beam check does not match your survey. The U is unchanged."));
+        return;
+      }
+      keepOriginal({report,preview,index,floor,beams,request});
+      invalidate();
+      setReport(data);
+      pick(Math.max(0,data.choices.findIndex(c=>c.label===choice.label)));
+    },true);
+  }
+  // Returning from the independent P20 worksheet must never reuse stale
+  // measurements or target a sketch that has since been replaced.
+  useImperativeHandle(stairProposal,()=>revision=>{
+    if (revision!==guidedRevision.current || !canStudy) {
+      fail(tr("La demande a changé. Reprenez l’escalier depuis la nouvelle esquisse.",
+        "The brief has changed. Use the stair action on the new sketch."));
+      return;
+    }
+    studyL();
+  });
+  function restoreU() {
+    if (!original || busy) return;
+    invalidate();
+    setReport(original.report); pick(original.index); show(original.preview);
+    selectFloor(original.floor); setBeams(original.beams); approve(true); keepOriginal(null);
+  }
   function approval() {
     return {...payload(),token:report.token,confirmed:true,index};
   }
@@ -466,7 +532,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     if (!ready || !consent || busy) return;
     perform(tr("Préparation de l’esquisse…","Preparing your sketch…"),async ()=>{
       const {data} = await api.post(endpoint+"preview",approval(),{timeout});
-      if (!matchesChoice(data,choice)) {
+      if (!matchesChoice(data,choice) || (original && data.floors.some(f=>f.stairs?.kind!=="l"))) {
         invalidate();
         fail(tr("L’aperçu diffère du programme confirmé. Vérifiez la demande avant de poursuivre.",
           "The preview differs from the confirmed brief. Please review it before proceeding."));
@@ -476,11 +542,11 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
     });
   }
   function download(format) {
-    if (!ready || !consent || !preview?.floors?.[floor] || busy) return;
+    if (!ready || !consent || !preview?.floors?.[floor] || busy || (original && !retained)) return;
     perform(tr("Préparation du fichier…","Preparing the file…"),async ()=>{
       const {data} = await api.post(endpoint+"export/"+format,{...approval(),floor},{timeout,responseType:"blob"});
       const label = preview.floors[floor].label.replace(/[^a-z0-9+-]+/gi,"-");
-      downloadLocal(data,"SMK-V"+(index+1)+"-"+label+"."+format);
+      downloadLocal(data,(original ? "SMK-L-V":"SMK-V")+(index+1)+"-"+label+"."+format);
     });
   }
 
@@ -557,7 +623,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {impactReading && <ImpactFacts data={impactReading} comparison={report.impact_comparison}
             filename={impactFile?.name} tr={tr}/>}
         </div>
-        <GhostBtn testId="guide-edit" onClick={edit}>{tr("Modifier la demande","Edit brief")}</GhostBtn>
+        {!original && <GhostBtn testId="guide-edit" onClick={edit}>{tr("Modifier la demande","Edit brief")}</GhostBtn>}
       </div>
       {!!history.length && <details>
         <summary className="cursor-pointer text-xs" style={muted}>{tr("Vos réponses","Your replies")} ({history.length})</summary>
@@ -609,7 +675,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         {!ready && <RegulationFindings checks={checks} tr={tr}/>}
         <Findings warnings={!question && !ready ? [...warnings].reverse() : warnings} {...{rules,tr}}/>
       </div>
-      <div className="space-y-2 rounded-lg border p-3" style={border}>
+      {!original && <div className="space-y-2 rounded-lg border p-3" style={border}>
         <label htmlFor="guide-change" className="text-sm font-medium">{tr("Affiner la demande","Refine your brief")}</label>
         <div className="flex flex-wrap items-end gap-2">
           <textarea id="guide-change" data-testid="guide-change" className={input+" flex-1 basis-52"} style={field} rows={2} maxLength={500}
@@ -627,9 +693,10 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         {prior && <GhostBtn testId="guide-undo" disabled={busy} onClick={undoRevision}>
           {tr("Revenir à la variante précédente","Restore previous option")}
         </GhostBtn>}
-      </div>
+      </div>}
       </>}
     </>}
+    <div hidden={!!original}>
     <RegulationPanel key={session} endpoint={endpoint} tr={tr} draft={territory} change={changeTerritory}
       dirty={dirty} valid={!!context} apply={()=>review(history,balanced,reply)}/>
     <label className="flex flex-wrap items-center gap-2 text-xs" style={muted}>
@@ -640,6 +707,19 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         <option value="standard">Standard</option>
       </select>
     </label>
+    </div>
+    {original && <div ref={proposalBox} className="space-y-2 scroll-mt-24 border-l-2 pl-3" style={accent}>
+      <h3 className="font-semibold">
+        {retained ? tr("L retenu pour cette étude","L retained for this study") : tr("Proposition en L","Proposed L stair")}
+        {" · "}{balanced ? tr("Équilibré","Balanced") : "Standard"}
+      </h3>
+      <p className="text-xs">{tr(
+        "Ce calcul reste dans l’étude en cours. Revenez au U pour modifier la demande, les règles ou le mode de recherche.",
+        "This calculation stays in the current study. Return to the U to change the brief, rules or search mode.")}</p>
+      <GhostBtn testId="guide-restore-u" onClick={restoreU}><ArrowLeft size={14}/>
+        {retained ? tr("Revenir au U initial","Restore the original U") : tr("Annuler et retrouver le U","Cancel and return to U")}
+      </GhostBtn>
+    </div>}
     {ready && <>
       {choices.length>1 && <div className="flex flex-wrap gap-2">
         {choices.map((c,i)=><button type="button" key={i} data-testid={"guide-choice-"+i}
@@ -649,8 +729,9 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
           {c.label || tr("Variante ","Variant ")+(i+1)}
         </button>)}
       </div>}
-      <GuideMeasures {...{choice,choices,prior,tr,fr}}/>
-      <Comparison choices={choices} fr={fr} tr={tr}/>
+      {original && <StairComparison {...{original,choice,tr,fr}}/>}
+      <GuideMeasures {...{choice,choices,tr,fr}} prior={original ? null : prior}/>
+      <Comparison {...{original,choice,choices,fr,tr}}/>
       <ResidentialSummary details={choice.residential} fr={fr} tr={tr}/>
       <SiteReview choice={choice} tr={tr}/>
       <ClimateReview {...{choice,choices,tr,fr}}/>
@@ -666,7 +747,7 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
       </label>
       {!preview ? <PrimaryBtn testId="guide-draw" disabled={!consent || busy} onClick={draw}>
         {tr("Tracer l’esquisse 2D","Draw 2D sketch")}
-      </PrimaryBtn> : <div data-testid="guide-preview" className="space-y-3">
+      </PrimaryBtn> : <div ref={previewBox} data-testid="guide-preview" className="scroll-mt-24 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong>{tr("Esquisse à valider par l’architecte","Sketch for architect review")}</strong>
           <select className="rounded-lg border p-2" style={field} data-testid="guide-floor" value={floor}
@@ -676,27 +757,54 @@ export default function PlanGuide({path,lang,text,changeText,run,busy,guided,tog
         </div>
         <Drawing key={floor} tr={tr} svg={preview.floors[floor].svg}
           label={tr("Esquisse · ","Sketch · ")+preview.floors[floor].label}/>
-        <StairLink {...{openStairs,fr,balanced}} floor={preview.floors[floor]}/>
+        {canStudy && <BeamEditor levels={preview.floors} rows={beams} update={setBeams} {...{fr,tr}}/>}
+        {!original && <div className="flex flex-wrap gap-2">
+          {canStudy && <PrimaryBtn testId="guide-study-l" disabled={busy || !beamMeasurements(beams)} onClick={studyL}>
+            {tr("Étudier un escalier en L","Study an L stair")}
+          </PrimaryBtn>}
+          <StairLink {...{fr,balanced}} openStairs={canStudy && openStairs ?
+            source=>openStairs({...source,guidedRevision:guidedRevision.current}) : openStairs}
+            floor={preview.floors[floor]}/>
+        </div>}
         {typeof preview.section_svg==="string" && /<svg[\s>]/i.test(preview.section_svg) && <details className="rounded-lg border p-2" style={border}
           data-testid="guide-section">
-          <summary className="cursor-pointer font-medium">{tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>
+          <summary className="cursor-pointer font-medium">{original ? tr("Coupe développée de l’escalier","Unfolded stair section") :
+            tr("Coupe altimétrique indicative","Indicative level diagram")}</summary>
           <p className="text-xs mb-2" style={muted}>{tr("Niveaux théoriques ; vérifier les hauteurs libres et les éléments constructifs.",
             "Nominal levels only; check headroom and construction.")}</p>
-          <Drawing svg={preview.section_svg} tr={tr} zoomId="guide-section-zoom" label={tr("Niveaux indicatifs","Indicative levels")}/>
+          <Drawing svg={preview.section_svg} tr={tr} zoomId="guide-section-zoom" label={original ?
+            tr("Coupe de l’escalier en L","L stair section") : tr("Niveaux indicatifs","Indicative levels")}/>
         </details>}
+        {original && <div className="space-y-2">
+          {retained ? <p role="status" data-testid="guide-l-retained">
+            {tr("Escalier en L retenu pour les exports de cette étude.","L stair retained for this study’s exports.")}
+          </p> : <p>{tr("Vérifiez les paliers, les trémies et les accès à chaque niveau avant de retenir ce L.",
+            "Review each floor’s landings, openings and access before keeping this L.")}</p>}
+          <div className="flex flex-wrap gap-2">
+            {!retained && <PrimaryBtn testId="guide-retain-l" disabled={busy} onClick={()=>retain(true)}>
+              {tr("Retenir le L pour cette étude","Keep the L for this study")}
+            </PrimaryBtn>}
+            <GhostBtn testId="guide-cancel-l" onClick={restoreU}>
+              {tr("Revenir au plan en U","Return to the U plan")}
+            </GhostBtn>
+          </div>
+        </div>}
+        {(!original || retained) && <>
+        {original && <BuildingExchange {...{endpoint,approval,perform,busy,fr,tr}} levels={preview.floors}/>}
         <div className="flex flex-wrap items-center gap-2">
           <span>{tr("Exporter ce niveau","Export this floor")}</span>
           {["pdf","dxf"].map(format=><GhostBtn key={format} testId={"guide-"+format} onClick={()=>download(format)}>
             <Download size={15}/>{format.toUpperCase()}</GhostBtn>)}
         </div>
         {preview.floors[floor].cad && <ArchicadTest floors={preview.floors} key={index+"-"+floor} plan={preview.floors[floor].cad} fr={fr}/>}
+        </>}
       </div>}
     </>}
     <FieldReview tr={tr} balanced={balanced} index={index} drawn={!!preview && ready}
       blocked={!!report && !ready && !question && !dirty}/>
     {pending && <p role="status" style={muted}>{pending}</p>}
     {error && <p ref={errorBox} role="alert" data-testid="guide-error" style={{color:"var(--danger)"}}>{error}</p>}
-    {guided && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>
+    {guided && !original && <div className="flex flex-wrap items-center gap-2 border-t pt-3" style={border}>
       {!dirty && !!history.length && <GhostBtn testId="guide-back" onClick={()=>{
         const previous = history[history.length-1];
         review(history.slice(0,-1),balanced,previous.label ? "" : previous.value);

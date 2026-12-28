@@ -293,6 +293,9 @@ class Plate(Drawing):
             else:
                 _equip(self, "living" if role == "family" else role, n, l, r, self.a, self.low, False)
 
+    def landing_shape(self, base, stairs):
+        return base
+
     def draw(self, layout, schedule):
         stairs = self.stair()
         short = self.roof or self.shop
@@ -321,7 +324,7 @@ class Plate(Drawing):
         landing = box(self.a, self.low+self.t, self.core if short else self.hall_end, self.lip)
         if self.cut and not short and self.recess > self.lip:
             landing = landing.union(box(self.corner+self.t, self.lip, self.hall_end, self.recess))
-        hall = self.space("corridor", self.tr("Palier", "Landing"), landing)
+        hall = self.space("corridor", self.tr("Palier", "Landing"), self.landing_shape(landing, stairs))
         if self.roof:
             self.terrace(hall)
         else:
@@ -354,7 +357,8 @@ class Plate(Drawing):
         from residential_climate import add_court_window
         add_court_window(self)
         plan = self.finish()
-        label_stair(self, stairs)
+        if stairs.get("kind") != "l":
+            label_stair(self, stairs)
         plan.setdefault("covered_area", self.outer.area/1e6)
         i = self.index
         heights = self.site.heights
@@ -441,7 +445,8 @@ def _validate_stack(site, plans):
         return False
     shaft = plans[0]["level"]["stairs"]["box"]
     x, y, r, top = shaft
-    if r-x != BAY or top-y != site.core_depth:
+    corner = plans[0]['level']['stairs'].get('kind') == 'l'
+    if not corner and (r-x != BAY or top-y != site.core_depth):
         return False
     wet = None
     bedrooms = 0
@@ -454,22 +459,27 @@ def _validate_stack(site, plans):
                 or (stairs["down"], stairs["up"], stairs["opening"]) != (index > 0, index < roof, index > 0)
                 or stairs["box"] != shaft or stairs["landing_mm"] < LANDING
                 or stairs["flight_width_mm"] != FLIGHT or not 270 <= stairs["going_mm"] <= 300
-                or top-y != stairs["run_mm"]+stairs["landing_mm"]+site.partition
+                or (not corner and top-y != stairs["run_mm"]+stairs["landing_mm"]+site.partition)
                 or abs(stairs["risers"]*stairs["rise_mm"]-site.heights[min(index, roof-1)]) > .03):
             return False
         rooms = {c["number"]: Polygon(c["polygon"]) for c in p["cells"]}
         hall = level["landing_cell"]
-        if (not rooms[stairs["cell"]].equals(box(*shaft))
-                or not rooms[hall].covers(box(x, y-FLIGHT, r, y))
-                or not any(o["kind"] == "open" and {o["a"], o["b"]} == {stairs["cell"], hall}
-                           and list(o["box"]) == [x, y, r, y] for o in p["openings"])):
-            return False
-        obstacles = union_all([Polygon(o["polygon"]) for o in p["objects"]] +
-                              [Polygon(o["swing"]) for o in p["openings"] if o["swing"]])
-        up, down = (r-FLIGHT, x) if site.left else (x, r-FLIGHT)
-        for active, start in ((stairs["up"], up), (stairs["down"], down)):
-            if active and obstacles.intersection(box(start, y-FLIGHT, start+FLIGHT, y+FLIGHT)).area:
+        if corner:
+            from corner_stair import verify_core
+            if not verify_core(p):
                 return False
+        else:
+            if (not rooms[stairs["cell"]].equals(box(*shaft))
+                    or not rooms[hall].covers(box(x, y-FLIGHT, r, y))
+                    or not any(o["kind"] == "open" and {o["a"], o["b"]} == {stairs["cell"], hall}
+                               and list(o["box"]) == [x, y, r, y] for o in p["openings"])):
+                return False
+            obstacles = union_all([Polygon(o["polygon"]) for o in p["objects"]] +
+                                  [Polygon(o["swing"]) for o in p["openings"] if o["swing"]])
+            up, down = (r-FLIGHT, x) if site.left else (x, r-FLIGHT)
+            for active, start in ((stairs["up"], up), (stairs["down"], down)):
+                if active and obstacles.intersection(box(start, y-FLIGHT, start+FLIGHT, y+FLIGHT)).area:
+                    return False
         expected = None
         if index >= site.start:
             expected = site.court_rect
@@ -576,9 +586,15 @@ def _checked_option(site, layout, hall, lang, compact=False, niche=False, *, nig
     if any(p["level"]["section"]["top_mm"] != q["level"]["section"]["base_mm"]
            for p,q in zip(plans,plans[1:])):
         return None, site.text("Hauteurs superposées incohérentes.", "Inconsistent vertical elevations.")
-    warnings.append(site.text(
-        "Coupe de principe : cotes sol à sol uniquement ; dalle, hauteur libre et échappée d’escalier à valider.",
-        "Indicative section: floor-to-floor levels only; slab, clear height and stair headroom require validation."))
+    if plans[0]["level"]["stairs"].get("kind") == "l":
+        from corner_stair import coordinate
+        coordinate(plans, lang)
+        warnings.append(site.text("Coupe développée de l’escalier. Dalle et hauteurs à confirmer.",
+                                  "Developed stair section. Check slab and actual heights."))
+    else:
+        warnings.append(site.text(
+            "Coupe de principe : cotes sol à sol uniquement ; dalle, hauteur libre et échappée d’escalier à valider.",
+            "Indicative section: floor-to-floor levels only; slab, clear height and stair headroom require validation."))
     measured = {"residential": measure_fn(site, plans)} if site.reception else {}
     return dict(floors=plans, warnings=warnings, **measured, usable_area=round(sum(p["usable_area"] for p in plans), 2),
                 section=[p["level"]["section"] for p in plans]), None
@@ -593,7 +609,7 @@ def _mm(value):
 
 def propose(*, width, depth, court_width, court_depth, side="left", start=0, commercial=False,
             heights=(3, 3, 3), wall=.2, partition=.1, laundry=9, roof_height=2.8, bedrooms=None,
-            balanced=False, lang="fr", profile=None, storeys=3):
+            balanced=False, lang="fr", profile=None, storeys=3, stair_kind="u"):
     """Propose a programme from a rectangular lot in metres, never a compliance verdict.
 
     The drawing uses a validated common core, an upper wet stack and a front
@@ -607,6 +623,8 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
         result["issues"] = [message if fr else english]
         return result
 
+    if stair_kind not in ("u", "l"):
+        return fail("Choisir un escalier en U ou en L.", "Choose a U or L stair.")
     if type(storeys) is not int or storeys not in (3, 4):
         return fail("Préciser un R+2 ou R+3.", "Specify three or four storeys.")
     if bedrooms is None:
@@ -639,6 +657,12 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
             return fail("L’accès direct exige une cour qui débute au niveau de la cuisine.",
                         "A direct courtyard door requires the court to start on the kitchen level.")
     site_cls, plate_cls = Site, Plate
+    if stair_kind == "l":
+        if side == "center" or commercial or start:
+            return fail("Le L nécessite une maison avec cour arrière latérale depuis le RDC.",
+                        "L stairs require a house with a rear corner court from ground level.")
+        from corner_stair import QuarterPlate
+        plate_cls = QuarterPlate
     if side == "center":
         if commercial or start != 0 or choices.get("kitchen") == "courtyard":
             return fail("Patio central étudié depuis le RDC, sans commerce ni accès cuisine direct.",
@@ -680,6 +704,12 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
                     "La distribution proposée demande 3,55 m pour le mobilier et les accès.",
                     f"The front strip is at most {front/1000:g} m deep. This layout needs 3.55 m for furniture and access.")
     explanations = {
+        "l_space": ("Le L, son palier d’arrivée, le passage et la salle d’eau ne tiennent pas ensemble dans ce noyau.",
+                    "The L stair, its arrival, the return path and bathroom do not fit this core."),
+        "l_height": ("Hauteurs incompatibles avec les volées superposées et la dalle de 180 mm.",
+                     "Heights incompatible with stacked flights and 180 mm slab."),
+        "l_bath": ("La salle d’eau n’a plus assez de profondeur avec le L et le passage.",
+                   "Insufficient bathroom depth beside the L stair and its return path."),
         "profile": ("Les choix résidentiels ne sont pas tous vérifiés dans ce modèle.",
                     "The layout could not satisfy all residential choices."),
         "sedari": ("Recul insuffisant pour le sedari en L et sa zone d’usage de 80 cm.",
@@ -703,6 +733,8 @@ def propose(*, width, depth, court_width, court_depth, side="left", start=0, com
     niche_possible = not site.patio and not site.commercial and site.start == 0 and site.slot >= 2400
     refinements = [(c,n) for c,n in ((True,True),(True,False),(False,True),(False,False))
                    if (not c or compact_possible) and (not n or niche_possible)]
+    if stair_kind == "l":
+        refinements = [(c, False) for c in ((True, False) if compact_possible else (False,))]
     for layout in range(3):
         halls = (1000, 1100) if balanced else (1100, 1000)
         # Try the service connection / screened guest route first. Keep the

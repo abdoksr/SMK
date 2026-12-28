@@ -82,7 +82,18 @@ class Territory(ParcelContext):
     measurements: dict[Measurement, Metres] = Field(default_factory=dict)
 
 
+class Beam(Input):
+    level: int = Field(strict=True,ge=1,le=4)
+    x: int = Field(strict=True,ge=0,le=100000)
+    y: int = Field(strict=True,ge=0,le=100000)
+    right: int = Field(strict=True,gt=0,le=100000)
+    top: int = Field(strict=True,gt=0,le=100000)
+    drop: int = Field(strict=True,ge=180,le=1500)
+
+
 class Review(Input):
+    beams: list[Beam] = Field(default_factory=list,max_length=16)
+    stair_kind: Literal["u", "l"] = "u"
     territory: Territory | None = None
     text: str = Field(max_length=4000, default="")
     answers: list[Reply] = Field(default_factory=list, max_length=16)
@@ -162,7 +173,7 @@ def read_regulation(data, start, count, ocr_lang, secret=None, scope=None):
     try:
         batch = regulation_catalog.inspect_pdf(data, start, count, ocr_lang)
         if secret and scope:
-            regulation_local.decorate(batch,cipher(secret,scope,"local-excerpt"))
+            regulation_local.decorate(batch,cipher(secret,scope,"local-excerpt"), pdf=data)
         return batch
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -226,11 +237,23 @@ def evaluate(body, secret, scope):
                                      cipher(secret,scope,"local-rule")) if territory.get("local_rules") else []
     try:
         result, plans = guide.Conversation(body.text, data["answers"], doc, body.lang, body.balanced,
-                                           impact=survey, adjustments=body.adjustments).run()
+                                           impact=survey, adjustments=body.adjustments, stair_kind=body.stair_kind).run()
     except guide.InvalidReply as error:
         raise HTTPException(422, str(error)) from error
     except (ValueError, ArithmeticError) as error:
         raise HTTPException(422, "Programme non vérifiable. Revoyez les cotes. / Cannot verify dimensions.") from error
+    if body.beams:
+        if body.stair_kind != "l":
+            raise HTTPException(422, "Poutres réservées à l’étude en L. / Select the L stair first.")
+        from corner_stair import coordinate
+        try:
+            for choice, stack in zip(result["choices"], plans, strict=True):
+                choice["coordination"] = coordinate(stack, body.lang, data["beams"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    elif body.stair_kind == "u":
+        data.pop("beams")
+        data.pop("stair_kind")
     if plans or body.territory or (doc and not result.get("question")):
         review = regulation_checks.assess(territory, result, plans, doc, survey, body.lang, local_rules=local)
         result["regulation"] = review
@@ -282,6 +305,8 @@ def _stair_seed(plan):
     stair = (plan.get("level") or {}).get("stairs")
     if not stair:
         return None
+    if stair.get("kind") == "l":
+        return {k:v for k,v in stair.items() if k not in ("steps","opening_polygon","exit","arrival_label")}
     route = plan["geometry"].get("stair_route")
     if not stair.get("up") or not route or len(route[0]) < 3:
         return stair
@@ -290,7 +315,7 @@ def _stair_seed(plan):
     return dict(stair, turn="right" if cross < 0 else "left")
 
 
-def serve(body, secret, scope, fmt):
+def serve(body, secret, scope, fmt, raw=None):
     import guide_files
     if not _gate.acquire(timeout=5):
         raise HTTPException(503, "Calcul occupé. Réessayez. / Busy, try again.")
@@ -303,9 +328,22 @@ def serve(body, secret, scope, fmt):
         if body.index >= len(plans) or body.floor >= len(plans[body.index]):
             raise HTTPException(422, "Variante ou niveau absent. / Invalid option or level.")
         stack = plans[body.index]
+        if fmt in ("building","check"):
+            if body.stair_kind != "l" or not stack[0].get("stair_review"):
+                raise HTTPException(422, "Une étude en L est requise. / An L study is required.")
+            import building_exchange
+            try:
+                if fmt == "check":
+                    return building_exchange.check(stack,body.lang,raw)
+                return building_exchange.package(stack,body.lang)
+            except ValueError as exc:
+                raise HTTPException(422, "Échange non vérifiable. / Invalid exchange.") from exc
         if fmt == "preview":
             section = (guide_files.section_svg(stack, body.lang) if len(stack) in (4,5) and
                        all(p.get("level", {}).get("section") for p in stack) else None)
+            if body.stair_kind == "l":
+                import vertical_section
+                section = vertical_section.svg(stack,body.lang)
             return dict(floors=[dict(guide.floor_summary(p), svg=guide_files.svg(p, body.lang), cad=drawing_reference(p),
                                     stairs=_stair_seed(p)) for p in stack],
                         warnings=result["warnings"], section_svg=section)

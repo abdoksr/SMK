@@ -61,6 +61,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const path = "/projects/" + id + "/design";
   const [mode, switchMode] = useState("study");
   const [stairDraft, setStairDraft] = useState(null);
+  const stairProposal = useRef(null);
   const stairSource = stairDraft?.path === path && stairDraft.lang === lang ? stairDraft : null;
   const openStairs = source => {
     setStairDraft(prev=>({ ...source, path, lang, origin:mode, revision:(prev?.revision || 0)+1 }));
@@ -354,6 +355,10 @@ export default function DesignStudy({ id, tasks = [] }) {
       </div>
       <div hidden={mode!=="stairs"} className="min-w-0">
         <StairStudy key={path+lang+(stairSource?.revision||0)} {...{path,lang,run,busy}}
+          studyL={stairSource?.origin==="study" && stairSource.guidedRevision ? ()=>{
+            selectMode("study");
+            stairProposal.current?.(stairSource.guidedRevision);
+          } : null}
           source={stairSource} active={mode==="stairs"} back={()=>selectMode(stairSource.origin)}/>
       </div>
       <div hidden={mode!=="dxf"} className="min-w-0">
@@ -391,7 +396,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           ].join(", ") || tr("Aucun","None")}
         </p>
       </section> : <>
-      <PlanGuide key={path+lang} {...{path,lang,text,busy,run,guided,openStairs}} changeText={value=>update({text:value})}
+      <PlanGuide key={path+lang} {...{path,lang,text,busy,run,guided,openStairs,stairProposal}} changeText={value=>update({text:value})}
         toggle={next=>{setGuided(next);if(next) mark(true);}}
         reset={()=>update({...initial,studio:undefined,engine:undefined})}>
         <GhostBtn testId="design-analyse" disabled={!text.trim() || text.length>4000 || busy} onClick={interpret}>

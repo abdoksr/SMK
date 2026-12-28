@@ -375,8 +375,15 @@ def _check(plan, report, lang):
         # Above grade the checked stair, never a fictitious street door, is the origin.
         stairs = level["stairs"]
         matches = [c["number"] for c in plan["cells"] if c["role"] == "stairs"]
+        expected = box(*stairs["box"])
+        if stairs.get("kind") == "l":
+            from corner_stair import footprint
+            actual = footprint(stairs)
+            if actual.bounds != expected.bounds or not Polygon(stairs["opening_polygon"]).equals(actual):
+                raise ValueError("Invalid L opening")
+            expected = actual
         if (entrances or matches != [stairs["cell"]] or stairs["down"] is not True
-                or not cells[stairs["cell"]].equals(box(*stairs["box"]))):
+                or not cells[stairs["cell"]].equals(expected)):
             raise ValueError("Invalid upper landing")
         entrances.append(cells[stairs["cell"]])
     if not entrances:

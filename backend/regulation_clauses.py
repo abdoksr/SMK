@@ -87,6 +87,21 @@ _FRACTION = re.compile(r"(?<![.\d/])\d{1,2}/\d{1,2}(?:ème|e|me|°)?(?![\d/])")
 _DAYLIGHT = re.compile(r"(?:fen[êèe]tre|éclair|baie|vitrée|lumière|نافذة|إضاءة)", re.I)
 
 
+# Exact isolated building-detail clauses. Never reinterpret a riser as a
+# building height, a rough width as glazing, or a scope as a global limit.
+DETAILS = {
+    "stair_width": "minimum", "stair_going": "minimum",
+    "stair_rise": "maximum", "window_width": "minimum",
+}
+_DETAIL = re.compile(
+    r"(?:(?P<stair_width>largeur minimale de (?:la )?volée)|"
+    r"(?P<stair_going>giron minimal)|"
+    r"(?P<stair_rise>hauteur maximale de marche)|"
+    r"(?P<window_width>largeur brute minimale de baie de fenêtre))"
+    r"\s*(?::|de|=)?\s*\d{1,5}(?:[.,]\d{1,3})?\s*(?:mm|cm|m)\s*\.?", re.I,
+)
+
+
 def heading(line):
     """Explicit head marks only. A numbered paragraph is not an article."""
     m = _ARTICLE.match(line)
@@ -260,6 +275,8 @@ def prescriptions(text, page=None, source="text"):
                 if _CONDITIONAL.search(lines[index-2]) or _NEGATION.search(lines[index-2]):
                     flags.add("CONDITIONAL")
             qualifier = _qualifier(excerpt, value, flags)
+            if field in DETAILS and value and not flags:
+                qualifier = DETAILS[field]
             page_context = max(pos-150,0)
             hints.append(dict(field=field, value=value, unit=unit, line=index,
                               page=page, source=source, offset=pos, excerpt=excerpt,
@@ -292,6 +309,17 @@ def prescriptions(text, page=None, source="text"):
                 stop=offset+sum(map(len,lines[line_no:grid_end])))
             hints[-1].update(header=lines[caption].strip(),header_line=caption+1)
             header=previous=None
+            if len(hints) >= MAX_HINTS:
+                break
+            continue
+        detail = _DETAIL.fullmatch(line)
+        if detail:
+            quantity = _MEASURE.search(line)
+            if quantity:
+                measure(detail.lastgroup, quantity, line)
+            else:
+                add(detail.lastgroup, flags=["UNALIGNED"])
+            header = previous = None
             if len(hints) >= MAX_HINTS:
                 break
             continue

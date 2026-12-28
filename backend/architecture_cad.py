@@ -113,6 +113,14 @@ STAIR_LAYERS = (("stair_treads", "MARCHES", 7, 18),
 STAIR_FILL = "SMK-REPERES-ESCALIER"
 
 
+def step_labels(plan):
+    stair = (plan.get("level") or {}).get("stairs") or {}
+    if stair.get("kind") == "l":
+        for step in stair["steps"]:
+            yield step["label"], f"{step['number']:02d}"
+        yield stair["arrival_label"], f"{stair['risers']:02d}"
+
+
 def model_layers(doc, plan, paths):
     model = doc.modelspace()
     width, depth = (round(plan[k]*1000) for k in ("width", "depth"))
@@ -159,6 +167,14 @@ def model_layers(doc, plan, paths):
                 # for translators which discard solid fills on import.
                 mark = model.add_hatch(color=256, dxfattribs={"layer": STAIR_FILL})
                 mark.paths.add_polyline_path(points[:-1], is_closed=True)
+    stair = (plan.get("level") or {}).get("stairs") or {}
+    if stair.get("kind") == "l":
+        doc.layers.add("SMK-NUMEROS-ESCALIER", color=14)
+        for (x,y), num in step_labels(plan):
+            _note(model, "SMK-NUMEROS-ESCALIER", x,y,num,80,CENTRE,200,14)
+        if stair["opening_polygon"]:
+            doc.layers.add("SMK-TREMIE",color=124,linetype="SMK-CENTRE")
+            _path(model,"SMK-TREMIE",stair["opening_polygon"],closed=True)
     guide = plan.get("_guide", {})
     court = guide.get("court")
     if court:
@@ -220,6 +236,15 @@ def fitting_notes(plan, lang):
 
 def stairs_note(level, lang):
     s = level["stairs"]
+    if s.get("kind") == "l":
+        if lang == "fr":
+            arrow = "Montée" if s["up"] else "Descente"
+            rise = f"{s['rise_mm']:.2f}".replace(".", ",")
+            return (f"L · {arrow} · {s['risers']} hauteurs de {rise} mm",
+                    f"Giron {s['going_mm']:g} mm · volée {s['flight_width_mm']:g} mm")
+        arrow = "Up" if s["up"] else "Down"
+        return (f"L · {arrow} · {s['risers']} risers of {s['rise_mm']:.2f} mm",
+                f"Going {s['going_mm']:g} mm · flight {s['flight_width_mm']:g} mm")
     if lang == "fr":
         return (f"Escalier · {s['risers']} hauteurs de {s['rise_mm']:.1f} mm",
                 f"Giron {s['going_mm']:g} mm · volée {s['flight_width_mm']:g} mm")

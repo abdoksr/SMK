@@ -98,7 +98,8 @@ def floor_summary(p):
 
 
 class Conversation:
-    def __init__(self, text, answers, document, lang, balanced, impact=None, adjustments=None):
+    def __init__(self, text, answers, document, lang, balanced, impact=None, adjustments=None, stair_kind="u"):
+        self.stair_kind = stair_kind
         self.text, self.turns, self.doc = text, iter(answers), document
         self.lang, self.balanced = lang, balanced
         self.fields, self.phrase = parse(text), norm(text)
@@ -494,6 +495,14 @@ class Conversation:
             self.block(t("Hypothèses à revoir avec Khaoula.", "Review assumptions with Khaoula."))
         desired = float(self.adjustments.get("salon_m2",0))
         lateral = f.get("lateral","")
+        if self.stair_kind == "l":
+            if parcel or commercial or garage or units != "family" or side == "center" or start:
+                self.block(t("L’étude en L demande une maison sur terrain rectangulaire et cour d’angle depuis le RDC.",
+                             "L study requires a rectangular house with a rear corner court from ground level."))
+            if self.adjustments.get("lock_stair"):
+                self.block(t("Escalier verrouillé. Annulez le verrou avant de modifier le tracé.",
+                             "Stair locked. Remove the lock before changing the plan."))
+            options["stair_kind"] = "l"
         a = edits.target_m2.set(desired)
         b = edits.second_front.set(lateral)
         try:
@@ -647,12 +656,17 @@ class Conversation:
     def run(self):
         try:
             self.analyse()
+            if self.stair_kind == "l" and self.plans and any(
+                    p.get("level",{}).get("stairs",{}).get("kind") != "l" for v in self.plans for p in v):
+                self.block(self.t("Programme incompatible avec le L.", "Programme incompatible with L stair."))
         except Pause:
             self.plans = []
         self.require(next(self.turns, None) is None, self.t("Réponses incompatibles avec le programme.", "Unexpected replies."))
         for i, stack in enumerate(self.plans):
             self.out["choices"].append(dict(label=self.t("Variante ", "Option ")+chr(65+i),
                                             floors=[floor_summary(p) for p in stack]))
+            if self.stair_kind == "l":
+                self.out["choices"][-1]["coordination"] = stack[0]["stair_review"]
             if self.residential:
                 self.out["choices"][-1].update(residential=self.residential[i], climate=self.climate[i])
         if self.plans and self.residential:

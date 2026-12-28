@@ -705,3 +705,169 @@ test("guided stair study copies floor, mode and turn without forwarding the sour
   expect(find("guide-preview")).toBeTruthy();
   expect(api.post).toHaveBeenCalledTimes(3);
 });
+
+const levelsU=["RDC","R+1","R+2","Terrasse"].map((label,i)=>({label,
+  rooms:[{name:"Escalier",area:8.4}],
+  section:{base_mm:3000*i,top_mm:3000*(i+1),court_open:true,risers:i===3 ? 0 : 18,rise_mm:166.7},
+}));
+const levelsL=levelsU.map(f=>({...f,rooms:[{name:"Escalier",area:5.8}]}));
+const coordination={kind:"l", width_mm:3240,depth_mm:3240,flights:6,flight_width_mm:1000,
+  landing_mm:1000,going_mm:280,slab_mm:180,clearance_mm:2200,beams_checked:false,warning:"Vérifier les appuis."};
+const offerL={ready:true,token:"signed-L",alternatives:1,choices:[{label:"A",floors:levelsL,coordination}]};
+const previewL=()=>({floors:preview(levelsL).floors.map(f=>({...f,stairs:{kind:"l"}}))});
+async function originalU(lang="fr") {
+  await mount(lang);
+  await field("design-text",text);
+  response({ready:true,token:"signed-U",alternatives:1,choices:[{label:"A",floors:levelsU}]});
+  await click("guide-start");
+  await click("guide-confirm");
+  const u=preview(levelsU);
+  u.floors.forEach((f,i)=>{f.stairs={up:i<3,box:[100,200,2200,4200],floor_height_mm:3000,
+    flight_width_mm:1000,rail_mm:100,going_mm:280,landing_mm:1660,risers:18,run_mm:2240};});
+  response(u); await click("guide-draw");
+}
+async function proposeL(offer=offerL) {
+  response(offer); await click("guide-study-l");
+  await click("guide-confirm");
+  response(previewL()); await click("guide-draw");
+}
+
+test("a blocked stair proposal and a stale review both leave the U and its exports in place",async()=>{
+  await originalU();
+  await field("guide-floor","2");
+  response({ready:false,choices:[],warnings:["Trémie trop étroite."]});
+  await click("guide-study-l");
+  expect(find("guide-error").textContent).toContain("Trémie trop étroite");
+  expect(find("guide-floor").value).toEqual("2");
+  api.post.mockRejectedValueOnce({response:{status:409,data:{detail:"Demande à revoir."}}});
+  await click("guide-study-l");
+  expect(find("guide-error").textContent).toContain("Demande à revoir");
+  expect(find("guide-floor").value).toEqual("2");
+  response(pdf);await click("guide-pdf");
+  expect(latest()[1]).toMatchObject({token:"signed-U",floor:2});
+  expect(latest()[1].stair_kind).toBeUndefined();
+});
+
+test("workshop returns to the signed guide without applying arbitrary dimensions and old links expire",async()=>{
+  await originalU();
+  await click("stairs-from-plan");
+  await field("stairs-width","4500");
+  response(offerL);await click("stairs-integrated");
+  expect(latest()).toEqual([url+"review",{text,lang:"fr",balanced:true,answers:[],document:null,stair_kind:"l"},{timeout:180000}]);
+  expect(find("guide-stair-comparison").textContent).toContain("Vérifier les appuis.");
+  expect(find("guide-confirm").checked).toBe(false);
+  expect(find("guide-preview")).toBeNull();
+  await click("guide-restore-u");
+  await click("design-mode-stairs");
+  const count=api.post.mock.calls.length;
+  await click("stairs-integrated");
+  expect(api.post).toHaveBeenCalledTimes(count);
+  expect(find("guide-error").textContent).toContain("La demande a changé");
+});
+
+test("no substituted U floor may appear in an L preview and cancel restores the original active floor",async()=>{
+  await originalU("en");
+  await field("guide-floor","1");
+  response(offerL);await click("guide-study-l");
+  expect(find("guide-stair-comparison").textContent).toContain("Beam positions");
+  expect(find("guide-edit")).toBeNull();
+  expect(find("guide-revise")).toBeNull();
+  await click("guide-confirm");
+  const wrong=previewL();wrong.floors[2].stairs.kind="u";
+  response(wrong);await click("guide-draw");
+  expect(find("guide-preview")).toBeNull();
+  expect(find("guide-error").textContent).toContain("differs");
+  await click("guide-restore-u");
+  expect(find("guide-floor").value).toEqual("1");
+  expect(find("guide-confirm").checked).toBe(true);
+});
+
+test("L preview requires explicit retention before any floor or building export, then rolls back",async()=>{
+  await originalU();
+  await proposeL();
+  expect(latest()[1]).toMatchObject({stair_kind:"l",token:"signed-L",index:0,confirmed:true});
+  expect(find("guide-pdf")).toBeNull();
+  expect(find("building-export")).toBeNull();
+  await click("guide-retain-l");
+  await field("guide-floor","3");
+  response(pdf);await click("guide-pdf");
+  expect(latest()[1]).toMatchObject({stair_kind:"l",token:"signed-L",floor:3});
+  expect(downloadLocal).toHaveBeenCalledWith(pdf,"SMK-L-V1-Terrasse.pdf");
+  const zip=new Blob(["PK"],{type:"application/zip"});
+  response(zip);await click("building-export");
+  expect(latest()[0]).toBe(url+"building/export");
+  expect(latest()[1]).toMatchObject({stair_kind:"l",token:"signed-L",index:0,confirmed:true});
+  expect(downloadLocal).toHaveBeenCalledWith(zip,"SMK-L-V1.zip");
+  response(pdf);await click("building-export");
+  expect(downloadLocal).toHaveBeenCalledTimes(2);
+  await click("guide-cancel-l");
+  expect(find("guide-floor").value).toBe("0");
+  expect(find("building-export")).toBeNull();
+  response(pdf);await click("guide-pdf");
+  expect(latest()[1].token).toBe("signed-U");
+});
+
+test("DXF return is sent only on request and a missing floor cannot silently pass",async()=>{
+  await originalU();
+  await proposeL();await click("guide-retain-l");
+  const put=file=>act(async()=>{
+    const input=find("building-file");
+    Object.defineProperty(input,"files",{value:[file],configurable:true});
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  const count=api.post.mock.calls.length;
+  await put(pdf);
+  expect(find("building-check").disabled).toBe(true);
+  await put(new File([new Uint8Array(4*1024*1024+1)],"big.zip"));
+  expect(find("building-check").disabled).toBe(true);
+  await put(new File(["PK"],"test.zip"));
+  expect(api.post).toHaveBeenCalledTimes(count);
+  response({ok:true,levels:[],issues:[]});await click("building-check");
+  expect(latest()[0]).toBe(url+"building/check");
+  expect(latest()[1].get("file").name).toBe("test.zip");
+  expect(JSON.parse(latest()[1].get("choice"))).toMatchObject({token:"signed-L",stair_kind:"l",confirmed:true});
+  expect(find("building-report")).toBeNull();
+  response({ok:false,levels:[],issues:["R+1 manquant"]});await click("building-check");
+  expect(find("building-report").textContent).toContain("R+1 manquant");
+  response({ok:true,levels:levelsL.map(f=>({label:f.label,ok:true,issues:[]})),issues:[]});
+  await click("building-check");
+  expect(find("building-report").textContent).toContain("Tracés concordants");
+  await put(pdf);
+  expect(find("building-report")).toBeNull();
+});
+
+test("unknown beams remain unknown, surveyed beams are checked and bound to every signed action",async()=>{
+  await originalU();
+  await click("beam-add");
+  expect(find("guide-study-l").disabled).toBe(true);
+  for (const [key,value] of Object.entries({level:"2",x:"0",right:"800",y:"4000",top:"5200",drop:"179"})) {
+    await field("beam-0-"+key,value);
+  }
+  expect(find("guide-study-l").disabled).toBe(true);
+  await field("beam-0-drop","200");
+  await field("beam-0-right","0");
+  expect(find("guide-study-l").disabled).toBe(true);
+  await field("beam-0-right","800");
+  const beams=[{level:2,x:0,right:800,y:4000,top:5200,drop:200}];
+  response({ready:false,warnings:["Poutre en conflit au R+2"]});
+  await click("guide-study-l");
+  expect(latest()[1]).toMatchObject({stair_kind:"l",beams});
+  expect(find("guide-error").textContent).toContain("Poutre en conflit");
+  expect(find("beam-0-drop").value).toBe("200");
+  await field("beam-0-drop","180");
+  beams[0].drop=180;
+  response(offerL);await click("guide-study-l");
+  expect(find("guide-error").textContent).toContain("contrôle des poutres");
+  expect(find("guide-preview")).not.toBeNull();
+  await proposeL({...offerL,choices:[{...offerL.choices[0],coordination:{...coordination,beams_checked:true}}]});
+  expect(find("guide-beam-checked").textContent).toContain("R+2");
+  expect(latest()[1]).toMatchObject({stair_kind:"l",beams});
+  await click("guide-retain-l");
+  response(pdf);await click("guide-pdf");
+  expect(latest()[1]).toMatchObject({stair_kind:"l",beams});
+  await click("guide-restore-u");
+  expect(find("beam-0-drop").value).toBe("180");
+  await click("beam-0-remove");
+  response(offerL);await click("guide-study-l");
+  expect(latest()[1].beams).toBeUndefined();
+});

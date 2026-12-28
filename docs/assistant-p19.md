@@ -2,6 +2,8 @@
 
 Dans **Organisation → Projets → Assistant plans**, déplier **Réglementation marocaine**. Les comparaisons sont provisoires. La décision sur les textes retenus et sur le tracé revient à l’architecte.
 
+Depuis la P21, les renvois et contradictions du PDF complet peuvent suspendre la liaison. La démonstration P19 groupée contient trois cas incompatibles. Consulter la [procédure P21](reglementation-p21.md) avant de reprendre les essais.
+
 ## Relire le dossier
 
 1. Renseigner la commune, la zone, la tranche, le lot, le type, la référence du plan approuvé et celle de la note de renseignements.

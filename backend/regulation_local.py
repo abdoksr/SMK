@@ -5,18 +5,27 @@ variant. Neither the catalogue nor an OCR result can supply a numeric limit.
 """
 
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import json
 import re
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from guide_rules import norm
+from regulation_clauses import DETAILS
 import regulation_catalog
+import regulation_context
 import regulation_tables
 import regulation_zoning as zoning
 
+# Pre-crosscheck receipts cannot be replayed after a change of screening policy.
+BINDING_VERSION = regulation_catalog.REVISION + "/cross-page-1"
 PLOT = ("city", "zone", "phase", "lot", "usage", "reference", "note")
 # Exact, narrow vocabulary. Keep mixed definitions outside the numeric workflow.
 LABELS = {
+    "stair_width": ("Largeur minimale de volée", "Minimum flight width"),
+    "stair_rise": ("Hauteur maximale de marche", "Maximum riser height"),
+    "stair_going": ("Giron minimal", "Minimum going"),
+    "window_width": ("Largeur brute minimale de baie de fenêtre", "Minimum rough window opening width"),
     "height": ("Hauteur totale maximale", "Maximum total height"),
     "coverage": ("Emprise maximale du RDC", "Maximum ground coverage"),
     "court_area": ("Surface minimale de cour", "Minimum courtyard area"),
@@ -33,6 +42,8 @@ RULES = {
     ("court", "minimum", "m"): ["court_span"],
     ("setback", "minimum", "m"): [k for k in LABELS if k.endswith("_setback")],
 }
+MM = {"mm": 1, "cm": 10, "m": 1000}
+RULES.update({(k, sense, unit): [k] for k, sense in DETAILS.items() for unit in MM})
 UNITS = {
     "m2": "m²",
     "mètre": "m",
@@ -54,7 +65,7 @@ DECIMAL = re.compile(r"\d{1,5}(?:[.,٫]\d{1,3})?")
 
 def _pack(key, payload):
     raw = json.dumps(
-        dict(payload, version=regulation_catalog.REVISION), ensure_ascii=False, separators=(",", ":")
+        dict(payload, version=BINDING_VERSION), ensure_ascii=False, separators=(",", ":")
     ).encode()
     return key.encrypt(raw).decode()
 
@@ -62,7 +73,7 @@ def _pack(key, payload):
 def _open(key, receipt):
     try:
         record = json.loads(key.decrypt(receipt.encode()))
-        if record["version"] != regulation_catalog.REVISION:
+        if record["version"] != BINDING_VERSION:
             raise ValueError
         return record
     except (ValueError, InvalidToken, KeyError) as exc:
@@ -94,7 +105,19 @@ def _scope_labels(text):
     return {k: sorted(values) for k, values in found.items()}
 
 
-def _zoned_rows(page, scope, fingerprint, key):
+def _proof(page, proposal, key, context, row=None):
+    warnings = context.screen(proposal)
+    if warnings:
+        if row is not None:
+            row["warnings"].extend(warnings)
+        known = page.setdefault("link_cautions", [])
+        known.extend(msg for msg in warnings if msg not in known)
+        return None
+    proof = _pack(key, dict(proposal, document_pages=context.total))
+    return proof if len(proof) <= 6000 else None
+
+
+def _zoned_rows(page, scope, fingerprint, key, context):
     """Retain the original header, row and column alongside signed evidence."""
     text = page["text"]
     rows = regulation_tables.parse_tables(text, source=page["source"])
@@ -120,32 +143,33 @@ def _zoned_rows(page, scope, fingerprint, key):
             excerpt=row["excerpt"], scope=dict(scope, zone=[zoning.code(row["zone"])]),
             value=row["value"], unit=row["unit"], table=cols,
         )
-        proof = _pack(key, proposal)
-        if len(proof) <= 6000:
+        proof = _proof(page, proposal, key, context, row)
+        if proof:
             row["local"] = dict(targets=proposal["targets"], unit=row["unit"], proof=proof)
     return rows
 
 
-def decorate(batch, key):
+def decorate(batch, key, *, pdf=None):
     if batch["matches"]:
         return batch
+    context = None
     for page in batch["pages"]:
         if page["source"] != "text":
             continue
         scope = _scope_labels(page["text"])
         text = page["text"]
         cautions = regulation_tables.page_cautions(text)
-        # An unapproved instrument is not a dimensional limit.
-        if re.search(r"\b(?:projet de (?:plan|reglement)|enquete publique|abroge[es]*|caduc|"
-                     r"caduque|non homologue[es]*|مشروع تصميم|البحث العلني|ملغى)\b", norm(text)):
-            cautions.append("Statut du document incertain. Vérifier la version en vigueur.")
-        if len(zoning.declared_act(text)) > 1:
-            cautions.append("Plusieurs actes sur la page. Vérifiez la version applicable.")
+        cautions.extend(regulation_context.status_cautions(text))
         if cautions:
             page["link_cautions"] = cautions
             continue
-        if re.search(r"[|│\t]|[؛;](?= *[^\n\r ])", text):
-            page["zone_rows"] = _zoned_rows(page, scope, batch["fingerprint"], key)
+        is_table = re.search(r"[|│\t]|[؛;](?= *[^\n\r ])", text)
+        if not is_table and not page["prescriptions"]:
+            continue
+        if context is None:
+            context = regulation_context.CrossCheck(batch, pdf)
+        if is_table:
+            page["zone_rows"] = _zoned_rows(page, scope, batch["fingerprint"], key, context)
             if not page["zone_rows"]:
                 page["link_cautions"] = ["Tableau ou séparation incertaine. Vérifier les lignes et les unités."]
             continue
@@ -190,7 +214,9 @@ def decorate(batch, key):
                 value=str(value),
                 unit=unit,
             )
-            hint["local"] = dict(targets=keys, unit=unit, proof=_pack(key, proposal))
+            proof = _proof(page, proposal, key, context)
+            if proof:
+                hint["local"] = dict(targets=keys, unit=unit, proof=proof)
     return batch
 
 
@@ -259,6 +285,45 @@ def resolve(receipts, territory, approval_key):
     return records
 
 
+def _detail(stack, key):
+    """Limiting drawn dimension (exact millimetres, storey). No partial passes."""
+    measures = []
+    if key == "window_width":
+        from residential_climate import _bays
+        try:
+            windows = [o for p in stack for o in p["openings"] if o["kind"] == "window"]
+            if any(o["box"][0] >= o["box"][2] or o["box"][1] >= o["box"][3] for o in windows):
+                return None
+            bays, _, _ = _bays(stack, None)
+            if not bays or len(bays) != len(windows):
+                return None
+            for bay in bays:
+                length = bay["width_mm"]
+                if type(length) is not int or length <= 0:
+                    return None
+                measures.append((Fraction(length), bay["level"]))
+        except (IndexError, KeyError, TypeError, ValueError):
+            return None
+    else:
+        for i, p in enumerate(stack):
+            stairs = (p.get("level") or {}).get("stairs") or {}
+            if stairs.get("up") is not (i < len(stack)-1):
+                return None
+            if not stairs["up"]:
+                continue
+            dimension = {"stair_rise": "floor_height_mm", "stair_width": "flight_width_mm",
+                         "stair_going": "going_mm"}[key]
+            length = stairs.get(dimension)
+            count = stairs.get("risers") if key == "stair_rise" else 1
+            if not all(type(n) is int and n > 0 for n in (length, count)):
+                return None
+            if key == "stair_rise" and length != p.get("height_mm"):
+                return None
+            measures.append((Fraction(length, count), p.get("label", "")))
+    limit = min if DETAILS[key] == "minimum" else max
+    return limit(measures, key=lambda m: m[0], default=None)
+
+
 def compare(records, checks, ctx, plans, doc, paused, lang):
     """No mixing declared thresholds with signed evidence, no partial success on missing geometry."""
     from regulation_checks import _coverage, _section, _void, _rule, _number
@@ -283,6 +348,10 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
             for k in ("fingerprint", "article", "page", "line", "excerpt", "value", "unit", "edition", "plot")
         }
 
+        provenance["document_pages"] = item["document_pages"]
+        if item["document_pages"] > 1:
+            source += t(f" · contrôle croisé sur {item['document_pages']} pages",
+                        f" · cross-check across {item['document_pages']} pages")
         if item.get("table"):
             provenance["table"] = item["table"]
             source += f" · zone {item['table']['zone']} · col. {item['table']['column']}"
@@ -303,7 +372,10 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
                 row["variant"] = variant
             checks.append(row)
 
-        values = {Decimal(r["value"]) for r in records if r["target"] == key}
+        values = {
+            (Decimal(r["value"]) * MM[r["unit"]] / MM[unit] if key in DETAILS else Decimal(r["value"]))
+            for r in records if r["target"] == key
+        }
         unclear = False
         if key == "height":
             limit, _, unclear = _rule(doc, "maximum", ctx["usage"])
@@ -342,7 +414,14 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
         for i, stack in enumerate(plans):
             actual = None
             denominator = Decimal(1)
-            if key == "height":
+            level = ""
+            if key in DETAILS:
+                measured = _detail(stack, key)
+                if measured:
+                    length, level = measured
+                    actual = Decimal(length.numerator)
+                    denominator = Decimal(length.denominator * MM[unit])
+            elif key == "height":
                 h = _section(stack)
                 if h:
                     actual = Decimal(h) / 1000
@@ -365,12 +444,17 @@ def compare(records, checks, ctx, plans, doc, paused, lang):
                     True,
                 )
                 continue
-            upwards = key not in ("height", "coverage")
+            upwards = DETAILS[key] == "minimum" if key in DETAILS else key not in ("height", "coverage")
             fail = actual < cap * denominator if upwards else actual > cap * denominator
             sign = ("<" if fail else "≥") if upwards else (">" if fail else "≤")
             rounded = (actual / denominator).quantize(Decimal("0.000001"))
             label = ("≈ " if rounded * denominator != actual else "") + fmt(rounded)
             msg = f"{label} {unit} {sign} {fmt(cap)} {unit}"
+            if level:
+                msg += f" · {level}"
+            if key == "window_width":
+                msg += t(" · Largeur brute seule. Vitrage et ventilation à vérifier.",
+                         " · Rough width only. Check glazing and ventilation.")
             if unclear:
                 msg += t(
                     " · Le cahier présente une autre lecture à vérifier.", " · Check ambiguous specification."

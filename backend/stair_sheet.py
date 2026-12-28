@@ -389,8 +389,8 @@ def _scene(spec,option):
     return scene
 
 
-def _graphics(spec,option,output):
-    scene=_scene(spec,option)
+def _graphics(spec,option,output,scene=None):
+    scene=scene or _scene(spec,option)
     for view,op,args in scene.items:
         x,y,k=scene.layout.get(view,(0,0,1))
         def pt(p):
@@ -458,6 +458,15 @@ def _native_dim(doc,model,origin,denom,rec):
 def dxf(spec,option):
     """1:1 model and three locked viewports. Paper-space titles are not part of the model."""
     scene=_scene(spec,option)
+    x0=option["width"]+15000
+    origins={"paper":(0,0),"plan":(0,0),"elev":(x0,0),"section":(x0,-18000)}
+    wide=x0+max(_runs(option)[-1],option["width"],option["depth"])
+    low=-21000
+    top=option["height"]+spec["guard"]+3000
+    return exchange(scene,origins,VIEWS,wide,low,top)
+
+
+def exchange(scene,origins,views,wide,low,top):
     doc=ezdxf.new("R2013",units=units.MM)
     doc.header["$MEASUREMENT"]=1
     doc.styles.new("SMK-Arial",dxfattribs={"font":"arial.ttf"})
@@ -467,9 +476,7 @@ def dxf(spec,option):
     doc.layers.add("SMK-VUES",plot=False,color=253)
     doc.layers.add("SMK-COTES",color=124,lineweight=18)
     model=doc.modelspace()
-    x0=option["width"]+15000
-    origins={"paper":(0,0),"plan":(0,0),"elev":(x0,0),"section":(x0,-18000)}
-    for name,(xa,ya,xb,yb) in VIEWS.items():
+    for name,(xa,ya,xb,yb) in views.items():
         x,y,k=scene.layout[name]
         dx,dy=origins[name]
         xc,yc=(xa+xb)/2,(ya+yb)/2
@@ -510,9 +517,6 @@ def dxf(spec,option):
                     doc.layers.add("SMK-TRAMES",color=7,lineweight=13)
                 hatch=space.add_hatch(color=14 if fill==WINE else 124,dxfattribs={"layer":"SMK-TRAMES"})
                 hatch.paths.add_polyline_path(points,is_closed=True)
-    wide=x0+max(_runs(option)[-1],option["width"],option["depth"])
-    low=-21000
-    top=option["height"]+spec["guard"]+3000
     model.dxf.extmin=(-2500,low,0)
     model.dxf.extmax=(wide+4500,top,0)
     doc.set_modelspace_vport(height=max(top-low,wide*.8),center=(wide/2,(low+top)/2))

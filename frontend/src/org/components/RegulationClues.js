@@ -1,6 +1,10 @@
 import {useEffect, useState} from "react";
 
 const fields = {
+  stair_width:["Largeur minimale de volée","Minimum flight width"],
+  stair_rise:["Hauteur maximale de marche","Maximum riser height"],
+  stair_going:["Giron minimal","Minimum going"],
+  window_width:["Largeur brute minimale de baie de fenêtre","Minimum rough window opening width"],
   levels:["Niveaux","Storeys"], height:["Hauteur","Height"], setback:["Recul ou retrait","Setback"],
   street:["Voie","Street"], coverage:["Emprise","Footprint"],
   court:["Cour ou patio","Courtyard"], area:["Surface","Area"],

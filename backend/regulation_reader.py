@@ -17,6 +17,9 @@ import time
 PDF_LIMIT = 16 * 1024**2
 MAX_PAGES = 2000
 MAX_CHARS = 32_000
+CONTEXT_PAGES = 24
+CONTEXT_CHARS = 96_000
+CONTEXT_SECONDS = 12
 # CPU limits are unchanged. A throttled worker needs a separate wall-clock
 # allowance for scans. Yield after one OCR page so the UI can resume promptly.
 OCR_SECONDS = 102
@@ -34,6 +37,17 @@ def read(data: bytes, start: int = 1, count: int = 3, ocr_lang: str = "fra+ara")
         raise ValueError("Vérifiez le numéro et le nombre de pages (1 à 3 par lecture).")
     if ocr_lang not in _LANGUAGES:
         raise ValueError("Sélectionnez le français ou l’arabe pour la reconnaissance.")
+    return _worker(data, start, count, ocr_lang, WORKER_SECONDS)
+
+
+def native_context(data):
+    """Internal text-only preflight. Never render, OCR or return unseen pages to a client."""
+    if not isinstance(data, bytes) or not data.startswith(b"%PDF-") or len(data) > PDF_LIMIT:
+        raise ValueError(_FORMAT)
+    return _worker(data, 0, 0, "context", CONTEXT_SECONDS)
+
+
+def _worker(data, start, count, ocr_lang, timeout):
     env = {"PATH": os.defpath, "LANG": "C.UTF-8", "OMP_THREAD_LIMIT": "1"}
     if os.getenv("TESSDATA_PREFIX"):
         env["TESSDATA_PREFIX"] = os.environ["TESSDATA_PREFIX"]
@@ -41,7 +55,7 @@ def read(data: bytes, start: int = 1, count: int = 3, ocr_lang: str = "fra+ara")
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           start_new_session=True, env=env) as child:
         try:
-            out, _ = child.communicate(data, timeout=WORKER_SECONDS)
+            out, _ = child.communicate(data, timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             if os.name == "posix":
                 os.killpg(child.pid, signal.SIGKILL)
@@ -128,6 +142,46 @@ def _page(sheet, number, lang, deadline):
     return dict(item, source=source, text=text)
 
 
+def _native_context(data):
+    """All pages or no permission to use excerpts. Do not trust a scanned
+    page with a token amount of selectable text or a graphical annotation.
+    Limit even the cumulative native text inside the isolated child.
+    """
+    import pypdfium2 as pdfium
+    pages = []
+    size = 0
+    with pdfium.PdfDocument(data) as doc:
+        if not 1 <= len(doc) <= CONTEXT_PAGES:
+            raise ValueError(_FORMAT)
+        for i in range(len(doc)):
+            page = doc[i]
+            try:
+                item = None
+                if not pdfium.raw.FPDFPage_GetAnnotCount(page):
+                    tp = page.get_textpage()
+                    try:
+                        if tp.count_chars() <= MAX_CHARS:
+                            raw = tp.get_text_bounded().replace("\r\n", "\n").strip()
+                            if _body(raw) and len(raw) <= MAX_CHARS:
+                                item = raw
+                    finally:
+                        tp.close()
+                if item:
+                    # Scanned overlays or image-only marginal notes are not
+                    # certified as text, even with a selectable masthead.
+                    images = page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=6)
+                    if next(images, None) is not None:
+                        item = None
+                    images.close()
+                size += len(item or "")
+                if size > CONTEXT_CHARS:
+                    raise ValueError(_FORMAT)
+                pages.append(item)
+            finally:
+                page.close()
+    return pages
+
+
 def _batch(data, start, count, lang):
     import pypdfium2 as pdfium
 
@@ -171,7 +225,10 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     data = sys.stdin.buffer.read(PDF_LIMIT + 1)
     try:
-        result = _batch(data, int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+        if sys.argv[3] == "context":
+            result = _native_context(data)
+        else:
+            result = _batch(data, int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
     except ValueError as exc:
         sys.stdout.buffer.write(str(exc).encode())
         sys.exit(2)
