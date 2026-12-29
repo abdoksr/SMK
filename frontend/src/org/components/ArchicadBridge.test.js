@@ -444,3 +444,67 @@ test("the workstation comparison catches a missing riser, rail or direction mark
     }
   }
 });
+
+const cotesPlan={...enhanced,dimension_anchors:[[0,0,7000,100],[1,100,4900,600]]};
+const cote=(x,y,u,v,angle)=>[0,"DIMENSION",8,"SMK-COTES",70,32,3,"SMK-A",1,"<>",
+  13,x,23,y,14,u,24,v,50,angle].join("\n");
+const horizontal=cote(0,100,7000,100,0);
+const vertical=cote(600,100,600,4900,90);
+const dimensioned=(items=[horizontal,vertical])=>annotated
+  .replace("0\nSECTION\n2\nENTITIES","0\nSECTION\n2\nTABLES\n0\nDIMSTYLE\n2\nSMK-A\n144\n1\n0\nENDSEC\n0\nSECTION\n2\nENTITIES")
+  .replace("0\nENDSEC\n0\nEOF",[...items,0,"ENDSEC",0,"EOF"].join("\n"));
+
+test("native dimensions match the model across CAD rewrites of order, axes, text placement and witness direction",()=>{
+  const source=inspectDrawing(dimensioned(),cotesPlan);
+  expect(source.status).toBe("ok");
+  expect(source.dimensionCheck).toMatchObject({expected:2,matched:2,actual:2,ok:true});
+  const returned=dimensioned([cote(600,4900,600,100,-90),cote(7000,100,0,100,180)])
+    .replace("70\n32","70\n160").replace("1\n<>\n","");
+  expect(inspectDrawing(returned,cotesPlan,true,source).status).toBe("ok");
+  // An old sketch can still compare to the selected original.
+  const legacy=inspectDrawing(dimensioned(),enhanced);
+  expect(legacy.dimensionCheck.expected).toBeNull();
+  expect(inspectDrawing(dimensioned([horizontal]),enhanced,true,legacy).status).toBe("dimensions");
+  expect(inspectDrawing(dimensioned(),{...enhanced,dimensions:[[0,0,7000,-1300,100],[1,100,4900,-950,600]]})
+    .dimensionCheck.matched).toBe(2);
+});
+
+test("reject lost, copied, shifted, rescaled and overwritten dimensions despite unchanged walls and room areas",()=>{
+  const source=inspectDrawing(dimensioned(),cotesPlan);
+  for (const raw of [annotated,dimensioned([]),dimensioned([vertical]),dimensioned([horizontal,horizontal]),
+    dimensioned([horizontal,vertical,vertical]),dimensioned([horizontal,cote(601,100,601,4900,90)]),
+    dimensioned([horizontal,cote(600,100,600,4901,90)]),dimensioned([horizontal,cote(600,100,600,4900,0)]),
+    dimensioned().replace("SMK-COTES","OTHER"),dimensioned().replace("144\n1","144\n0.01"),
+    dimensioned([horizontal,vertical,lineCodes([0,100],[7000,100],"SMK-COTES")]),
+    dimensioned().replace("1\n<>","1\n6000"),dimensioned().replace("1\n<>","1\n "),
+    dimensioned().replace("1\n<>","1\n<>\n42\n6999"),dimensioned().replace("13\n0","33\n3\n13\n0"),
+    dimensioned().replace("1\n<>","1\n<>\n1070\n144\n1040\n0.1")]) {
+    const result=inspectDrawing(raw,cotesPlan,true,source);
+    expect(result.status).toBe("dimensions");
+    expect(result.rows.every(r=>r.ok)).toBe(true);
+    expect(result.labelCheck).toBe(true);
+    expect(result.dimensionCheck.ok).toBe(false);
+    expect(checkDrawing(raw,cotesPlan)).toBe("dimensions");
+  }
+  expect(checkDrawing(dimensioned().replace("13\n0","13\n0\n13\n0"),cotesPlan)).toBe("invalid");
+});
+
+test("a wrong dimension blocks the local receipt and the panel identifies its axis and length offline",async()=>{
+  useAuth.mockReturnValue({user:{role:"direction"}});
+  await act(async()=>root.render(<ArchicadTest plan={cotesPlan} fr/>));
+  await selectDrawing(dimensioned());
+  await input("width","7000"); await input("depth","5000"); await input("version","28");
+  await act(async()=>{
+    const picker=find("return");
+    const text=dimensioned().replace("1\n<>","1\n6900");
+    Object.defineProperty(picker,"files",{configurable:true,value:[{name:"test.dxf",size:text.length,text:async()=>text}]});
+    picker.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  for (const k of ["layers","openings","annotations"]) await act(async()=>find("review-"+k).click());
+  expect(find("return-result").dataset.state).toBe("dimensions");
+  expect(host.textContent).toContain("Valeur de cote remplacée");
+  expect(host.textContent.replace(/\s/g,"")).toContain("↔7000mm·Y=100mm");
+  expect(find("receipt").disabled).toBe(true);
+  expect(api.post).not.toHaveBeenCalled();
+  expect(api.get).not.toHaveBeenCalled();
+});

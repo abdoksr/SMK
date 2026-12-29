@@ -18,6 +18,8 @@ for (const name of ["baseline","current"]) {
     const ok=report.status==="ok";
     let correct=ok===clean;
     if (name==="current" && scenario.startsWith("label")) correct=report.status==="annotations";
+    if (name==="current" && ["falseLabel","falseAnchor","falseFactor","missingDimension"].includes(scenario))
+      correct=report.status==="dimensions" && report.dimensionCheck?.ok===false;
     if (name==="current" && clean && rt) correct=correct && report.labelCheck===true;
     if (name==="current" && ["offset","turn"].includes(scenario)) {
       const motion=reader.inspectDrawing(text,plan,true).motion;

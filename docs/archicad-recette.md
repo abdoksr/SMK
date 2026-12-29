@@ -1,4 +1,4 @@
-# Essai du DXF et lecture Archicad · SMK P19
+# Essai du DXF et lecture Archicad · SMK P25
 
 ## Essai de Khaoula en cinq étapes
 
@@ -61,6 +61,14 @@ Après confirmation et tracé dans **Assistant plans**, ouvrir **Tester le DXF s
 
 Le contrôle de retour accepte les changements d’ordre, les parcours inversés et un premier sommet différent sur les contours fermés. Il arrondit les coordonnées au micromètre. Toute conversion en blocs, arcs, contours fermés éclatés, hachures seules ou entités 3D peut rendre un tracé non comparable. Il ne vérifie ni le mobilier en blocs ni l’identité du logiciel, ni les attributs BIM. Des étages de géométrie identique restent indiscernables à partir des seuls traits.
 
+### Vérifier les cotes du niveau
+
+Garder les cotes linéaires natives en millimètres sur `SMK-COTES`, sans les éclater. Le navigateur compare les deux points d’attache et l’axe avec la référence du niveau, à la fois sur l’original et sur la copie réexportée. Un déplacement de la ligne de cote sur la feuille reste permis. L’ordre des entités et le sens de lecture des deux attaches sont indifférents.
+
+Le contrôle signale une cote manquante, dupliquée ou déplacée, un texte imposé ou masqué, un facteur de conversion différent de 1 ou un style non vérifiable. Le détail affiche jusqu’à trois cotes à revoir, leur longueur et le repère X ou Y des attaches. Un écart bloque la fiche. Si le modèle ancien ne fournit aucune référence de cote, seul le rapprochement avec l’original reste possible. En l’absence de cotes dans les deux fichiers, la fiche le signale.
+
+La comparaison porte sur les entités 2D de l’espace objet. Il reste à vérifier visuellement les blocs d’affichage, les arrondis, les calques imprimés, la lisibilité et l’échelle de la feuille. Un retour DXF réussi ne garantit ni l’origine du fichier ni la conservation d’objets BIM natifs dans Archicad.
+
 ### Rapprocher une maquette native complète
 
 Avec le compte de direction, ouvrir **Archicad · Comparer les quantités du bâtiment**. Utiliser le JSON extrait par le kit Windows sur une copie native isolée, réservée à cette variante et à tous ses niveaux. Le fichier est limité à 4 Kio. Vérifier la date et le périmètre avant de cocher la confirmation. La comparaison ne déclenche aucun envoi et ne rattache aucun relevé au projet.
@@ -77,7 +85,20 @@ python scripts/archicad_roundtrip.py --baseline ../base19
 (cd frontend && CI=true npm test -- --watchAll=false --runInBand Archicad PlanGuide)
 ```
 
-Le banc génère les séries I01 et I02, les deux modes, trois variantes et quatre niveaux. Chaque lecteur reçoit les mêmes 48 originaux et 948 copies. La sélection de I01 ne vaut pas validation architecturale de sa cour. Pour chaque niveau, le banc produit une réécriture ordinaire, un sommet colinéaire supplémentaire et un tracé de porte ouvert converti en lignes. Il modifie ensuite séparément les calques, l’unité, le repère, la fermeture d’une pièce, les segments de porte et les textes.
+Le banc génère les séries I01 et I02, les deux modes, trois variantes et quatre niveaux. La sélection de I01 ne vaut pas validation architecturale de sa cour. Pour chaque niveau, le banc produit une réécriture ordinaire, un sommet colinéaire supplémentaire et un tracé de porte ouvert converti en lignes. Il modifie ensuite séparément les calques, l’unité, le repère, la fermeture d’une pièce, les segments de porte et les textes.
+
+En P25, le banc ajoute quatre copies par niveau avec un libellé forcé, des attaches déplacées de 25 mm, un facteur de mesure de 0,1 ou une cote supprimée. Pour mesurer la différence, passer le dossier de la P24 (`b2405d9`) à `--baseline`. Les deux lecteurs traitent alors 48 originaux et 1 140 copies. Seul le lecteur JavaScript de référence provient de la version précédente. Les fichiers sont synthétiques et aucun logiciel de CAO n’est lancé.
+
+| Contrôle sur les séries I01 et I02 | P24 standard | P25 standard | P24 équilibré | P25 équilibré |
+| --- | ---: | ---: | ---: | ---: |
+| Originaux et transformations fidèles acceptés | 96/96 | 96/96 | 96/96 | 96/96 |
+| Défauts de cotation rejetés | 0/96 | 96/96 | 0/96 | 96/96 |
+| Autres défauts rejetés | 402/402 | 402/402 | 402/402 | 402/402 |
+| Total des verdicts attendus | 498/594 | 594/594 | 498/594 | 594/594 |
+
+Ce taux mesure la classification des fichiers du banc. La qualité d’une maquette importée dans Archicad reste à mesurer sur un poste équipé.
+
+### Historique des contrôles P19
 
 | Mesure sur les deux modes | P18 | P19 |
 | --- | ---: | ---: |

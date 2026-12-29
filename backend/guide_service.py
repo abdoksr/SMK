@@ -27,6 +27,7 @@ from archicad_reference import drawing_reference
 
 PDF_LIMIT = 8*1024**2
 JSON_LIMIT = 768*1024
+WORKER_OUTPUT_LIMIT = 2_500_000
 _gate = BoundedSemaphore(1)
 
 
@@ -135,7 +136,7 @@ def worker(data, page=None, box=None):
     return _worker(args, data, 110 if page is None else 18)
 
 
-def _worker(args, data, timeout):
+def _worker(args, data, timeout, *, max_output=WORKER_OUTPUT_LIMIT):
     if not _gate.acquire(timeout=4):
         raise HTTPException(503, "Lecture occupée. Réessayez. / Reader busy.")
     try:
@@ -154,7 +155,7 @@ def _worker(args, data, timeout):
                 raise HTTPException(422, "Lecture trop longue. Isolez les pages utiles. / Reader timed out.") from err
             if child.returncode == 2:
                 raise HTTPException(422, output[:400].decode(errors="replace"))
-            if child.returncode or not output or len(output) > 2500000:
+            if child.returncode or not output or len(output) > max_output:
                 raise HTTPException(422, "Échec de lecture PDF. Vérifiez le fichier. / PDF read failure.")
             return output
     finally:
@@ -197,6 +198,21 @@ def document(data, secret, scope):
     result = json.loads(content)
     return dict(document=dict(receipt=receipt.decode()), pages=result["pages"], lots=len(result["lots"]),
                 rules=guide_rules.public(result["rules"], "fr"), warnings=result["warnings"])
+
+
+def sheet(data, scale, action, confirmed):
+    """Pass the PDF only through stdin. The reader reanalyses it on each export."""
+    if not data.startswith(b"%PDF-") or len(data) > PDF_LIMIT:
+        raise HTTPException(422, "Choisissez un PDF lisible de 8 Mio maximum.")
+    # Only short numeric arguments reach the child, where the supported scales
+    # are checked without importing PDFium into the web process.
+    if scale != "auto" and not (len(scale) <= 3 and scale.isascii() and scale.isdigit()):
+        raise HTTPException(422, "Sélectionnez une échelle proposée ou la détection automatique.")
+    if action == "pdf" and not confirmed:
+        raise HTTPException(422, "Confirmez l’échelle et les cotes proposées avant de télécharger le plan.")
+    args = [sys.executable, "-B", str(Path(__file__).with_name("sheet_worker.py")),
+            scale, action, "1" if confirmed else "0"]
+    return _worker(args, data, 35, max_output=WORKER_OUTPUT_LIMIT if action == "review" else 12 << 20)
 
 
 def impact(data, secret, scope):

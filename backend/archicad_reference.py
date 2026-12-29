@@ -29,6 +29,12 @@ def drawing_reference(plan):
         paths["court"].append([[x, y], [right, y], [right, top], [x, top]])
     result = dict(kind=plan["kind"], width=plan["width"], depth=plan["depth"], geometry=paths,
                   cells=[dict(name=c["name"], polygon=c["polygon"]) for c in plan["cells"]])
+    # The extension origins are invariant across technical/presentation
+    # layouts. Leave out the print baseline, which may move outside the plan.
+    if plan.get("dimensions"):
+        result["dimension_anchors"] = [
+            [int(vertical), start, end, ref] for vertical, start, end, _, ref in plan["dimensions"]
+        ]
     if isinstance(plan.get("openings"), list):
         result["quantities"] = {
             "Door": sum(o["kind"] == "door" for o in plan["openings"]),

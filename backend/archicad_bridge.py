@@ -46,6 +46,9 @@ A. Vérifier l’échelle de l’esquisse 2D
    Si elles diffèrent, contrôler les unités, le sens des axes et la variante exportée.
 5. Comparer avec le PDF. Activer le calque SMK-SURFACES, masqué par défaut.
    Vérifier les contours, les accents, le nord, les blocs et le sens des portes.
+   Réexporter en millimètres en gardant les cotes natives sur SMK-COTES.
+   Sélectionner la copie dans SMK. Le contrôle porte sur les points d’attache,
+   les axes et les valeurs forcées. Vérifier le rendu imprimé sur le PDF.
    Télécharger la fiche de contrôle locale avant de quitter la variante.
    Les résultats sont déclaratifs et ne constituent pas une validation de conception.
 
@@ -92,7 +95,9 @@ SMK 2.8 · Archicad workstation test
 2. Open the DXF in a blank Archicad document with the translator set to millimetres.
 3. Measure exterior wall faces along both axes. Do not read the dimension labels.
 4. Enter the dimensions in mm and your Archicad version in the SMK test panel.
-5. Compare layers, contours, accents, north and openings to the PDF. Save the local
+5. Compare layers, contours, accents, north and openings to the PDF.
+   Re-export native dimensions on SMK-COTES in mm. Select the copy in SMK to
+   compare extension origins and axes and detect overridden text. Save the local
    checklist before leaving this option. The results are self-reported.
 6. The separate Windows reader requires Python 3.10 or later and a native model.
    Open only the intended model in Archicad. In the extracted folder, run

@@ -62,6 +62,27 @@ function measurements(report,tr) {
   }
   if (report.labelCheck!==null) lines.push((report.labelCheck ? "✓ " : "⚠ ")+
     tr("Textes, accents et positions","Text, accents and positions")+" · "+report.labels.length);
+  const d=report.dimensionCheck;
+  if (!d) lines.push(tr("Cotes natives non contrôlées. Vérifiez-les sur le PDF.",
+    "Native dimensions not checked. Review them against the PDF."));
+  else {
+    const reasons={
+      unsupported:tr("Cote non linéaire, masquée ou incomplète.","Nonlinear, hidden or incomplete dimension."),
+      override:tr("Valeur de cote remplacée ou masquée.","Overridden or suppressed dimension text."),
+      scale:tr("Facteur de cote modifié ou style non vérifiable.","Changed dimension factor or unverifiable style."),
+      measurement:tr("Mesure enregistrée différente de la distance entre les attaches.",
+        "Recorded measurement differs from the distance between extension origins."),
+    };
+    if (d.expected===null) lines.push(tr("Cotes sans référence dans le modèle","No model reference for dimensions")+" · "+d.actual);
+    else lines.push((d.ok ? "✓ " : "⚠ ")+tr("Cotes natives identiques","Matching native dimensions")+
+      " · "+d.matched+"/"+d.expected+" · "+tr("lues","read")+" "+d.actual);
+    for (const fault of d.faults) lines.push("⚠ "+reasons[fault]);
+    for (const [vertical,start,end,ref] of d.missing.slice(0,3)) {
+      lines.push(tr("À vérifier","Check")+" · "+(vertical ? "↕ " : "↔ ")+number((end-start)/1000)+
+        " mm · "+(vertical ? "X" : "Y")+" = "+number(ref/1000)+" mm");
+    }
+    if (d.missing.length>3) lines.push("+"+(d.missing.length-3)+tr(" autres cotes à revoir"," more dimensions to review"));
+  }
   if (report.digest) lines.push("SHA-256 · "+report.digest);
   return lines;
 }
@@ -70,7 +91,7 @@ function Checks({report,tr}) {
   const lines=measurements(report,tr);
   if (!lines.length) return null;
   return <details open={report.status!=="ok"} className="rounded-lg border p-2 text-sm" style={border}>
-    <summary className="cursor-pointer">{tr("Contrôle des tracés et des textes","Stroke and text checks")}</summary>
+    <summary className="cursor-pointer">{tr("Contrôle des tracés, textes et cotes","Stroke, text and dimension checks")}</summary>
     <ul className="mt-1 space-y-1">{lines.map((line,i)=><li className="break-words" key={i}>{line}</li>)}</ul>
   </details>;
 }
@@ -121,6 +142,8 @@ function Workstation({ plan, fr }) {
       "Millimetres, walls, partitions and outlines match the sketch."),
     mismatch: tr("La géométrie diffère de cette variante. Reprenez le DXF correspondant.",
       "The geometry differs from this option. Select its matching DXF."),
+    dimensions:tr("Cotes SMK-COTES absentes, altérées ou illisibles. Reprenez le DXF original de ce niveau.",
+      "Missing, changed or unreadable SMK-COTES dimensions. Select this floor’s original DXF."),
     invalid: tr("Sélectionnez un export DXF SMK non modifié de 2 Mo maximum.",
       "Choose an unmodified SMK DXF export up to 2 MB."),
     units: tr("Le DXF ne déclare pas correctement le millimètre. Exportez-le à nouveau.",
@@ -163,6 +186,8 @@ function Workstation({ plan, fr }) {
       "The content matches the original file. Re-export a new file from your CAD software. Round trip not established."),
     annotations:tr("Géométrie conservée, mais un texte, un accent ou sa position diffère. Vérifiez les calques SMK-TEXTES et SMK-COUR.",
       "Geometry retained, but text, accents or placement changed. Check SMK-TEXTES and SMK-COUR."),
+    dimensions:tr("Cotation modifiée ou non vérifiable. Conservez les cotes linéaires natives sur SMK-COTES en millimètres, sans les décomposer.",
+      "Dimensions changed or unverifiable. Preserve native linear dimensions in millimetres on SMK-COTES without exploding them."),
     invalid:tr("DXF de retour non comparable. Conserver les polylignes fermées 2D et les calques SMK.",
       "Cannot compare. Keep the closed 2D polylines and SMK layers."),
     units:tr("Unité modifiée ou absente. Vérifiez l’export en millimètres.","Missing or changed units. Check the millimetre export."),
@@ -259,6 +284,8 @@ function Workstation({ plan, fr }) {
           </label>
           <p style={muted}>{tr("Facultatif. Activez SMK-SURFACES avant de réexporter en 2D et en millimètres. Gardez les calques SMK, les lignes et les polylignes. Les nombres indiquent des tracés, pas un décompte des portes ou fenêtres.",
             "Optional. Enable SMK-SURFACES before re-exporting a 2D drawing in millimetres. Keep the SMK layers, lines and polylines. Counts refer to strokes, not individual doors or windows.")}</p>
+          <p style={muted}>{tr("Conservez les cotes natives sur SMK-COTES. SMK compare leurs points d’attache. Vérifiez le rendu imprimé avec le PDF.",
+            "Keep native dimensions on SMK-COTES. SMK compares their extension origins. Review printed output against the PDF.")}</p>
           <p role="status" data-testid="archicad-return-result" data-state={returned}>{returnMessage[returned]}</p>
           <Checks report={comparison} tr={tr}/>
           {returned==="ok" && (comparison.labelCheck && reference && comparison.digest && original.digest ?
@@ -311,7 +338,7 @@ export default function ArchicadTest({ plan, fr, floors }) {
   }
   // Opening any new geometry or revision clears the prior user's assertions.
   return <>
-    <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.level?.label,plan.level?.elevation_mm,plan.geometry,plan.cells.map(c=>[c.name,c.polygon])])}
+    <Workstation key={JSON.stringify([plan.id,plan.revision?.number,plan.width,plan.depth,plan.level?.label,plan.level?.elevation_mm,plan.geometry,plan.cells.map(c=>[c.name,c.polygon]),plan.dimension_anchors || plan.dimensions])}
       plan={plan} fr={fr}/>
     {!!floors?.length && <ArchicadQuantities key={JSON.stringify(floors.map(f=>f.cad?.id))}
       floors={floors} fr={fr} activeId={plan.id}/>}

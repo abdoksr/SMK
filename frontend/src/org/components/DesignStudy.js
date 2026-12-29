@@ -15,6 +15,7 @@ import { Tradeoffs } from "./RevisionAreas";
 import { planExamples } from "./planExamples";
 import PlanDialogue, { BriefHistory } from "./PlanDialogue";
 import PlanGuide from "./PlanGuide";
+import PlanSheet from "./PlanSheet";
 import ZoneDiagram, { families } from "./ZoneDiagram";
 import ArchitectureStudy, { dimensions, Issues, LivingException, livingOffer, matchesPreview, validVariant } from "./ArchitectureStudy";
 import StudioPlan, { Envelope, formatArea } from "./StudioPlan";
@@ -343,6 +344,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           ["levels",tr("Plusieurs niveaux","Multiple levels")],
           ["stairs",tr("Escaliers","Stairs")],
           ["dxf",tr("Reprendre un DXF","Edit a DXF")],
+          ["sheet",tr("Coter un plan PDF","Dimension a PDF plan")],
         ].map(([key,label])=><button type="button" key={key} data-testid={"design-mode-"+key}
           className="rounded-lg border px-3 py-2 text-sm font-medium"
           aria-pressed={mode===key} onClick={()=>selectMode(key)}
@@ -364,6 +366,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       <div hidden={mode!=="dxf"} className="min-w-0">
         <CadStudy {...{path,lang,run,busy}} snapshot={snapshot.dxf} saved={()=>history.refetch()}/>
       </div>
+      {mode==="sheet" && <PlanSheet key={path+lang} {...{path,lang,run,busy,validationDetail}}/>}
       <div hidden={mode!=="study"} className="min-w-0 space-y-4">
       {editing && saved && <BriefHistory text={text} fr={fr} revision/>}
       {editing && saved ? <PlanRevision key={saved.id+lang} path={path} lang={lang} sourceId={saved.id} source={plan}
@@ -555,7 +558,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
       <p role="status" data-testid="design-status">{busy ? tr("Traitement en cours…", "Working…") : notice}</p>
     </fieldset>
-    {mode!=="stairs" && <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" || guided ? null :
+    {mode!=="stairs" && <ArchicadBridge key={mode} id={id} plan={mode==="levels" ? floorPlan : mode==="dxf" || mode==="sheet" || guided ? null :
       displayed?.lang===lang ? displayed.plan : plan} />}
   </div>;
 }

@@ -60,6 +60,20 @@ async def document(pid: str, request: Request, user=Depends(director)):
     return await run_in_threadpool(service.document, data, JWT_SECRET_ORG, scope)
 
 
+@router.post("/sheet/{action}")
+async def sheet(pid: str, request: Request, action: Literal["review", "pdf", "checklist"],
+                scale: str = "auto", confirmed: bool = False, user=Depends(director)):
+    await access(pid, user)
+    data = await bounded(request, "application/pdf", service.PDF_LIMIT)
+    result = await run_in_threadpool(service.sheet, data, scale, action, confirmed)
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if action == "review":
+        return Response(result, media_type="application/json", headers=headers)
+    filename = "SMK-Planche-cotee.pdf" if action == "pdf" else "SMK-Fiche-controle.pdf"
+    headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return Response(result, media_type="application/pdf", headers=headers)
+
+
 @router.post("/impact")
 async def impact(pid: str, request: Request, user=Depends(director)):
     _, scope = await access(pid, user)

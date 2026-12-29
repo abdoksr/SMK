@@ -20,17 +20,77 @@ function stroke(points, closed) {
   return {closed:closed || repeated, points:repeated ? points.slice(0,-1) : points};
 }
 
+// Linear dimensions in model space. Compare the actual extension origins
+// rather than anonymous block names, plot line offsets or cached labels.
+function dimensionKey(vertical, a, b, ref) {
+  const [lo,hi,base]=[Math.min(a,b),Math.max(a,b),ref].map(v=>Math.round(v*1000));
+  return JSON.stringify([Number(vertical),lo,hi,base]);
+}
+
+function dimensionRecord(tags, styles) {
+  const val=(code, fallback)=>code in tags ? numeric(tags[code]) : fallback;
+  const type=val(70);
+  const rotation=((val(50,0)%180)+180)%180;
+  const vertical=rotation===90;
+  const x=val(13), y=val(23), u=val(14), v=val(24);
+  if (tags.bad || ![0,32,128,160].includes(type) || !(rotation===0 || vertical) ||
+      !validPoint([x,y,u,v]) || (vertical ? x!==u || y===v : y!==v || x===u) ||
+      [30,31,33,34,60,210,220].some(code=>val(code,0)!==0) || val(230,1)!==1)
+    return {fault:"unsupported"};
+  // A blank space *suppresses* a dimension value. Never trim it to "".
+  if (![undefined,"","<>"].includes(tags[1])) return {fault:"override"};
+  if (tags.factorOverride || styles.get(tags[3])!==1) return {fault:"scale"};
+  const span=Math.abs(vertical ? y-v : x-u);
+  if (!(Math.abs(val(42,span)-span)<=.001)) return {fault:"measurement"};
+  return {key:vertical ? dimensionKey(1,y,v,x) : dimensionKey(0,x,u,y)};
+}
+
+function compareDimensions(reference, records) {
+  if (!reference?.length && !records.length) return null;
+  const counts=new Map(), faults=new Set();
+  for (const {key,fault} of records) {
+    if (fault) faults.add(fault);
+    else counts.set(key,(counts.get(key)||0)+1);
+  }
+  const missing=[];
+  for (const key of reference || []) {
+    if (counts.get(key)) counts.set(key,counts.get(key)-1);
+    else missing.push(JSON.parse(key));
+  }
+  const matched=(reference?.length || 0)-missing.length;
+  return {expected:reference?.length ?? null,actual:records.length,matched,
+    ok:!faults.size && !missing.length && (!reference || matched===records.length),
+    missing, faults:[...faults]};
+}
+
 function read(text, roundTrip, keys) {
   const invalid = {status:"invalid"}, units = {status:"units"};
   if (!text || text.length>2000000 || text.includes("\0")) return invalid;
   const lines = text.replace(/^\uFEFF/, "").trimEnd().split(/\r?\n/,120001);
   if (lines.length%2 || lines.length>120000) return invalid;
   const geometry = Object.fromEntries(keys.map(k=>[k,[]]));
-  const labels=[];
+  const labels=[], styles=new Map(), dimensions=[];
   let mm=false, section="", entity=null, complete=false, count=0;
   function collect() {
     if (!entity || entity.paper) return true;
     const {type,layer,x,y,closed,curved,end} = entity;
+    if (entity.tags) {
+      const tags=entity.tags;
+      if (type==="DIMSTYLE") {
+        const factor=144 in tags ? numeric(tags[144]) : 1;
+        if (tags[2]) styles.set(tags[2],tags.bad || styles.has(tags[2]) ? NaN : factor);
+      } else if (tags[8]==="SMK-COTES" && tags[67]!=="1") {
+        if (++count>5000) return false;
+        dimensions.push(tags);
+      }
+      return true;
+    }
+    if (layer==="SMK-COTES") {
+      // Exploded strokes or unrelated text cannot prove a native dimension.
+      if (++count>5000) return false;
+      dimensions.push({bad:true});
+      return true;
+    }
     // Compare editable model-space text against the selected original, not
     // against the UI language. Labels are kept in memory, never in receipts.
     if ((layer==="SMK-TEXTES" || layer==="SMK-COUR") && (type==="TEXT" || type==="MTEXT")) {
@@ -70,10 +130,20 @@ function read(text, roundTrip, keys) {
         section=lines[i+3]?.trim(); i+=2;
       } else if (value==="ENDSEC") section="";
       else if (value==="EOF" && !section) complete=true;
+      else if ((section==="TABLES" && value==="DIMSTYLE") ||
+               (section==="ENTITIES" && value==="DIMENSION")) entity={type:value,tags:{}};
       else if (section==="ENTITIES") entity={type:value,x:[],y:[],end:[],closed:false,h:0,v:0,angle:0};
     } else if (section==="HEADER" && code===9 && value==="$INSUNITS") {
       if (mm || lines[i+2]?.trim()!=="70" || lines[i+3]?.trim()!=="4") return units;
       mm=true;
+    } else if (entity?.tags) {
+      const tags=entity.tags;
+      if (entity.type==="DIMENSION" && code===1070 && numeric(value)===144) tags.factorOverride=true;
+      if ((entity.type==="DIMSTYLE" ? [2,144] :
+          [1,3,8,13,14,23,24,30,31,33,34,42,50,60,67,70,210,220,230]).includes(code)) {
+        if (code in tags || (code===67 && !["0","1"].includes(value))) return invalid;
+        tags[code]=code===1 ? lines[i+1] : value;
+      }
     } else if (entity) {
       if (code===8) {
         if (entity.layer!==undefined) return invalid;
@@ -109,7 +179,7 @@ function read(text, roundTrip, keys) {
     }
   }
   if (!complete) return invalid;
-  return mm ? {geometry,labels:labels.sort()} : units;
+  return mm ? {geometry,labels:labels.sort(),dimensions:dimensions.map(t=>dimensionRecord(t,styles))} : units;
 }
 
 // Re-export may reverse a stroke, rotate a contour or insert collinear
@@ -241,8 +311,15 @@ export function inspectDrawing(text,plan,roundTrip=false,original=null) {
   const labels=readback.labels;
   const labelCheck=original?.status==="ok" && original.labels?.length
     ? JSON.stringify(original.labels)===JSON.stringify(labels) : null;
-  return {status:!ok ? "mismatch" : labelCheck===false ? "annotations" : "ok",
-    rows,motion,labels,labelCheck};
+  // Older sketches may only have the original file for comparison. Never
+  // treat a missing model reference as proof that the source is correct.
+  const model=plan.dimension_anchors || plan.dimensions?.map(([v,a,b,,ref])=>[v,a,b,ref]);
+  const reference=model?.length ? model.map(args=>dimensionKey(...args)) :
+    original?.status==="ok" && original.dimensionKeys?.length ? original.dimensionKeys : null;
+  const dimensionCheck=compareDimensions(reference,readback.dimensions);
+  const dimensionKeys=readback.dimensions.map(d=>d.key);
+  return {status:!ok ? "mismatch" : dimensionCheck?.ok===false ? "dimensions" :
+    labelCheck===false ? "annotations" : "ok",rows,motion,labels,labelCheck,dimensionCheck,dimensionKeys};
 }
 
 export const checkDrawing=(text,plan,roundTrip=false)=>inspectDrawing(text,plan,roundTrip).status;

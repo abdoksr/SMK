@@ -39,3 +39,13 @@ class ArchicadReference(unittest.TestCase):
         ref = drawing_reference(self.plan)
         self.assertNotIn("quantities", ref)
         self.assertFalse(ref['geometry']['court'])
+        self.assertNotIn("dimension_anchors", ref)
+
+    def test_dimension_anchors_are_independent_of_paper_layout(self):
+        self.plan["dimensions"] = [(0, 100, 5100, -500, 0), (1, 0, 3000, -150, 100)]
+        ref = drawing_reference(self.plan)
+        self.assertEqual(ref["dimension_anchors"], [[0, 100, 5100, 0], [1, 0, 3000, 100]])
+        self.plan["dimensions"][1] = (1, 0, 3000, 2000, 100)
+        self.assertEqual(ref, drawing_reference(self.plan))
+        self.plan["dimensions"][1] = (1, 0, 3000, 2000, 101)
+        self.assertNotEqual(ref["id"], drawing_reference(self.plan)["id"])

@@ -114,6 +114,26 @@ def mutations(text):
         model.delete_entity(first)
         yield "gap", write()
 
+    # Preserve all model geometry and labels. Mutate only a native dimension
+    # or its style to catch false passes based on contours alone.
+    doc = ezdxf.read(io.StringIO(text))
+    model = doc.modelspace()
+    dim = model.query('DIMENSION[layer=="SMK-COTES"]')[0]
+    original = dim.dxf.text
+    dim.dxf.text = "1000000"
+    yield "falseLabel", write()
+    dim.dxf.text = original
+    dim.translate(25, 0, 0)
+    yield "falseAnchor", write()
+    dim.translate(-25, 0, 0)
+    style = doc.dimstyles.get(dim.dxf.dimstyle)
+    original_factor = style.dxf.dimlfac
+    style.dxf.dimlfac = .1
+    yield "falseFactor", write()
+    style.dxf.dimlfac = original_factor
+    model.delete_entity(dim)
+    yield "missingDimension", write()
+
 
 def benchmark(root, baseline, examples):
     # All files are synthetic. Process one batch with Node to keep startup cheap.
