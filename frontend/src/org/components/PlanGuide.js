@@ -1,10 +1,11 @@
 import HouseholdReview from "./HouseholdReview";
 import Drawing from "./SheetDrawing";
+import { sheetViews, SheetSelector } from "./SheetStyle";
 import { StairLink } from "./StairStudy";
 import FieldReview from "./FieldReview";
 import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { BeamEditor, beamMeasurements, BuildingExchange, canCoordinate, matchesProposal, StairComparison } from "./StairCoordination";
-import { Armchair, ArrowLeft, ArrowUp, Download, Layers, Paperclip, Ruler, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Download, Paperclip, X } from "lucide-react";
 import api from "@/org/lib/api";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { formatArea } from "./StudioPlan";
@@ -282,17 +283,6 @@ function FloorSummary({ floors, fr, tr }) {
   </div>;
 }
 
-function sheetViews(tr) {
-  return {
-    presentation:{icon:Armchair, label:tr("Présentation","Presentation"),
-      detail:tr("Plan meublé en couleur, sans cotes intérieures.","Furnished colour plan without internal dimensions.")},
-    technique:{icon:Ruler, label:tr("Technique","Technical"),
-      detail:tr("Plan sobre avec les chaînes de cotes à l’extérieur.","Line drawing with external dimension chains.")},
-    classic:{icon:Layers, label:tr("Classique","Classic"),
-      detail:tr("Plan coté d’origine avec les repères des pièces.","Original dimensioned drawing with room markers.")},
-  };
-}
-
 function HeightCheck({value,study,fr,tr}) {
   if (!value) return null;
   const m = n=>(Number(n)/1000).toLocaleString(fr?"fr-FR":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:6})+" m";
@@ -324,27 +314,6 @@ function HeightCheck({value,study,fr,tr}) {
       {" "}{tr("Vérifier le relevé et les hauteurs libres. Les cotes sol à sol incluent la dalle.",
                "Check the survey and headroom. Floor heights include the slab.")}
     </div>
-  </div>;
-}
-
-function SheetSelector({tr,selected,choose,busy,warning}) {
-  const views=sheetViews(tr);
-  return <div className="space-y-2">
-    <div role="group" aria-label={tr("Style de planche","Sheet style")} data-testid="guide-sheets"
-      className="grid grid-cols-3 gap-1 rounded-lg border p-1 sm:inline-flex" style={border}>
-      {Object.entries(views).map(([value,{label,icon:Icon}])=>{
-        const active=selected===value;
-        return <button key={value} type="button" data-testid={"guide-sheet-"+value}
-          aria-pressed={active} disabled={busy} onClick={()=>{if (!active) choose(value);}}
-          className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-xs font-medium sm:flex-row sm:gap-2 sm:px-3 sm:text-sm"
-          style={active ? {background:"var(--org-accent)",color:"white"} : muted}>
-          <Icon size={15} aria-hidden="true"/><span>{label}</span>
-        </button>;
-      })}
-    </div>
-    <p role="status" className="text-xs" style={muted} data-testid="guide-sheet-detail">
-      {warning || views[selected].detail}
-    </p>
   </div>;
 }
 

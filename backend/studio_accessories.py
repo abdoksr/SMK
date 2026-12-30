@@ -119,3 +119,27 @@ def furnish(plan, symbol_for):
     if not extras:
         return plan
     return dict(plan,objects=[*furniture,*extras],sheet_accessories=len(extras))
+
+
+def meal_area(plan):
+    """Optional furniture on a copy of a ground-floor study with an open kitchen."""
+    from dining import fit
+    if (plan.get("level", {}).get("index") != 0 or plan.get("dining_seats")
+            or plan.get("furnishing") or not plan.get("usable_area")):
+        return plan
+    rooms = {c["number"]: c["role"] for c in plan["cells"]}
+    living = next((key for key, role in rooms.items() if role == "living"), None)
+    if not living or not any(o["kind"] == "open" and {rooms.get(o["a"]),rooms.get(o["b"])} ==
+                             {"living","kitchen"} for o in plan["openings"]):
+        return plan
+    if any(obj["kind"].startswith("dining_") for obj in plan["objects"]):
+        return plan
+    for size in (6,4):
+        # fit() appends outlines. Neither these marks nor the trial seats are persisted.
+        trial = dict(plan, dining_seats=size, objects=list(plan["objects"]),
+                     geometry=dict(plan["geometry"],fixtures=list(plan["geometry"]["fixtures"])))
+        if (fit(trial, living, move_lounge=False) and dining_valid(trial)
+                and not any(i["severity"]=="critical" or i["id"] in ("FITTING_ACCESS","APPROACH_SWING")
+                            for i in audit(trial)+review(trial))):
+            return dict(plan,objects=trial["objects"],dining_seats=size)
+    return plan

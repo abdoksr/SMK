@@ -5,6 +5,7 @@ import { Issues } from "./ArchitectureStudy";
 import BuildingView from "./BuildingView";
 import StairSection from "./StairSection";
 import { StairLink } from "./StairStudy";
+import { hasSheetPair, sheetFile, useSheetStyle } from "./SheetStyle";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import { approvedReport, downloadLocal } from "./studyFiles";
@@ -122,6 +123,8 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     change(study.section||{}); display(plan);
   },[snapshot]);
   const floor = result?.floors?.[index];
+  const sheet = useSheetStyle(floor,"levels",busy);
+  const dossier = !!floor && result.floors.every(hasSheetPair);
   useEffect(()=>onDisplay(floor || null),[onDisplay,floor]);
   const ready = approvedReport(report) && [2,3].includes(report.floors?.length) && report.floors.every(validFloor);
   const payload = {text:text.trim(), lang, ...(compact ? {compact:true} : {})};
@@ -154,11 +157,14 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
       }
     });
   }
-  function download(fmt) {
-    if (busy || !floor || (!ready && !key) || !approved) return;
+  function download(fmt,all=false) {
+    if (busy || !floor || (!ready && !key) || !approved || (all && !dossier)) return;
+    const {endpoint,extension}=sheetFile(fmt,all ? "both" : sheet.selected);
+    const name = all || fmt==="ifc" ? "NIVEAUX" : "NIVEAU-"+index;
     run(async()=>{
-      const {data}=await api.post(path+"/levels/"+(key?"history/"+key+"/":"")+"export/"+fmt,key?{lang,confirmed:true,index}:{...confirmed,index},{responseType:"blob"});
-      downloadLocal(data,"SMK-"+(fmt==="ifc" ? "NIVEAUX" : "NIVEAU-"+index)+"."+fmt);
+      const {data}=await api.post(path+"/levels/"+(key?"history/"+key+"/":"")+"export/"+endpoint,
+        key?{lang,confirmed:true,index}:{...confirmed,index},{responseType:"blob"});
+      downloadLocal(data,"SMK-"+name+extension);
     });
   }
   return <section className="min-w-0 space-y-3" data-testid="levels-editor">
@@ -213,7 +219,19 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
           className="rounded-lg border px-3 py-2 font-medium" style={index===i ? {color:"var(--org-accent)",borderColor:"var(--org-accent)"}:border}
           aria-pressed={index===i} onClick={()=>select(i)}>{level.label} · {level.elevation_mm} mm</button>)}
       </div>
-      <StudioPlan plan={floor} fr={fr} key={index} prefix="levels-"/>
+      <StudioPlan plan={floor} fr={fr} key={index} prefix="levels-" sheet={sheet}/>
+      {dossier && <div className="flex flex-wrap items-center gap-2">
+        <PrimaryBtn testId="levels-pdf-both" disabled={!approved || busy} onClick={()=>download("pdf",true)}>
+          <Download size={15} aria-hidden="true"/>{tr("PDF · Tous les niveaux","PDF · All floors")}
+        </PrimaryBtn>
+        <span className="text-xs" style={muted}>{tr("Présentation et technique","Presentation and technical")}
+          {" · "}{result.floors.length*2} {tr("planches A3","A3 sheets")}</span>
+      </div>}
+      <div className="flex flex-wrap items-center gap-2">
+        {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"levels-"+fmt} disabled={!approved || busy} onClick={()=>download(fmt)}>
+          <Download size={14}/>{fmt.toUpperCase()} · {fmt==="ifc" ? tr("tous les niveaux","all floors") : floor.level.label}
+        </GhostBtn>)}
+      </div>
       {stairs.run_mm>0 && <StairSection key={key||result.token} {...{fr,values}} floors={result.floors} change={next=>{change(next);note(false);}}/>}
       <StairLink {...{openStairs,fr,floor}} section={values}/>
       {result.scene && <BuildingView scene={result.scene} fr={fr} prefix="levels-"/>}
@@ -225,9 +243,6 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
           await api.post(path+"/levels/"+(key?"history/"+key+"/save":"save"),key?{section:values,confirmed:true}:{...confirmed,section:values});
           note(true);await saved();
         })}>{stored?tr("Étude enregistrée","Study saved"):tr("Enregistrer les niveaux et la coupe","Save storeys and section")}</PrimaryBtn>
-        {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"levels-"+fmt} disabled={!approved || busy} onClick={()=>download(fmt)}>
-          <Download size={14}/>{fmt.toUpperCase()} · {fmt==="ifc" ? tr("tous les niveaux","all floors") : floor.level.label}
-        </GhostBtn>)}
       </div>
       <p className="text-xs" style={muted}>{tr(
         "Enregistrez les niveaux avant de quitter. L’IFC est une maquette d’étude. Les escaliers, trémies, réseaux et structures nécessitent une étude technique.",

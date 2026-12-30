@@ -5,10 +5,12 @@ import { LangProvider } from "@/org/context/LangContext";
 import api from "@/org/lib/api";
 import DesignStudy from "./DesignStudy";
 import { levelExample, levelMatch } from "./LevelStudy";
+import { downloadLocal } from "./studyFiles";
 import { cadEdits } from "./CadStudy";
 
 jest.mock("@/org/context/AuthContext",()=>({useAuth:()=>({user:{role:"direction"}})}));
 jest.mock("@/org/lib/api",()=>({__esModule:true,default:{get:jest.fn(),post:jest.fn()}}));
+jest.mock("./studyFiles",()=>({...jest.requireActual("./studyFiles"),downloadLocal:jest.fn()}));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let host, root, client;
@@ -40,6 +42,7 @@ beforeEach(()=>{
 afterEach(async()=>{
   await act(async()=>root.unmount());
   client.clear();host.remove();localStorage.clear();
+  delete URL.createObjectURL;delete URL.revokeObjectURL;
 });
 const polygon = [[15,15],[3000,15],[3000,4015],[15,4015]];
 const summary = [0,1,2].map(index=>({
@@ -86,6 +89,8 @@ test("direct check and explicit approval are required before viewing and exporti
   await click("levels-preview");
   expect(api.post).toHaveBeenLastCalledWith(path+"/levels/preview",approved);
   expect(find("levels-architecture-svg")).toBeTruthy();
+  expect(find("levels-sheet-detail").textContent).toContain("classique");
+  expect(find("levels-pdf-both")).toBeNull();
   expect(find("levels-stair").textContent).toContain("900");
   await click("levels-floor-2");
   expect(find("levels-pdf").textContent).toContain("R+2");
@@ -248,4 +253,89 @@ test("manual multistorey plan opens stair study with the saved walking direction
   expect(find("levels-confirm").checked).toBe(true);
   expect(find("stair-slab").value).toBe("200");
   expect(api.post).toHaveBeenCalledTimes(2);
+});
+
+describe("displayed sheets and downloads",()=>{
+  const stacked = {...preview,kind:"levels",floors:preview.floors.map(f=>({...f,workspace:{comfort:[],sheets:{
+    presentation:'<svg xmlns="http://www.w3.org/2000/svg"><text>Colour '+f.level.label+'</text></svg>',
+    technique:'<svg xmlns="http://www.w3.org/2000/svg"><text>Dimensions '+f.level.label+'</text></svg>'
+  }}}))};
+  const approved={lang:"fr",text:levelExample(2,true),token:report.token,confirmed:true};
+  const file = new Blob(["mock"]);
+  const exportFile=async(id,url,request,name)=>{
+    api.post.mockResolvedValueOnce({data:file});
+    await click(id);
+    expect(api.post).toHaveBeenLastCalledWith(path+"/levels/"+url,request,{responseType:"blob"});
+    expect(downloadLocal).toHaveBeenLastCalledWith(file,name);
+  };
+  beforeEach(()=>{
+    let count=0;
+    URL.createObjectURL=jest.fn(()=>"blob:sheet-"+(++count));
+    URL.revokeObjectURL=jest.fn();
+  });
+  async function showStack(data=stacked) {
+    await mount();
+    await click("design-mode-levels");
+    await click("levels-example-2");
+    api.post.mockResolvedValueOnce({data:report});
+    await click("levels-review");
+    await click("levels-confirm");
+    api.post.mockResolvedValueOnce({data});
+    await click("levels-preview");
+  }
+  test("the visible floor and style drive all three 2D exports, IFC stays independent",async()=>{
+    await showStack();
+    expect(find("levels-sheet-presentation").getAttribute("aria-pressed")).toBe("true");
+    expect(find("levels-sheet-preview").querySelector("svg")).toBeNull();
+    expect(find("levels-sheet-preview").querySelector("img").alt).toBe("Présentation · RDC");
+    await exportFile("levels-pdf","export/pdf?sheet_style=presentation",{...approved,index:0},"SMK-NIVEAU-0-presentation.pdf");
+    await click("levels-sheet-zoom");
+    expect(find("levels-sheet-zoom").getAttribute("aria-pressed")).toBe("true");
+    await click("levels-sheet-technique");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:sheet-1");
+    expect(find("levels-sheet-zoom").getAttribute("aria-pressed")).toBe("false");
+    await click("levels-floor-2");
+    expect(find("levels-sheet-preview").querySelector("img").alt).toBe("Technique · R+2");
+    expect(api.post).toHaveBeenCalledTimes(3);
+    const payload = {...approved,index:2};
+    for (const fmt of ["pdf","dxf","png"]) {
+      await exportFile("levels-"+fmt,"export/"+fmt+"?sheet_style=technique",payload,"SMK-NIVEAU-2-technique."+fmt);
+    }
+    await exportFile("levels-ifc","export/ifc",payload,"SMK-NIVEAUX.ifc");
+    await exportFile("levels-pdf-both","export/pdf?sheet_style=both",payload,"SMK-NIVEAUX-both.pdf");
+    await click("levels-sheet-classic");
+    expect(find("levels-architecture-svg")).toBeTruthy();
+    expect(find("levels-sheet-preview")).toBeNull();
+    await exportFile("levels-pdf","export/pdf",payload,"SMK-NIVEAU-2.pdf");
+    await click("levels-confirm");
+    expect(find("levels-pdf-both")).toBeNull();
+  });
+
+  test("restored storeys require fresh approval and use only the history path",async()=>{
+    api.get.mockImplementation(async url=>({data:url.endsWith("/history") ?
+      {items:[{id:"item",layout:"levels",count:3,created:"2026-12-30",area:75}]} :
+      {plan:stacked,study:{text:levelExample(2,false)}}}));
+    await mount("en");
+    await tick();
+    await field("design-history","item");
+    await click("levels-floor-1");
+    expect(find("levels-sheet-preview").querySelector("img").alt).toBe("Presentation · R+1");
+    await click("levels-pdf-both");
+    await click("levels-pdf");
+    expect(api.post).not.toHaveBeenCalled();
+    await click("levels-reprint");
+    const payload={confirmed:true,lang:"en",index:1};
+    await exportFile("levels-pdf-both","history/item/export/pdf?sheet_style=both",payload,"SMK-NIVEAUX-both.pdf");
+    await click("levels-sheet-technique");
+    await exportFile("levels-dxf","history/item/export/dxf?sheet_style=technique",payload,"SMK-NIVEAU-1-technique.dxf");
+  });
+
+  test("a missing sheet disables the dossier and preserves the interactive classic floor",async()=>{
+    await showStack({...stacked,floors:[stacked.floors[0],preview.floors[1],stacked.floors[2]]});
+    expect(find("levels-pdf-both")).toBeNull();
+    await click("levels-floor-1");
+    expect(find("levels-architecture-svg")).toBeTruthy();
+    expect(find("levels-sheet-detail").textContent).toContain("classique");
+    await exportFile("levels-pdf","export/pdf",{...approved,index:1},"SMK-NIVEAU-1.pdf");
+  });
 });

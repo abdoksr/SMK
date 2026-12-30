@@ -78,6 +78,7 @@ beforeEach(()=>{
 afterEach(async()=>{
   await act(async()=>root.unmount());
   client.clear(); host.remove(); localStorage.clear();
+  delete URL.createObjectURL; delete URL.revokeObjectURL;
 });
 
 test("editing a new preview explicitly saves the parent once",async()=>{
@@ -346,4 +347,32 @@ test("a saved follow-up keeps its referent and authorisation is never reused on 
   await change("revision-instruction","Lock the room");
   expect(find("revision-release").checked).toBe(false);
   expect(find("revision-report")).toBeNull();
+});
+
+test("a revised sheet uses the approved revision and its own style, including on reopening",async()=>{
+  URL.createObjectURL=jest.fn(()=>"blob:example");
+  URL.revokeObjectURL=jest.fn();
+  const sheets={presentation:"<svg><text>Furniture</text></svg>",technique:"<svg><text>Dimensions</text></svg>"};
+  const plan={...revision,workspace:{sheets}};
+  await begin();
+  await proposalWithApproval();
+  await response("revision-preview",plan);
+  expect(find("revision-sheet-presentation").getAttribute("aria-pressed")).toBe("true");
+  await click("revision-sheet-technique");
+  await click("revision-compare");
+  expect(find("revision-pdf")).toBeNull();
+  await click("revision-compare");
+  expect(find("revision-sheet-technique").getAttribute("aria-pressed")).toBe("true");
+  api.post.mockRejectedValueOnce({response:{status:503}});
+  await click("revision-pdf");
+  expect(api.post).toHaveBeenLastCalledWith(path+"/revision/export/pdf?sheet_style=technique",accepted,{responseType:"blob"});
+  await response("revision-save",{id:"child"});
+  api.get.mockResolvedValueOnce({data:{study,plan}});
+  await click("revision-open-saved");
+  await click("saved-confirm");
+  expect(find("design-sheet-presentation").getAttribute("aria-pressed")).toBe("true");
+  api.post.mockRejectedValueOnce({response:{status:503}});
+  await click("saved-png");
+  expect(api.post).toHaveBeenLastCalledWith(path+"/history/child/export/png?sheet_style=presentation",
+    {lang:"fr",confirmed:true},{responseType:"blob"});
 });

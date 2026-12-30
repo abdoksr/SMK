@@ -4,6 +4,7 @@ import api from "@/org/lib/api";
 import { Issues, matchesPreview, validVariant } from "./ArchitectureStudy";
 import { PlanMetrics, CourtyardAreas } from "./PlanMetrics";
 import { RevisionAreas, Tradeoffs, minimaPolicy } from "./RevisionAreas";
+import { useSheetStyle } from "./SheetStyle";
 import StudioPlan, { formatArea } from "./StudioPlan";
 import { GhostBtn, PrimaryBtn } from "./kit";
 import DirectEdit, { CompareRevision } from "./DirectEdit";
@@ -148,6 +149,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
     {...request, token:report.token, variant:variant.id, confirmed:true,
       ...(needsTradeoffs ? {accept_tradeoffs:true} : {})} : null;
   const displayed = before || !preview ? source : preview;
+  const sheet = useSheetStyle(displayed,"revision",busy);
   const bedroom = source.cells.find(c=>c.role==="bedroom");
   const living = source.cells.find(c=>c.role==="living");
   const entry = source.cells.find(c=>c.role==="entry");
@@ -380,7 +382,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
           tr("Voir la modification","Show the revision") : tr("Revoir la source","Show the source")}</GhostBtn>}
       </div>
       {preview && !before && <CompareRevision source={source} plan={preview} fr={fr}/>}
-      <StudioPlan key={displayed===source ? "source":"result"} plan={displayed} fr={fr}/>
+      <StudioPlan key={displayed===source ? "source":"result"} plan={displayed} fr={fr} sheet={sheet}/>
       {accepted && preview && !before && <>
         <Issues items={preview.issues} fr={fr}/>
         <div className="flex min-w-0 flex-wrap gap-2">
@@ -390,7 +392,7 @@ export default function PlanRevision({ path, source, sourceId, lang, run, busy, 
             {tr("Enregistrer cette version","Save this version")}
           </PrimaryBtn>}
           {["pdf","dxf","png","ifc"].map(fmt=><GhostBtn key={fmt} testId={"revision-"+fmt}
-            onClick={()=>download(fmt,accepted)}><Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
+            onClick={()=>download(fmt,accepted,sheet.selected)}><Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </div>
         <p className="text-xs" style={muted}>{tr("IFC4 d’étude · hauteur d’étage supposée de 3 m.", "Conceptual IFC4 · assumed storey height of 3 m.")}</p>
         {child && <p role="status" data-testid="revision-saved">{tr("Version enregistrée. Ouvrez-la pour poursuivre les modifications.",

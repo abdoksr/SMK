@@ -26,6 +26,10 @@ from studio_ops import director
 
 router = APIRouter(prefix="/api/org/projects/{pid}/design")
 GROUPS = ("living", "service", "circulation", "private", "outdoor", "other")
+# The style belongs to an export. Keep it out of approved briefs, saved
+# studies and revision tokens, including requests from older clients.
+SheetStyle = Literal["classic", "presentation", "technique"]
+StackStyle = Literal[SheetStyle, "both"]
 
 
 class Input(BaseModel):
@@ -314,7 +318,7 @@ async def restore_study(pid: str, key: str, user=Depends(director)):
             plan.update(units="mm", source_id=sha256(data).hexdigest())
             for cell in plan["cells"]:
                 cell.update(original_area=cell["area"], original_name=cell["name"])
-    elif plan.get("kind") == "architecture":
+    elif plan.get("kind") in ("architecture", "studio"):
         item["plan"] = await run_in_threadpool(display_plan, plan, lang)
     return item
 
@@ -356,39 +360,57 @@ async def store_study(scope, study, plan):
 
 
 @router.post("/export/{fmt}")
-async def export(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Study, user=Depends(director)):
+async def export(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Study,
+                 user=Depends(director), sheet_style: SheetStyle = "classic"):
     project, scope = await access(pid, user)
     plan = await run_in_threadpool(diagram, body, commit=True, scope=scope)
-    return await render_plan(plan, project, fmt, body.lang)
+    return await render_plan(plan, project, fmt, body.lang, sheet_style)
 
 
-async def render_plan(plan, project, fmt, lang):
+def _attachment(data, filename, fmt):
+    return Response(data, media_type={"pdf": "application/pdf", "dxf": "application/dxf", "png": "image/png"}[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"',
+                             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+async def _checked_file(renderer, model, lang, *args):
+    try:
+        return await run_in_threadpool(renderer, model, lang, *args)
+    except ValueError as exc:
+        if getattr(exc, "tickets", None):
+            raise HTTPException(422, detail=dict(message=exc.issues[0]["message"], tickets=exc.tickets)) from exc
+        raise HTTPException(422, "Échec du contrôle du fichier. Export bloqué." if lang == "fr" else
+                            "File validation failed. Export blocked.") from exc
+
+
+async def render_plan(plan, project, fmt, lang, sheet_style="classic"):
+    kind = plan.get("kind")
     if fmt == "ifc":
-        if plan.get("kind") != "architecture":
+        if sheet_style != "classic":
+            raise HTTPException(422, "Le choix de planche ne s’applique pas à l’IFC." if lang == "fr" else
+                                "Sheet styles do not apply to IFC.")
+        if kind != "architecture":
             raise HTTPException(422, "Esquisse requise." if lang == "fr" else "Architectural sketch required.")
         return await spatial_export([plan], lang)
-    renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
-    filename = "SMK-STUDIO-2D" if plan.get("kind") == "studio" else "SMK-ETUDE-2D"
-    if plan.get("kind") == "architecture":
+    filename = {"architecture": "SMK-ESQUISSE-2D", "studio": "SMK-STUDIO-2D"}.get(kind, "SMK-ETUDE-2D")
+    if plan.get("level"):
+        filename += "-N" + str(plan["level"]["index"])
+    if sheet_style != "classic":
+        if kind not in ("architecture", "studio"):
+            raise HTTPException(422, "Planche indisponible." if lang == "fr" else "Sheet unavailable.")
+        import plan_sheets
+        data = await _checked_file(plan_sheets.export, plan, lang, sheet_style, fmt)
+        filename += "-" + sheet_style
+    elif kind == "architecture":
         import architecture_files
         renderer = {"png": architecture_files.png, "dxf": architecture_files.dxf, "pdf": architecture_files.pdf}[fmt]
-        try:
-            data = await run_in_threadpool(renderer, plan, lang)
-        except ValueError as exc:
-            if getattr(exc, "tickets", None):
-                raise HTTPException(422, detail=dict(message=exc.issues[0]["message"], tickets=exc.tickets)) from exc
-            raise HTTPException(422, "Échec du contrôle du fichier. Export bloqué." if lang == "fr" else
-                                "File validation failed. Export blocked.") from exc
-        filename = "SMK-ESQUISSE-2D"
-        if plan.get("level"):
-            filename += "-N" + str(plan["level"]["index"])
+        data = await _checked_file(renderer, plan, lang)
     elif fmt == "png":
         raise HTTPException(422, "PNG disponible en V2.8." if lang == "fr" else "PNG requires 2.8.")
     else:
+        renderer = concept_files.pdf if fmt == "pdf" else concept_files.dxf
         data = await run_in_threadpool(renderer, plan, project["name"], lang)
-    return Response(data, media_type={"pdf": "application/pdf", "dxf": "application/dxf", "png": "image/png"}[fmt],
-                    headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"',
-                             "Cache-Control": "private, no-store"})
+    return _attachment(data, filename, fmt)
 
 
 class Revision(Input):
@@ -497,14 +519,16 @@ async def save_revision(pid: str, body: RevisionChoice, user=Depends(director)):
 
 
 @router.post("/revision/export/{fmt}")
-async def export_revision(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: RevisionChoice, user=Depends(director)):
+async def export_revision(pid: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: RevisionChoice,
+                          user=Depends(director), sheet_style: SheetStyle = "classic"):
     project, _, study, source = await original(pid, body.source_id, user, body.lang)
     plan = await run_in_threadpool(chosen_revision, study, source, body)
-    return await render_plan(plan, project, fmt, body.lang)
+    return await render_plan(plan, project, fmt, body.lang, sheet_style)
 
 
 @router.post("/history/{key}/export/{fmt}")
-async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Reprint, user=Depends(director)):
+async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png", "ifc"], body: Reprint,
+                  user=Depends(director), sheet_style: SheetStyle = "classic"):
     project, _, study, plan = await original(pid, key, user, body.lang)
     if not body.confirmed:
         raise HTTPException(422, "Confirmez cet export." if body.lang == "fr" else "Confirm this export.")
@@ -513,7 +537,7 @@ async def reprint(pid: str, key: str, fmt: Literal["pdf", "dxf", "png", "ifc"], 
     except ValueError as exc:
         raise HTTPException(409, "Le contrôle de cette version a échoué." if body.lang == "fr" else
                             "This version failed validation.") from exc
-    return await render_plan(plan, project, fmt, body.lang)
+    return await render_plan(plan, project, fmt, body.lang, sheet_style)
 
 
 async def spatial_export(floors, lang):
@@ -561,13 +585,25 @@ async def preview_stack(pid: str, body: StackChoice, user=Depends(director)):
 
 
 @router.post("/levels/export/{fmt}")
-async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc"], body: StackExport, user=Depends(director)):
+async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc"], body: StackExport,
+                       user=Depends(director), sheet_style: StackStyle = "classic"):
     floors = (await stack(pid, user, body))["floors"]
+    return await render_stack(floors, body, fmt, sheet_style)
+
+
+async def render_stack(floors, body, fmt, sheet_style):
     if body.index >= len(floors):
         raise HTTPException(422, "Niveau inconnu." if body.lang == "fr" else "Unknown storey.")
-    if fmt == "ifc":
+    if sheet_style == "both":
+        if fmt != "pdf":
+            raise HTTPException(422, "Le dossier complet requiert le PDF." if body.lang == "fr" else
+                                "The complete set requires PDF.")
+        import plan_sheets
+        data = await _checked_file(plan_sheets.dossier, floors, body.lang)
+        return _attachment(data, "SMK-NIVEAUX-presentation-technique", fmt)
+    if fmt == "ifc" and sheet_style == "classic":
         return await spatial_export(floors, body.lang)
-    return await render_plan(floors[body.index], {}, fmt, body.lang)
+    return await render_plan(floors[body.index], {}, fmt, body.lang, sheet_style)
 
 
 class CadChange(Input):
@@ -648,8 +684,18 @@ async def save_drawing(pid: str, request: Request, user=Depends(director)):
     return await _cad(pid, request, user, export=True, snapshot=True)
 
 
+def _with_sheets(plan, lang, **workspace):
+    import plan_sheets
+    sheets = plan_sheets.previews(plan, lang)
+    if sheets:
+        workspace["sheets"] = sheets
+    return dict(plan, workspace=workspace) if workspace else plan
+
+
 def display_plan(plan, lang):
     """Transient analysis only. Never change the digest of a stored drawing."""
+    if plan.get("kind") == "studio":
+        return _with_sheets(plan, lang)
     if plan.get("kind") != "architecture":
         return plan
     from comfort import review
@@ -658,7 +704,7 @@ def display_plan(plan, lang):
         building = scene([plan], lang)
     except ValueError:
         building = None
-    return dict(plan, workspace=dict(comfort=review(plan, lang), scene=building))
+    return _with_sheets(plan, lang, comfort=review(plan, lang), scene=building)
 
 
 def display_stack(result, lang):
@@ -669,7 +715,7 @@ def display_stack(result, lang):
         building = scene(floors, lang)
     except ValueError:
         building = None
-    return dict(result, scene=building, floors=[dict(f, workspace=dict(comfort=review(f, lang))) for f in floors])
+    return dict(result, scene=building, floors=[_with_sheets(f, lang, comfort=review(f, lang)) for f in floors])
 
 
 SectionInput = dict[Literal["slab","target","ceiling","flight","landing"],
@@ -720,7 +766,7 @@ class SavedFloor(Reprint):
 
 @router.post("/levels/history/{key}/export/{fmt}")
 async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "ifc"],
-                        body: SavedFloor, user=Depends(director)):
+                        body: SavedFloor, user=Depends(director), sheet_style: StackStyle = "classic"):
     _, scope = await access(pid, user)
     item = await org.db.design_studies.find_one({**scope, "id": key, "layout": "levels"},
                                                {"_id": 0, "study": 1, "plan": 1})
@@ -735,6 +781,4 @@ async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "i
         await run_in_threadpool(level_review.validate_stack, floors)
     except ValueError as exc:
         raise HTTPException(409, "Niveaux incompatibles / Incompatible levels") from exc
-    if fmt == "ifc":
-        return await spatial_export(floors, body.lang)
-    return await render_plan(floors[body.index], {}, fmt, body.lang)
+    return await render_stack(floors, body, fmt, sheet_style)

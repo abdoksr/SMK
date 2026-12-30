@@ -19,7 +19,7 @@ from sheet_annotations import _fit
 
 INK, SOFT, WINE = "#272320", "#6B635C", "#861831"
 IVORY, RULE, WHITE = "#FAF7F2", "#D8CCBC", "#FFFFFF"
-WALL, PART = "#292624", "#6A625C"
+WALL, PART = "#253438", "#596362"
 OLIVE = "#486041"
 STYLES = ("presentation", "technique")
 
@@ -120,6 +120,9 @@ class Drawing:
         self.plan=plan
         self.lang=lang
         self.fr=lang=="fr"
+        # Court, roof and height studies retain their specialised notes.
+        self.regular = not any(plan.get(k) for k in ("parcel","court_mm","height_check","household","outdoor")) and not (
+            plan.get("level") or {}).get("section")
         self.style=style
         self.colour=style=="presentation"
         self.paths=[]
@@ -387,6 +390,65 @@ def _stairs(d):
         _arrow_note(d,s,x,s["box"][1]+.45*s["run_mm"])
 
 
+def _table_details(d):
+    """Small plan symbols confined to already drawn desk and table surfaces."""
+    from studio_symbols import _Symbol, _back
+    rooms = {c["number"]: poly for c,poly in d.rooms}
+    for obj in d.plan["objects"]:
+        kind = obj["kind"]
+        if kind not in ("desk","dining_table"):
+            continue
+        shape = Polygon(obj["polygon"])
+        if not shape.equals(shape.envelope):
+            continue
+        back = _back(kind, shape, rooms[obj["cell"]], ())
+        pen = _Symbol(shape.bounds, back, "MOBILIER-DETAIL", d.path, d.text)
+        w,h = pen.w,pen.d
+        if kind=="desk" and w>=920 and h>=500:
+            x,y=w/2,h/2
+            pen.box(x-210,y-110,x+210,y+80,10,"#E6EAE7")
+            pen.box(x-194,y-95,x+194,y+65,6,"#D3DEDB")
+            pen.box(x-145,y+110,x+145,y+188,7)
+            pen.oval(w-130,y,63,fill="#D5D7CA")
+        elif kind=="dining_table" and w>=1100 and h>=670:
+            for chair in d.plan["objects"]:
+                if chair["kind"]!="dining_chair" or chair["cell"]!=obj["cell"]:
+                    continue
+                x,y = pen.local(*Polygon(chair["polygon"]).centroid.coords[0])
+                if 140<x<w-140 and (y<0 or y>h):
+                    for radius in (112,86):
+                        pen.oval(x,180 if y<0 else h-180,radius,color="#9F907E")
+            pen.oval(w/2,h/2,78,fill="#B1BDA7")
+
+
+def _number_return_stair(d):
+    """Use the actual nosings, including mirrored U-shaped stairs and top landings."""
+    stair=(d.plan.get("level") or {}).get("stairs")
+    if not stair or stair.get("kind")=="l" or d.scale>75:
+        return
+    g=d.plan["geometry"]
+    rows=g["stair_treads"]
+    if len(rows)!=stair["risers"] or not rows or any(a[1]!=b[1] for a,b in rows):
+        return
+    route=g["stair_route"][0]
+    if len(route)!=4:
+        return
+    start,corner,_,end=route if stair["up"] else route[::-1]
+    sign=1 if start[1]<corner[1] else -1
+    def key(tread):
+        x=sum(pt[0] for pt in tread)/2
+        returning=abs(x-start[0])>abs(x-end[0])
+        return returning, tread[0][1]*sign*(-1 if returning else 1)
+    for i,(a,b) in enumerate(sorted(rows,key=key)):
+        mid=(a[0]+b[0])/2
+        # Place numbers opposite the route direction annotation.
+        x=mid+(-.34 if mid<(stair["box"][0]+stair["box"][2])/2 or not stair["up"] else .34)*stair["flight_width_mm"]
+        d.text((x,a[1]+sign*stair["going_mm"]*.45),str(i+1),6 if d.scale==50 else 5,SOFT)
+    x,y,r,t=stair["box"]
+    label=d.tr("TRÉMIE","OPENING") if stair["opening"] else d.tr("ESCALIER","STAIR")
+    d.text(((x+r)/2,(t if sign==1 else y)-sign*stair["landing_mm"]*.26),label,7.5,INK,True)
+
+
 def _arrow_note(d,s,x,y):
     label=d.tr("MONTÉE","UP") if s["up"] else d.tr("DESCENTE","DOWN")
     # Vertical labels are kept apart from the route, its arrow and the riser numbers.
@@ -396,7 +458,7 @@ def _arrow_note(d,s,x,y):
     poly=next(poly for c,poly in d.rooms if c["role"]=="stairs")
     if poly.covers(Polygon(mark)):
         d.path(mark,"ETIQUETTES",None,.1,WHITE)
-        d.vertical.append(((x,y),label,6.7*k/d.scale,WINE,True))
+        d.vertical.append(((x,y),label,6.7*k/d.scale,"#4D6972" if d.regular else WINE,True))
 
 
 def _labels(d):
@@ -411,11 +473,15 @@ def _labels(d):
         short={"storage":d.tr("RANGT","STORE"),"kitchen":d.tr("CUISINE","KITCHEN"),
                "wc":d.tr("SDE + WC","BATH + WC") if "+" in title else title,
                "corridor":d.tr("PALIER","LANDING") if d.plan.get("level") else title}
+        if c["role"]=="bath" and ("WC" in title or "TOILET" in title):
+            short["bath"]=d.tr("SDB + WC" if "BAIN" in title else "SDE + WC","BATH + WC")
         target=tuple(poly.centroid.coords[0])
         if c["role"]=="corridor":
             target=c.get("label",target)
         space=poly.difference(forbidden)
         locate=_fit(space,target,d.scale)
+        if d.regular and c["role"]=="bath":
+            title=short.get("bath",title)
         options=[(title,8.7),(title,7.8),(short.get(c["role"],title),7.6),
                  (short.get(c["role"],title),6.6),(short.get(c["role"],title),5.6)]
         for name,size in options:
@@ -482,7 +548,15 @@ def _framing(d):
                 high=(not v) if i<2 else ref>extent/2
                 margin=(16 if i<2 else 12 if not v and not high else 8)*k
                 d.dims[i]=(v,a,b,extent+margin if high else -margin,ref)
-        if r-x<=226 and t-y<=260:
+        if d.regular:
+            # Reserve the full outline of both views at a common print scale.
+            x,y = min(x,-16),min(y,-9)
+            t = max(t, d.h/k+16)
+            if r-x<=260 and t-y<=235:
+                d.ox=142-(x+r)/2
+                d.oy=147-(y+t)/2
+                return
+        elif r-x<=226 and t-y<=260:
             d.ox=126-(x+r)/2
             d.oy=153-(y+t)/2
             return
@@ -500,6 +574,9 @@ def scene(plan,lang="fr",style="presentation"):
     import studio_symbols
     d=Drawing(guide_files._model(plan,lang),lang,style)
     _framing(d)
+    if d.regular:
+        from studio_accessories import meal_area
+        d.plan = meal_area(d.plan)
     _floors(d)
     if d.colour:
         _rugs(d)
@@ -512,7 +589,11 @@ def scene(plan,lang="fr",style="presentation"):
         d.path(points,layer,color,weight,fill,dashed)
     d.plan = studio_symbols.enrich(d.plan)
     studio_symbols.draw(d.plan,draw_symbol,d.text)
+    if d.colour and d.regular:
+        _table_details(d)
     _stairs(d)
+    if d.regular:
+        _number_return_stair(d)
     _labels(d)
     return d
 
@@ -534,8 +615,14 @@ def _dimensions(d,out):
     data=[]
     # Witness lines begin just outside the building edge in the printed view.
     # The DXF keeps the exact original endpoints of every associative span.
+    printed = set()
     for i in sorted(d.visible_dims):
         v,a,b,axis,_=d.dims[i]
+        # The same ordinate may measure three aligned rooms. Print it once.
+        # Native CAD keeps each original dimension and each witness point.
+        if d.regular and (v,a,b) in printed:
+            continue
+        printed.add((v,a,b))
         side=1 if axis>0 else -1
         span=(d.w if v else d.h) if side>0 else 0
         def pt(x,y):
@@ -705,13 +792,17 @@ def _render(d,out):
     direction=d.plan["_guide"].get("street")
     if direction:
         out.label(126,10,direction,8.2,BOLD,SOFT,"center",False)
-    _panel(d,out)
+    if d.regular:
+        from studio_cartouche import panel
+        panel(d,out)
+    else:
+        _panel(d,out)
 
 
 def pdf(plan,lang,style,*,drawing=None):
     data=BytesIO()
     out=_Vector(data)
-    out.page.setTitle("SMK / "+str(plan.get("label",""))+" / "+style)
+    out.page.setTitle("SMK / "+cad.title(plan,lang)+" / "+style)
     _render(drawing or scene(plan,lang,style),out)
     out.page.showPage()
     out.page.save()
@@ -719,6 +810,6 @@ def pdf(plan,lang,style,*,drawing=None):
 
 
 def svg(plan,lang,style):
-    out=guide_files._Svg("SMK / "+str(plan.get("label",""))+" / "+style)
+    out=guide_files._Svg("SMK / "+cad.title(plan,lang)+" / "+style)
     _render(scene(plan,lang,style),out)
     return ET.tostring(out.root,encoding="unicode")

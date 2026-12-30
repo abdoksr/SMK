@@ -115,7 +115,7 @@ def _fit(iw, ih, t, door, main, wants, detailed=False, alternative=False):
     return best[1] if best else None
 
 
-def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
+def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False, sheet_metadata=False):
     """Single source of geometry for the SVG, PDF, measured areas and DXF."""
     def bad(fr, en):
         raise ValueError(fr if lang == "fr" else en)
@@ -249,7 +249,7 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
                               limits=limits, fixtures=fixtures, sanitary=sanitary),
                 dimensions=dimensions, north=(P-425, N-125), stamp=((K+P)//2, (E+Y)//2))
     if detailed:
-        from plan_geometry import opening, add_limits
+        from plan_geometry import add_limits
         # Keep legacy exports byte-compatible by adding the audit model only
         # to new studies. A second opening gives the sleeping area its own bay.
         lft, rgt = bed+100, bed+1300
@@ -261,11 +261,13 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
         for x in (lft+30, rgt-30, (lft+rgt)//2):
             windows.append([(x, a//4), (x, a-a//4)])
         dimensions.append((0, lft, rgt, a+85, a))
+    if detailed or sheet_metadata:
+        from plan_geometry import opening
         plan["openings"] = [
             opening("door", 1, 0, [hinge-50, N, end+50, H], main, [(hinge, N)]+doors[3]),
             opening("door", 1, 4, [P, lower-50, X, upper+50], door, sliding=True),
             opening("window", 2, 0, [s0, 0, s1, a]),
-            opening("window", 2, 0, [lft, 0, rgt, a]),
+            *([opening("window", 2, 0, [lft, 0, rgt, a])] if detailed else []),
             opening("window", 3, 0, [k0, N, k0+1100, H]),
             opening("window", 4, 0, [b0, N, b0+600, H]),
         ]
@@ -274,6 +276,7 @@ def generate(rooms, envelope, lang="fr", *, detailed=False, alternative=False):
             (2, "table", fixtures[9]), (3, "counter", fixtures[10]), (3, "counter", fixtures[11]),
             (4, "shower", sanitary[0]), (4, "basin", sanitary[3]),
             (4, "toilet", rect(R-605, N-795, R, N-235)))]
+    if detailed:
         from comfort import furnish_entrance
         furnish_entrance(plan, 1, studio=True)
         add_limits(plan)

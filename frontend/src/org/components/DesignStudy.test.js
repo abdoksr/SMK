@@ -69,6 +69,7 @@ afterEach(async () => {
   host.remove();
   client.clear();
   localStorage.clear();
+  delete URL.createObjectURL; delete URL.revokeObjectURL;
 });
 
 test("studio mode uses the extracted width, draws server geometry and requires consent before saving and exporting", async () => {
@@ -172,4 +173,26 @@ test("history strips old consent and can still display pre-studio diagrams",asyn
   expect(find("design-width").value).toBe("7");
   expect(find("studio-accept")).toBeNull();
   expect(find("design-plan").textContent).toContain("Étude de surfaces");
+});
+
+test("a studio keeps area consent across style changes and only exposes PNG for detailed sheets",async()=>{
+  URL.createObjectURL=jest.fn(()=>"blob:studio");
+  URL.revokeObjectURL=jest.fn();
+  await analyse();
+  const sheets={presentation:"<svg><text>Studio</text></svg>",technique:"<svg><text>Cotes</text></svg>"};
+  api.post.mockResolvedValueOnce({data:{...plan,workspace:{sheets}}});
+  await click("design-draw");
+  expect(find("design-sheet-preview").querySelector("img").alt).toBe("Présentation");
+  await click("design-png");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  await click("studio-accept");
+  await click("design-sheet-technique");
+  api.post.mockRejectedValueOnce({response:{status:503}});
+  await click("design-png");
+  expect(api.post).toHaveBeenLastCalledWith(base+"/export/png?sheet_style=technique",
+    {...form,accepted_area:29.95},{responseType:"blob"});
+  await click("design-sheet-classic");
+  expect(find("design-png")).toBeNull();
+  expect(find("studio-svg")).toBeTruthy();
+  expect(find("studio-accept").checked).toBe(true);
 });

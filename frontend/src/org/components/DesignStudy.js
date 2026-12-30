@@ -9,6 +9,7 @@ import LevelStudy from "./LevelStudy";
 import StairStudy from "./StairStudy";
 import CadStudy from "./CadStudy";
 import { downloadLocal } from "./studyFiles";
+import { sheetFile, useSheetStyle } from "./SheetStyle";
 import PlanRevision from "./PlanRevision";
 import PlanCoordination from "./PlanCoordination";
 import { Tradeoffs } from "./RevisionAreas";
@@ -100,6 +101,7 @@ export default function DesignStudy({ id, tasks = [] }) {
   const [accepted, accept] = useState(false);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
+  const sheet = useSheetStyle(plan,"design",busy);
   const [notice, notify] = useState("");
   const [dirty, mark] = useState(false);
   const gate = useRef(false);
@@ -317,13 +319,14 @@ export default function DesignStudy({ id, tasks = [] }) {
     if (dirty && !confirmReplace()) return;
     mark(false); edit(false); display(null); fail(""); notify("");
   }
-  function download(fmt, changed) {
+  function download(fmt, changed, style=sheet.selected) {
     if (needsConsent && !savedExport && !changed) return;
     const prefix = changed ? "/revision" : savedExport ? "/history/"+saved.id : "";
     const request = changed || (savedExport ? {lang, confirmed:true} : approvedPayload);
+    const {endpoint,extension} = sheetFile(fmt,style);
     run(async () => {
-      const {data} = await api.post(path + prefix + "/export/" + fmt, request, { responseType: "blob" });
-      downloadLocal(data,(architecture ? "SMK-ESQUISSE-2D." : studioPlan ? "SMK-STUDIO-2D." : "SMK-ETUDE-2D.") + fmt);
+      const {data} = await api.post(path + prefix + "/export/" + endpoint, request, { responseType: "blob" });
+      downloadLocal(data,(architecture ? "SMK-ESQUISSE-2D" : studioPlan ? "SMK-STUDIO-2D" : "SMK-ETUDE-2D") + extension);
     });
   }
   return <div className="space-y-4 text-sm" style={{ color: "var(--ink)" }}>
@@ -521,7 +524,7 @@ export default function DesignStudy({ id, tasks = [] }) {
       {plan && !guided && <>
         {architecture && !current && !editing && !revision && <PlanCoordination data={plan.coordination} fr={fr}/>}
         {plan.via_living && !current && <LivingException fr={fr}/>}
-        {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr}/> : <ZoneDiagram plan={plan} fr={fr}/>}
+        {studioPlan || architecture ? <StudioPlan plan={plan} fr={fr} sheet={sheet}/> : <ZoneDiagram plan={plan} fr={fr}/>}
         {architecture && <Issues items={plan.issues?.filter(i => !current?.report.issues?.some(r => r.id===i.id))} fr={fr}/>}
         {adjusted && <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-1" data-testid="studio-accept" checked={accepted}
@@ -543,7 +546,7 @@ export default function DesignStudy({ id, tasks = [] }) {
           {!revision && <PrimaryBtn testId="design-save" disabled={busy || needsConsent} onClick={()=>saveStudy()}>
             {tr("Enregistrer l’étude", "Save study")}
           </PrimaryBtn>}
-          {(architecture ? ["pdf","dxf","png","ifc"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt}
+          {(architecture ? ["pdf","dxf","png","ifc"] : studioPlan && sheet.selected!=="classic" ? ["pdf","dxf","png"] : ["pdf","dxf"]).map(fmt => <GhostBtn key={fmt}
             testId={(revision || savedExport ? "saved-":"design-")+fmt} onClick={() => download(fmt)}>
             <Download size={14}/>{fmt.toUpperCase()}</GhostBtn>)}
         </fieldset>

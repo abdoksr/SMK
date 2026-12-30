@@ -1,5 +1,6 @@
 import { useState } from "react";
 import BuildingView from "./BuildingView";
+import { StudySheet } from "./SheetStyle";
 import { families } from "./ZoneDiagram";
 
 const border = { borderColor: "var(--org-border)" };
@@ -92,7 +93,8 @@ export function StudioDrawing({ plan, fr, active, measured, prefix, overlay }) {
   </svg>;
 }
 
-export default function StudioPlan({ plan, fr, prefix="" }) {
+export default function StudioPlan({ plan, fr, prefix="", sheet }) {
+  const classic = !sheet || sheet.selected==="classic";
   const [active, focus] = useState(null);
   const [measured, measure] = useState(false);
   const architecture = plan.kind === "architecture";
@@ -111,7 +113,8 @@ export default function StudioPlan({ plan, fr, prefix="" }) {
       {tr("Enveloppe en ","Footprint shape ")}{plan.footprint.shape} · {tr("Retrait","Notch")}{" "}
       {format(plan.footprint.notch_width_mm,fr)} × {format(plan.footprint.notch_depth_mm,fr)} mm
     </p>}
-    <div className="grid min-w-0 items-center gap-4 lg:grid-cols-[1.4fr_1fr]">
+    {sheet && <StudySheet {...{plan,sheet,tr}}/>}
+    {classic && <div className="grid min-w-0 items-center gap-4 lg:grid-cols-[1.4fr_1fr]">
       <div className="min-w-0 space-y-2">
         {architecture && plan.dimensions?.length > 2 && <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" data-testid={prefix+"architecture-dimensions"} checked={measured}
@@ -146,10 +149,10 @@ export default function StudioPlan({ plan, fr, prefix="" }) {
           <td className="pt-2">{formatArea(plan.area,fr)}</td>
         </tr></tfoot>
       </table>
-    </div>
-    {plan.workspace && <>
+    </div>}
+    {Array.isArray(plan.workspace?.comfort) && <>
       <details data-testid={prefix+"comfort"} className="rounded-lg border p-3 text-sm" style={border}>
-        <summary className="cursor-pointer font-semibold">{tr("Contrôle d’usage","Use review")} · {plan.workspace.comfort.length} {tr("points à examiner","items to review")}</summary>
+        <summary className="cursor-pointer font-semibold">{tr("Contrôle d’usage","Use review")} · {plan.workspace.comfort.length} {plan.workspace.comfort.length===1 ? tr("point à examiner","item to review") : tr("points à examiner","items to review")}</summary>
         <p className="mt-2 text-xs" style={muted}>{tr(
           "Hypothèse de travail de 80 × 80 cm devant les équipements. Éclairage, ventilation et intimité à vérifier sur site. Hors contrôle réglementaire.",
           "Assumed working clearance of 80 × 80 cm at fixtures. Review daylight, ventilation and privacy on site. No code certification.")}</p>
@@ -161,13 +164,15 @@ export default function StudioPlan({ plan, fr, prefix="" }) {
       {plan.workspace.scene && <BuildingView scene={plan.workspace.scene} fr={fr} prefix={prefix}/>}
       {!plan.level && !plan.workspace.scene && <p role="alert">{tr("Maquette 3D indisponible. Vérifier les ouvertures.","3D model unavailable. Check openings.")}</p>}
     </>}
-    {plan.cells.some(c=>c.automatic) && <p className="text-xs" style={muted}>
+    {classic && plan.cells.some(c=>c.automatic) && <p className="text-xs" style={muted}>
       {tr("— · surface calculée automatiquement ou total avec des surfaces calculées.",
         "— · automatically sized or total includes automatically sized spaces.")}
     </p>}
     {architecture ? <p className="text-xs" style={muted}>
-      {tr("Nord en haut. Les pointillés délimitent les usages sans cloison. Sélectionnez une pièce du tableau pour la repérer. Esquisse à vérifier par Khaoula, hors exécution.",
-        "North up. Dashed lines mark open areas. Select a room in the table to locate it. Subject to review by Khaoula. Not for construction.")}
+      {classic ? tr("Nord en haut. Les pointillés délimitent les usages sans cloison. Sélectionnez une pièce du tableau pour la repérer. Esquisse à vérifier par Khaoula, hors exécution.",
+        "North up. Dashed lines mark open areas. Select a room in the table to locate it. Subject to review by Khaoula. Not for construction.") :
+        tr("La vue Classique permet de repérer chaque pièce. Esquisse à vérifier par Khaoula, hors exécution.",
+          "Use Classic to locate individual rooms. Subject to review by Khaoula. Not for construction.")}
     </p> : <>
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       <li>{tr("Entrée nord","North entry")} · {format(plan.entrance,fr)} mm</li>
