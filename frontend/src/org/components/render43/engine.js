@@ -13,7 +13,7 @@ export const initialStyle={facade:"sand",trim:"bronze",wood:"cedar",textile:"oli
 
 export function viewpoints(model){
   return [
-    {id:"entry",fr:"Entrée · trois quarts",en:"Entrance · angle"},
+    {id:"entry",fr:"Entrée",en:"Entrance"},
     {id:"street",fr:"Depuis la rue",en:"Street view"},
     {id:"back",fr:"Façade arrière",en:"Rear elevation"},
     {id:"sky",fr:"Vue aérienne",en:"Aerial view"},
@@ -122,5 +122,10 @@ export function createStudio(canvas,model){
     contact?.dispose();
     renderer.dispose();
   }
-  return {draw,views,destroy};
+  async function exportScene(){
+    const {glb}=await import(/* webpackChunkName: "smk-scene-glb" */ "./exportScene");
+    if(done)throw Error("closed");
+    return glb(scene,camera);
+  }
+  return {draw,views,destroy,exportScene};
 }

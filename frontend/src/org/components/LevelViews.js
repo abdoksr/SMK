@@ -5,6 +5,7 @@ import { Box, Download, Move, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { downloadLocal } from "./studyFiles";
 import { displayBoxes, volumeModel } from "./levelVolume";
 import { paintModel } from "./levelViewport";
+import RenderAtelier from "./RenderAtelier";
 import LevelElevation from "./LevelElevation";
 
 const border={borderColor:"var(--org-border)"};
@@ -274,10 +275,12 @@ export default function LevelViews({floors,scene,fr,canExport=false}) {
   const [open,toggle]=useState(false);
   const model=useMemo(()=>volumeModel(floors,scene),[floors,scene]);
   if(!model)return null;
-  return <details onToggle={e=>toggle(e.currentTarget.open)} className="min-w-0 rounded-lg border p-3" style={border}>
+  return <><details onToggle={e=>toggle(e.currentTarget.open)} className="min-w-0 rounded-lg border p-3" style={border}>
     <summary className="cursor-pointer font-semibold" data-testid="levels-views">
       {fr?"Façades, coupes et volume 3D":"Elevations, sections and 3D volume"}
     </summary>
     {open&&<Studio key={floors.map(f=>f.id).join("-")} {...{model,fr,canExport}}/>}
-  </details>;
+  </details>
+    <RenderAtelier key={floors.map(f=>f.id).join("-")} {...{model,fr,canExport}}/>
+  </>;
 }
