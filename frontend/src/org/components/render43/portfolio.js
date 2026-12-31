@@ -7,12 +7,12 @@ export function portfolio(shots,title,fr) {
   if(!Array.isArray(shots)||!shots.length||shots.length>6)throw Error("count");
   const tr=(a,b)=>fr?a:b;
   const name=escape(title.trim().slice(0,72)||tr("Étude résidentielle","Residential concept"));
-  const print=shots.map(({url,label,style},i)=>{
+  const print=shots.map(({url,label,style,external},i)=>{
     if(!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(url))throw Error("image");
     const id=i+1;
     return '<section id="v'+id+'"><header><b>SMK</b><span>STUDIO MADAJI KHAOULA</span><em>'+
       name+'</em></header><main><img alt="'+escape(label)+'" src="'+url+'"></main><footer><div><h1>'+
-      escape(label)+'</h1><p>'+escape(describe(style,fr))+'</p><small>'+
+      escape(label)+'</h1><p>'+escape(external?tr("Image importée · Association manuelle","Imported image · Manually linked"):describe(style,fr))+'</p><small>'+
       tr("Vue d’intention · Site illustratif · Hors exécution","Concept image · Illustrative setting · Not for construction")+
       '</small></div><nav><a href="#v'+(i||shots.length)+'" aria-label="'+tr("Précédente","Previous")+
       '">‹</a> 0'+id+' / 0'+shots.length+' <a href="#v'+(id%shots.length+1)+'" aria-label="'+tr("Suivante","Next")+'">›</a></nav></footer></section>';

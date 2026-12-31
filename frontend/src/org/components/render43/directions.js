@@ -5,7 +5,7 @@ export const palette={
   floor:[["marble","Marbre","Marble"],["oak","Parquet","Oak"],["zellige","Zellige","Zellige"]],
   trim:[["bronze","Bronze","Bronze"],["black","Noir mat","Matte black"]],
   wood:[["cedar","Cèdre","Cedar"],["walnut","Noyer","Walnut"]],
-  textile:[["olive","Olive","Olive"],["linen","Lin","Linen"],["rust","Rouille","Rust"]],
+  textile:[["olive","Olive","Olive"],["linen","Lin","Linen"],["rust","Rouille","Rust"],["ivoire","Ivoire et bordeaux","Ivory and burgundy"]],
   time:[["dawn","Matin","Morning"],["noon","Midi","Noon"],["honey","Heure dorée","Golden hour"],
     ["dusk","Crépuscule","Twilight"],["night","Nuit","Night"]],
   garden:[["riad","Riad","Riad"],["dry","Sec","Dry"],["none","Aucun","None"]]
@@ -14,7 +14,7 @@ const rules={
   facade:[/\b(sable|sand|beige)\b/,/\b(ivoire|ivory|blanche?|white|creme)\b/,/\b(terre cuite|terra ?cotta|argile|clay|ocre)\b/],
   floor:[/\b(marbre|marble)\b/,/\b(parquet|chene|oak)\b/,/\bzellige\b/],
   wood:[/\b(cedre|cedar)\b/,/\b(noyer|walnut)\b/],
-  textile:[/\bolive\b/,/\b(lin|linen)\b/,/\b(rouille|rust)\b/],
+  textile:[/\bolive\b/,/\b(lin|linen)\b/,/\b(rouille|rust)\b/,/\b(bordeaux|burgundy)\b/],
   trim:[/\bbronze\b/,/\b(noire?s?|black)\b/],
   time:[/\b(aube|morning|matin|dawn|sunrise)\b/,/\b(midi|jour|noon|midday|daylight)\b/,
     /\b(doree?|soir|golden(?: hour)?|sunset|coucher du soleil)\b/,/\b(crepuscule|dusk|twilight|heure bleue)\b/,/\b(nuit|night|nocturne)\b/],
@@ -23,7 +23,8 @@ const rules={
 export const styleChoices=[
   {fr:"Marrakech",en:"Marrakech",facade:"sand",wood:"cedar",floor:"marble",textile:"olive",garden:"riad",time:"honey",trim:"bronze"},
   {fr:"Atlas",en:"Atlas",facade:"clay",wood:"walnut",floor:"zellige",textile:"linen",garden:"dry",time:"dawn",trim:"black"},
-  {fr:"Médina",en:"Medina",facade:"ivory",wood:"cedar",floor:"oak",textile:"rust",garden:"riad",time:"dusk",trim:"bronze"}
+  {fr:"Médina",en:"Medina",facade:"ivory",wood:"cedar",floor:"oak",textile:"rust",garden:"riad",time:"dusk",trim:"bronze"},
+  {fr:"Studio SMK",en:"SMK Studio",facade:"sand",wood:"walnut",floor:"marble",textile:"ivoire",garden:"riad",time:"honey",trim:"bronze",azimuth:222}
 ];
 export function direction(input){
   if(typeof input!=="string"||input.length>240)return null;

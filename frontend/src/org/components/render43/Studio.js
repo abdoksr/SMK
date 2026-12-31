@@ -6,6 +6,8 @@ import {defaultAzimuth} from "./light";
 import {palette,describe,direction,styleChoices} from "./directions";
 import {frameBlob,orbit} from "./motion";
 import {cameraFile,restore} from "./memory";
+import {cyclesArchive,cyclesView} from "./cycles";
+import {importPlate,finishBrief} from "./plate";
 import {portfolio} from "./portfolio";
 
 const edge={borderColor:"var(--org-border)"}, quiet={color:"var(--ink-muted)"};
@@ -19,11 +21,13 @@ function Button({id,active,label,children,...rest}){
 function Frame({model,fr,canExport,active}){
   const tr=(a,b)=>fr?a:b;
   const canvas=useRef(null),studio=useRef(null),file=useRef(null),current=useRef(initialStyle);
+  const plate=useRef(null);
   const movie=useRef(null),track=useRef(new Map()),editable=useRef(canExport);
   const [settings,set]=useState(initialStyle), [back,remember]=useState([]);
   const [ready,mark]=useState(false),[lost,fail]=useState(false),[retry,restart]=useState(0);
   const [text,write]=useState(""), [title,name]=useState(""),[shots,save]=useState([]);
   const [compare,overlay]=useState(null), [split,slide]=useState(50),[wide,expand]=useState(false);
+  const [demo,showDemo]=useState(false),[assisted,markAssisted]=useState(false);
   const [notice,report]=useState(""),[task,block]=useState(""),[percent,tick]=useState(0);
   const views=useMemo(()=>viewpoints(model),[model]);
   const view=views.find(v=>v.id===settings.view)||views[0],label=fr?view.fr:view.en;
@@ -151,7 +155,13 @@ function Frame({model,fr,canExport,active}){
     try{
       await new Promise(resolve=>requestAnimationFrame(resolve));
       if(!ok())return;
-      if(type==="glb"){
+      if(type==="cycles"){
+        const kit=await cyclesArchive(model,view,settings,fr,job.signal);
+        if(ok()){
+          downloadLocal(kit,"SMK-P44-"+view.id+".zip");
+          report(tr("Dossier Blender préparé. Décompressez le ZIP sur un ordinateur et ouvrez LISEZ-MOI.txt.","Blender files ready. Extract the ZIP on a computer and open LISEZ-MOI.txt."));
+        }
+      }else if(type==="glb"){
         studio.current.draw(settings,small?640:960,0,false);
         const modelFile=await studio.current.exportScene();
         if(ok())downloadLocal(modelFile,"SMK-Scene-"+settings.view+".glb");
@@ -170,7 +180,7 @@ function Frame({model,fr,canExport,active}){
         }
       }
     }catch(error){
-      if(ok())report(error.message==="codec"?tr("L’encodeur WebP est indisponible. Essayez Chrome ou exportez une planche.","WebP encoding unavailable. Try Chrome or export stills."):
+      if(ok())report(type==="cycles"?tr("La préparation du dossier Blender a échoué. Vérifiez la connexion et la géométrie de la pièce.","Could not prepare the Blender package. Check your connection and room geometry."):error.message==="codec"?tr("L’encodeur WebP est indisponible. Essayez Chrome ou exportez une planche.","WebP encoding unavailable. Try Chrome or export stills."):
         tr("Export impossible. Essayez le mode léger.","Export failed. Try the lightweight mode."));
     }finally{
       if(movie.current===job){movie.current=null;block("");}
@@ -187,6 +197,26 @@ function Frame({model,fr,canExport,active}){
       report(tr("Cadrage recalculé sur cette étude. Vérifiez la pièce.","Camera recalculated on this study. Verify the room."));
     }catch{
       report(tr("Fichier incompatible ou pièce absente de cette étude.","Incompatible file or missing room in this study."));
+    }
+  }
+  async function attach(e){
+    const file=e.target.files?.[0];
+    e.target.value="";
+    if(!file||unavailable||shots.length>=6)return;
+    const job=new AbortController();
+    movie.current=job;block("import");report("");
+    try{
+      const url=await importPlate(file);
+      if(job.signal.aborted||!editable.current)return;
+      const source=assisted?tr(" · Finition IA"," · AI finish"):tr(" · PNG importé"," · Imported PNG");
+      const shot={url,label:label+source,style:settings,external:true};
+      markAssisted(false);
+      save([...shots,shot]);overlay(shot);slide(50);
+      report(tr("Image ajoutée. Vérifiez la pièce et le cadrage avec le curseur avant de présenter.","Image added. Check that room and camera match with the slider before presenting."));
+    }catch{
+      if(!job.signal.aborted)report(tr("PNG incompatible. Format 16:10, largeur de 320 à 4 096 px, 32 Mo maximum.","Incompatible PNG. Use 16:10, width 320–4096 px, 32 MB maximum."));
+    }finally{
+      if(movie.current===job){movie.current=null;block("");}
     }
   }
   function book(){
@@ -221,7 +251,7 @@ function Frame({model,fr,canExport,active}){
               onPointerDown={down} onPointerMove={drag} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onKeyDown={keyboard}/>
             {compare&&<div className="pointer-events-none absolute inset-0" style={{clipPath:"inset(0 "+(100-split)+"% 0 0)"}}>
               <img src={compare.url} alt="" className="h-full w-full"/>
-              <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-1 text-white">{tr("Mémoire","Saved")}</span>
+              <span className="absolute left-2 top-2 rounded-md bg-black/70 px-2 py-1 text-white">{compare.external?tr("Import","Imported"):tr("Mémoire","Saved")}</span>
             </div>}
             {compare&&<div className="pointer-events-none absolute inset-y-0 border-l-2 border-white" style={{left:split+"%"}}/>}
             {!ready&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#ede8df] p-3 text-center text-[#284549]" role="status">
@@ -244,15 +274,46 @@ function Frame({model,fr,canExport,active}){
             <Button id="glb" disabled={unavailable} onClick={()=>output("glb")}><Download size={14}/> GLB</Button>
             <Button id="film" disabled={unavailable} onClick={()=>output("film")}><Clapperboard size={14}/> WebM · 5 s</Button>
           </div>
+          <section className="rounded-xl border p-3 space-y-2" style={edge}>
+            <div className="flex gap-2 items-center justify-between flex-wrap">
+              <h5 className="font-semibold text-sm">{tr("Intérieurs · Studio SMK","Interiors · SMK Studio")}</h5>
+              <Button id="demo" aria-expanded={demo} onClick={()=>showDemo(!demo)}>
+                {demo?tr("Fermer le comparatif","Close comparison"):tr("Exemple avant / après","Before / after example")}
+              </Button>
+            </div>
+            {demo&&<div>
+              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk44/comparatif.html?embed=1"+(fr?"":"&en=1")}/>
+              <a className="inline-block underline py-2" href={"/smk44/comparatif.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
+            </div>}
+            {cyclesView(view,model)?<>
+              <p style={quiet}>{tr("Calcul haute définition sur ordinateur avec Blender 4.3. Le ZIP contient la géométrie privée de l’étage, le cadrage, les finitions et les instructions. L’habillage est adapté pour Cycles.","High-resolution rendering on a computer using Blender 4.3. The ZIP includes private storey geometry, camera, finishes and instructions. Styling is adapted to Cycles.")}</p>
+              <div className="flex flex-wrap gap-2">
+              <Button id="cycles" active disabled={unavailable} onClick={()=>output("cycles")}><Download size={14}/>{tr("Scène Blender · ZIP","Blender scene · ZIP")}</Button>
+              <Button id="plate" disabled={unavailable||shots.length>=6} onClick={()=>plate.current?.click()}>{tr("Joindre le rendu PNG","Attach rendered PNG")}</Button>
+              <input ref={plate} type="file" hidden accept=".png,image/png" data-testid="render-plate-file" onChange={attach}/>
+              </div>
+              <label className="flex gap-2 items-center py-1">
+                <input data-testid="render-assisted" type="checkbox" checked={assisted} onChange={e=>markAssisted(e.target.checked)} disabled={locked}/>
+                {tr("Identifier le prochain PNG comme finition IA","Label the next PNG as AI finished")}
+              </label>
+              <details>
+                <summary className="cursor-pointer py-1 font-medium" data-testid="render-finishing">{tr("Finition photo facultative","Optional photographic finish")}</summary>
+                <p style={quiet} className="py-2">{tr("Téléchargez une consigne de retouche à utiliser séparément avec le PNG. SMK ne lance aucun service d’IA. Vérifiez les droits de partage et les ouvertures avant toute présentation.","Download an editing brief to use separately with the PNG. SMK does not contact an AI service. Verify sharing rights and openings before presenting.")}</p>
+                <Button id="brief" disabled={unavailable} onClick={()=>downloadLocal(finishBrief(fr,settings),"SMK-Finition.txt")}>{tr("Consigne de finition · TXT","Finishing brief · TXT")}</Button>
+              </details>
+              <p className="leading-relaxed" style={quiet}>{tr("Après le calcul, joignez le PNG 16:10 à cette pièce pour le comparer et l’inclure dans la présentation. Cette association est manuelle.","After rendering, attach a 16:10 PNG to this room to compare and include in your presentation. Linking is manual.")}</p>
+            </>:<p style={quiet}>{tr("Sélectionnez un séjour ou une chambre pour préparer un rendu haute définition avec Blender sur ordinateur.","Select a living room or bedroom to prepare a high-resolution render with Blender on a computer.")}</p>}
+          </section>
           {task&&<div role="status" className="flex flex-wrap items-center gap-2">
-            {task==="film"?<><progress max="100" value={percent}/> {percent} % <Button id="stop" onClick={()=>movie.current?.abort()}>{tr("Interrompre","Stop")}</Button></>:tr("Calcul de l’image…","Rendering still…")}</div>}
+            {task==="film"?<><progress max="100" value={percent}/> {percent} % <Button id="stop" onClick={()=>movie.current?.abort()}>{tr("Interrompre","Stop")}</Button></>:task==="cycles"?tr("Préparation du ZIP…","Preparing ZIP…"):tr("Calcul de l’image…","Rendering still…")}</div>}
           {notice&&<p role="status">{notice}</p>}
           {!canExport&&<p style={quiet}>{tr("Confirmer le plan pour exporter.","Confirm the plan to export.")}</p>}
         </div>
         <fieldset className="min-w-0 space-y-3" disabled={locked}>
           <div className="flex flex-wrap gap-1">{styleChoices.map(({fr:f,en:e,...values},i)=><button type="button" key={f} data-testid={"render-style-"+i}
             className="min-h-10 rounded-full border px-2 font-medium" style={edge} onClick={()=>change({...values,furnished:true,exposure:1})}>{fr?f:e}</button>)}</div>
-          <div className="grid min-w-0 grid-cols-2 gap-2">{["facade","wood","floor","textile","trim","garden"].map(select)}</div>
+          <div className="grid min-w-0 grid-cols-2 gap-2">{["facade","wood","floor","trim"].map(select)}</div>
+          <div className="grid grid-cols-1 gap-2">{["textile","garden"].map(select)}</div>
           {select("time")}
           <label className="block">{settings.time==="night"?tr("Direction de la lune","Moon direction"):tr("Azimut du soleil","Sun azimuth")} · {settings.azimuth}°
             <input type="range" className="mt-1 block w-full accent-[#986c42]" data-testid="render-azimuth" min="0" max="359" value={settings.azimuth} onChange={e=>change({azimuth:+e.target.value})}/></label>
@@ -290,7 +351,7 @@ function Frame({model,fr,canExport,active}){
         <h4 className="font-semibold">{tr("Présentation client","Client presentation")}</h4>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shots.map((s,i)=><div key={i} className="min-w-0 space-y-1">
-            <button type="button" disabled={locked} className="w-full text-left" data-testid={"render-restore-"+i} onClick={()=>{change(s.style);overlay(null);}}>
+            <button type="button" disabled={locked} className="w-full text-left" data-testid={"render-restore-"+i} onClick={()=>{change(s.style);overlay(s.external?s:null);if(s.external)slide(100);}}>
               <img loading="lazy" className="w-full rounded-lg" src={s.url} alt=""/><span className="block py-1 font-medium">{i+1} · {s.label}</span>
             </button>
             <div className="flex flex-wrap gap-1">

@@ -1,3 +1,4 @@
+import {alcove,branches,ceiling,dressing,duvet,pendant,readingChair,suite,throwOverArm} from "./signature";
 import {PointLight} from "three";
 import {fittings} from "./interiorGeometry";
 import {interiorMaterials} from "./interiorMaterials";
@@ -56,7 +57,7 @@ export function interiorViews(model){
       eye,target:[u,alt+targetY,v],fov:clamp(2*Math.atan((a.kind==="sofa"?1.81:1.61)/bestRange)*180/pi,46,74),
       rank:ranking[a.kind]});
   }
-  return list.sort((a,b)=>a.rank-b.rank).map(({rank,...v})=>v);
+  return list.sort((a,b)=>a.rank-b.rank).map(v=>{delete v.rank;return v;});
 }
 
 // Subtle local details are clipped by the actual rectangular room bounds.
@@ -64,6 +65,11 @@ export function interiorViews(model){
 function lighting(g,room,height,detail) {
   const {x,z,alt,subject:a}=room;
   if(!a)return;
+  if(room.cell.role==="kitchen")return;
+  if(["living","bedroom"].includes(room.cell.role)){
+    pendant(g,room,height);
+    return;
+  }
   // Centre the woven pendant on the conversation area in wide salons.
   const table=room.items.find(i=>i.kind==="table");
   g.face(table?.x??x,alt,table?.z??z);
@@ -94,36 +100,32 @@ function lighting(g,room,height,detail) {
 }
 
 function stillLife(g,base,x,z) {
-  const {sphere,cone,box}=g;
+  const {box}=g;
   g.floor("shadow",x+.117,base+.003,z-.03,.29,.26);
   g.floor("shadow",x-.07,base+.002,z+.02,.47,.29);
   box("ivory",x-.07,base+.016,z+.02,.235,.032,.17,0,.12);
   box("jade",x-.075,base+.046,z+.02,.207,.028,.157,0,-.12);
-  cone("ceramic",x+.117,base+.087,z-.03,.077,.062,.174);
-  sphere("ceramic",x+.117,base+.134,z-.03,.091,.092,.091);
-  cone("ceramic",x+.117,base+.211,z-.03,.037,.044,.095);
-  for(const k of [-1,0,1]){
-    const a=k*.38;
-    box("leaf",x+.117+a*.124,base+.348,z-.03,.005,.255,.004,0,0,-a);
-    for(let i=0;i<5;i++){
-      sphere(i%2?"jade":"leaf",x+.117+a*(.138+i*.023)+(i%2?.03:-.03),base+.35+i*.029,z-.03,
-        .017,.047,.013,0,.24,(i%2?-.7:.7)-a);
-    }
+  g.turn("ceramic",x+.117,base,z-.03,[[0,0],[.051,0],[.072,.02],[.089,.071],[.093,.108],
+    [.084,.148],[.065,.178],[.036,.189],[.026,.229],[.025,.274],[.02,.274],[.017,.262]]);
+  branches(g,x+.117,base+.162,z-.03,base>.5?.9:.73);
+  if(base<.5){
+    g.turn("wood",x-.104,base,z+.164,[[0,0],[.038,0],[.041,.01],[.061,.023],[.081,.039],
+      [.087,.061],[.082,.064],[.064,.038],[.042,.025],[0,.018]],30);
   }
 }
 
 function softGoods(g,a,room,detail){
-  const {box,soft,floor}=g;
+  const {box,soft,floor,quilt}=g;
   const {W:w,D:d,kind}=a;
   const bed=kind==="bed",half=w/2,end=d/2;
   const deck=bed?.28:.26,base=bed?.46:.425,back=bed?1.06:.86;
   if(detail){
     g.face();
-    const cx=a.x+Math.sin(a.angle)*(bed?.1:.69),cz=a.z+Math.cos(a.angle)*(bed?.1:.69);
+    const cx=a.x+Math.sin(a.angle)*(bed?.37:.85),cz=a.z+Math.cos(a.angle)*(bed?.37:.85);
     const east=Math.abs(Math.sin(a.angle))>.5;
-    const width=Math.min(room.w-.16,(east?d:w)+(east&&!bed?1.45:.94));
-    const depth=Math.min(room.d-.16,(east?w:d)+(!east&&!bed?1.45:.94));
-    floor("rug",clamp(cx,room.l+.08+width/2,room.r-.08-width/2),room.alt+.011,
+    const width=Math.min(room.w-.16,(east?d:w)+(east?(bed?.94:1.72):1.17));
+    const depth=Math.min(room.d-.16,(east?w:d)+(!east?(bed?.94:1.72):1.17));
+    floor(bed?"carpet":"rug",clamp(cx,room.l+.08+width/2,room.r-.08-width/2),room.alt+.011,
       clamp(cz,room.f+.08+depth/2,room.b-.08-depth/2),width,depth);
   }
   g.face(a.x,room.alt,a.z,a.angle);
@@ -131,33 +133,32 @@ function softGoods(g,a,room,detail){
   for(const k of [-1,0,1])floor("shadow",k*w*.298,.015,0,w*.727,d*1.69);
   box("wood",0,.085,0,w-.15,.14,d-.12);
   soft("cloth",0,(deck+.126)/2,0,w,deck-.126,d,.044);
-  soft(bed?"wood":"cloth",0,(back+.13)/2,-end+.066,w,back-.13,.132,.055);
-  const seats=bed?(w>1.16?2:1):3;
+  if(bed){
+    for(const k of [-1,1])soft("cloth",k*w*.249,.674,-end+.068,w*.498,1.076,.136,.065);
+  }else soft("cloth",0,(back+.13)/2,-end+.066,w,back-.13,.132,.055);
+  const seats=bed?(w>1.16?2:1):2;
   const sw=(w-(bed?.06:.286))/seats;
   if(!bed)for(const side of [-1,1]){
     soft("cloth",side*(half-.071),.433,0,.142,.42,d-.018,.054);
-    box("wood",side*(half-.073),.645,-.04,.112,.016,d-.134);
   }
   for(let i=0;i<seats;i++){
     const x=(i-(seats-1)/2)*sw;
     if(!bed){
       soft("cloth",x,(deck+base)/2,.063,sw-.008,base-deck,d-.13,.054);
       soft("cloth",x,.623,-end+.223,sw-.009,.425,.196,.073,-.16);
-      if(detail&&i!==1){
-        soft(i?"jade":"rust",x+(i?.029:-.029),.632,-end+.355,.378,.405,.159,.079,-.26,.14,(i-1)*.18);
-        soft("pillow",x,.547,-end+.463,.305,.212,.118,.053,-.31);
+      if(detail){
+        quilt(i?"jade":"pillow",x+(i?.143:-.144),.657,-end+.387,.46,.465,.222,-.27,i?-.05:.14,(i-1)*.18);
+        quilt(i?"pillow":"rust",x+(i?-.088:.076),.603,-end+.472,.351,.356,.163,-.33,i?-.24:.12,i?.14:-.18);
       }
     }else{
-      soft("pillow",x,.612,-end+.321,sw-.021,.222,.411,.077,-.35);
-      if(detail)soft((room.cell.number+i)%2?"rust":"jade",x,.673,-end+.45,.377,.373,.163,.077,-.36,0,i?.055:-.055);
+      quilt("pillow",x,.688,-end+.252,sw,.411,.231,-.225);
+      if(detail)quilt("rust",x*.73,.648,-end+.418,.46,.357,.154,-.28,0,i?.055:-.055);
     }
   }
+  if(!bed&&detail&&w>1.31&&d>.65)throwOverArm(g,w,d);
   if(bed){
     soft("pillow",0,(base+deck)/2,.065,w-.014,base-deck,d-.13,.04);
-    soft("cloth",0,.492,.28,w,.119,d-.562,.055);
-    soft("pillow",0,.558,-end+.643,w,.072,.191,.035);
-    soft(room.cell.number%2?"jade":"rust",0,.556,end-.291,w,.039,.41,.018);
-    if(detail)for(let i=0;i<6;i++)box("cane",0,.577,end-.143-.015*i,w-.01,.003,.006);
+    duvet(g,w,d);
   }
 }
 
@@ -180,15 +181,11 @@ function furniture(g,room,a,detail){
     case "dining_table":
     case "desk":{
       const desk=kind==="desk",coffee=kind==="table",h=coffee?.385:.752;
-      soft(desk?"wood":"marble",0,h-.032,0,w,.064,d,.023);
+      soft(desk?"wood":"travertine",0,h-.032,0,w,.064,d,.023);
       if(coffee){
         for(const side of [-1,1]){
           floor("shadow",w*.271*side,.019,0,.64,.59);
-          cone("wood",w*.271*side,(h-.054)/2,0,.118,.136,h-.06);
-          if(detail)for(let i=0;i<24;i++){
-            const t=2*pi*i/24;
-            box("cane",w*.271*side+.124*Math.sin(t),h/2,Math.cos(t)*.124,.016,h-.087,.016);
-          }
+          soft("travertine",w*.271*side,(h-.055)/2,0,.173,h-.067,d*.72,.019);
         }
       }else{
         for(const x of [-1,1])for(const z of [-1,1])box("wood",x*(w/2-.055),h/2,z*(d/2-.06),.066,h-.06,.066);
@@ -224,7 +221,7 @@ function furniture(g,room,a,detail){
     case "counter":{
       box("dark",0,.437,0,w,.863,d-.071);
       for(const side of [-1,1])box("wood",side*(w/2-.006),.47,0,.018,.76,d-.018);
-      box("marble",0,.872,0,w,.05,d);
+      box("travertine",0,.872,0,w,.05,d);
       const n=Math.max(1,Math.round(w/.53));
       for(let i=0;i<n;i++){
         const x=(i+.5-n/2)*w/n;
@@ -251,81 +248,33 @@ function furniture(g,room,a,detail){
   }
 }
 
-function backdrop(g,model,room) {
+function backdrop(g,model,room,height,detail) {
   const {subject:a,index,alt}=room;
   if(!a||!["sofa","bed"].includes(a.kind))return;
-  const {box,cone,sphere}=g;
   const horizontal=Math.abs(Math.cos(a.angle))>.5;
   const side=Math.round(horizontal?Math.cos(a.angle):Math.sin(a.angle));
   const wall=horizontal?(side>0?room.f:room.b):(side>0?room.l:room.r);
   const mid=horizontal?a.x:a.z;
-  const width=Math.min(1.95,a.W*.92);
+  const wallStart=horizontal?room.l:room.f,wallEnd=horizontal?room.r:room.b;
+  const width=Math.min(a.W+(a.kind==="bed"?.61:.18),
+    2*(mid-wallStart-.005),2*(wallEnd-mid-.005));
   // Only install the feature across a contiguous wall behind the subject.
   const behind=model.parts.some(p=>{
-    if(p.index!==index||!["wall","partition"].includes(p.kind)||p.z*mm>alt+.9||p.w*mm<alt+2.25)return false;
+    if(p.index!==index||!["wall","partition"].includes(p.kind)||p.z*mm>alt+.01||p.w*mm<alt+height-.01)return false;
     const edge=horizontal?-(side>0?p.y:p.v)*mm:(side>0?p.u:p.x)*mm;
     if(Math.abs(wall-edge)>.002)return false;
     return (horizontal?p.x:-p.v)*mm<=mid-width/2&&(horizontal?p.u:-p.y)*mm>=mid+width/2;
   });
+  if(a.kind==="bed"&&detail)dressing(g,model,room,wall,horizontal);
   if(!behind)return;
   g.face(horizontal?mid:wall,alt,horizontal?wall:mid,a.angle);
-  // Fine fluting is integrated in the backing panel. The window and door
-  // openings are never occluded, even when the headboard sits off-centre.
-  const panels=3,pitch=width/panels,w=pitch*.93;
-  const n=Math.floor(width/.037);
-  box("dark",0,1.194,.005,width,2.38,.009);
-  for(let i=0;i<n;i++)box("wood",width*((i+.5)/n-.5),1.194,.012,width/n-.006,2.38,.013);
-  box("brass",0,2.386,.014,width,.013,.024);
-  if(a.kind==="bed"||index===2){
-    // Woven sunburst mirror or lapis blossom, specific to this room.
-    const woven=(room.cell.number+index)%2===0;
-    const r=Math.min(.397,width*.36);
-    const y=1.79;
-    const n=woven?32:12;
-    const color=room.cell.number===1?"jade":"ceramic";
-    cone("brass",0,y,.034,r,r,.022,pi/2);
-    cone(woven?"dark":"milk",0,y,.05,r*.971,r*.971,.022,pi/2);
-    for(let i=0;i<n;i++){
-      const t=2*pi*i/n, d=r*(woven?.77:.578);
-      const x=d*Math.sin(t),dy=d*Math.cos(t);
-      if(woven)box(i%2?"brass":"cane",x,y+dy,.077,.022,r*.39,.018,0,0,-t);
-      else {
-        sphere(color,x,y+dy,.07,r*.103,r*.31,.018,0,0,-t);
-        sphere("cane",x*1.52,y+dy*1.52,.07,.017,.017,.012);
-      }
-    }
-    const inner=r*(woven?.57:.259);
-    cone("brass",0,y,.081,inner,inner,.016,pi/2);
-    cone(woven?"mirror":"wood",0,y,.098,inner*.923,inner*.923,.016,pi/2);
-  }else for(let j=0;j<panels;j++){
-    const x=(j-1)*pitch;
-    const h=.87;
-    box("wood",x,1.678,.022,w,h,.036);
-    box("ivory",x,1.678,.041,w-.032,h-.032,.008);
-    const color=["ceramic","cane","jade"][j];
-    const y=1.69-j*.063;
-    const radius=w*.345;
-    box(color,x,y/2+.643,.049,2*radius,y-1.286,.004);
-    sphere(color,x,y,.048,radius,radius,.004);
-    for(let i=1;i<6;i++){
-      const d=(i-3)*radius/3;
-      box("ivory",x+d,y-.11,.053,.005,.22,.003);
-    }
-    sphere(j===2?"ceramic":"brass",x,2.025,.052,.044,.044,.004);
-  }
-  if(a.kind==="bed"){
-    for(const k of [-1,1]){
-      const x=k*width*.438;
-      box("brass",x,1.127,.074,.018,.018,.12);
-      cone("brass",x,1.154,.128,.045,.045,.056);
-      sphere("bulb",x,1.247,.128,.063,.071,.063);
-    }
-  }
+  const gap=Math.abs((horizontal?a.z:a.x)-wall)-a.D/2;
+  if(a.kind==="sofa")alcove(g,width,height,gap,detail);
+  else suite(g,width,height,gap);
 }
 
 function drapes(g,model,room,height) {
-  if(!["living","bedroom","office"].includes(room.cell.role))return;
-  const {soft,box}=g;
+  if(!["living","bedroom","office","kitchen"].includes(room.cell.role))return;
   for(const p of model.parts){
     if(p.kind!=="window"||p.index!==room.index||p.u-p.x<p.v-p.y)continue;
     const north=p.y>model.D/2;
@@ -333,12 +282,21 @@ function drapes(g,model,room,height) {
     if(Math.abs((p.v+p.y)*mm/2+wall)>model.T*mm||p.x*mm<room.l||p.u*mm>room.r)continue;
     g.face((p.x+p.u)*mm/2,room.alt,wall,north?0:pi);
     const span=(p.u-p.x)*mm;
-    box("brass",0,height-.15,.077,span,.018,.018);
+    if(room.cell.role==="kitchen"){
+      const head=p.w*mm-room.alt;
+      g.box("wood",0,head-.02,.023,span,.042,.053);
+      for(let i=0;i<9;i++)g.box("wood",0,head-.052-i*.026,.021,span,.006,.033,.57);
+      continue;
+    }
+    const w=Math.min(span*.29,.58);
+    g.surface("sheer",48,4,(u,v)=>[(u-.5)*span,.015+(height-.124)*v,.029+.011*Math.cos(28*u*pi)]);
+    g.box("brass",0,height-.105,.087,span,.014,.014);
     for(const side of [-1,1]){
-      for(let j=0;j<6;j++){
-        soft(j%2?"pillow":"ivory",side*(span/2-j*.053),height/2-.048,.067+(j%2)*.028,
-          .079,height-.215,.072,.022);
-      }
+      g.surface("voile",48,9,(u,v)=>{
+        const x=(span/2-w/2)*side+(u-.5)*w*(1-.175*v);
+        const a=u*12*pi+.33*Math.sin(5*u+v*2.5);
+        return [x,.012+(height-.118)*v+.008*Math.sin(2*a)*(1-v),.092+.047*Math.cos(a)];
+      });
     }
   }
 }
@@ -363,7 +321,13 @@ export function buildInterior(group,model,options={}) {
       const detailed=room===focus||room.cell.role==="kitchen"||room.cell.role==="living";
       for(const obj of room.items)furniture(g,room,obj,detailed);
       if(detailed){
-        backdrop(g,model,room);
+        backdrop(g,model,room,height,options.detail!==false);
+        if(options.detail&&room===focus){
+          ceiling(g,room,height);
+        }
+        if(room===focus&&room.subject?.kind==="sofa"){
+          readingChair(g,model,room,interiorViews(model).find(v=>v.id===room.id)?.eye);
+        }
         drapes(g,model,room,height);
         lighting(g,room,height,options.detail!==false);
       }
@@ -372,13 +336,26 @@ export function buildInterior(group,model,options={}) {
   if(options.interior&&focus){
     const {x,z,alt,subject:a}=focus;
     const table=focus.items.find(i=>i.kind==="table");
-    const glow=new PointLight(options.night?0xffc087:0xffe6c6,options.night?10:4,6);
+    const glow=new PointLight(options.night?0xffc087:0xffe6c6,options.night?8:2.1,6);
     glow.position.set(table?.x??x,alt+height-(table?1.05:.72),table?.z??z);
     group.add(glow);
     if(a){
-      const fill=new PointLight(options.night?0xffdbac:0xfff6e5,options.night?4.1:2.6,4.7);
+      const fill=new PointLight(options.night?0xffdbac:0xfff6e5,options.night?4.1:1.35,4.7);
       fill.position.set(a.x+Math.sin(a.angle)*.95,alt+height-.42,a.z+Math.cos(a.angle)*.95);
       group.add(fill);
+      // Approximate daylight bounced from the closest real opening. The sun
+      // and its direction remain those selected for the whole building.
+      if(!options.night){
+        const openings=model.parts.filter(p=>p.index===focus.index&&p.kind==="window"
+          &&p.u-p.x>p.v-p.y&&p.x*mm>=focus.l&&p.u*mm<=focus.r
+          &&Math.min(Math.abs(focus.f+p.y*mm),Math.abs(focus.b+p.y*mm))<model.T*mm);
+        for(const p of openings.slice(0,2)){
+          const wall=p.y>model.D*.5?focus.f-.25:focus.b+.25;
+          const bounce=new PointLight(0xffebd5,5.6,5.4);
+          bounce.position.set((p.x+p.u)*mm/2,(p.z+p.w)*mm/2,wall);
+          group.add(bounce);
+        }
+      }
     }
   }
   g.finish();

@@ -8,8 +8,8 @@ import {illuminate} from "./light";
 export const clamp=(n,l,h)=>Math.max(l,Math.min(n,h));
 const rad=Math.PI/180;
 export const resetLens={turn:0,tilt:0,zoom:1};
-export const initialStyle={facade:"sand",trim:"bronze",wood:"cedar",textile:"olive",floor:"marble",garden:"riad",
-  furnished:true,detail:true,time:"honey",azimuth:305,exposure:1,view:"entry",...resetLens};
+export const initialStyle={facade:"sand",trim:"bronze",wood:"walnut",textile:"ivoire",floor:"marble",garden:"riad",
+  furnished:true,detail:true,time:"honey",azimuth:222,exposure:1,view:"entry",...resetLens};
 
 export function viewpoints(model){
   return [

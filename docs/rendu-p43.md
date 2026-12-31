@@ -29,3 +29,4 @@ npm run build
 ```
 
 Dans la maison R+2 de démonstration, vérifier la façade nord et l’accès, les vues du séjour et de la chambre, la comparaison, le rétablissement du cadrage, le passage en mode léger, l’enregistrement PNG, la vidéo, le dossier hors ligne et le GLB. L’essai inclut le repli sur la maquette classique avec WebGL désactivé. Les contrôles internes ne remplacent ni les essais sur appareils physiques ni la revue des matériaux et éclairages par le cabinet.
+Voir aussi [les intérieurs et le calcul local de P44](rendu-p44.md).

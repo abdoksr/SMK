@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f7f5ef">
+<title>SMK • Maison R+2 — Intérieurs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f5ef;color:#301d20;font:15px/1.5 system-ui,sans-serif}
+main{width:min(100%,1340px,calc(160vh - 285px));min-width:min(100%,740px);margin:auto;padding:20px clamp(13px,3vw,44px) 28px}
+header,nav,.controls,.options,footer,.caps{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+header{border-bottom:1px solid #cfc5b7;padding-bottom:13px;margin-bottom:16px}
+strong{font:bold 30px/.9 Georgia,serif;letter-spacing:-2px;color:#501925}
+small,.caps{font-size:10px;letter-spacing:.15em;text-transform:uppercase;font-weight:650}
+h1{font:normal clamp(27px,3.25vw,48px)/1.05 Georgia,serif;letter-spacing:-.04em;margin:0}
+nav{gap:5px}.controls{gap:14px;margin-bottom:16px}
+button,a{font:inherit;color:inherit}button{cursor:pointer;border:none;border-radius:6px;padding:9px 15px;background:transparent;font-size:14px;min-height:43px;font-weight:550}
+button:hover{background:#eee8df}button[aria-pressed=true]{background:#501925;color:white}
+button:focus-visible,figure:focus-within,a:focus{outline:2px solid #9b6037;outline-offset:3px}
+figure{margin:0;aspect-ratio:1.6;position:relative;isolation:isolate;background:#e5dfd2;--split:38%;overflow:hidden;border-radius:3px}
+img{width:100%;height:100%;display:block;object-fit:contain;position:absolute;inset:0;user-select:none}
+#before{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#split{appearance:none;position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0;touch-action:pan-y}
+#split::-webkit-slider-thumb{appearance:none;width:1px;height:30px}
+.line{position:absolute;inset:0 auto 0 var(--split);width:2px;background:white;pointer-events:none;box-shadow:0 0 4px #0004}
+.line:after{content:'‹  ›';white-space:pre;position:absolute;top:50%;transform:translate(-48%,-50%);text-align:center;font:bold 25px/40px Georgia;color:#501925;width:40px;border-radius:50%;background:#fffdf7;box-shadow:0 2px 15px #0002}
+.cap{position:absolute;top:12px;border-radius:3px;padding:6px 10px;font-size:11px;color:#fffdf7;letter-spacing:.04em;background:#271b19c9;pointer-events:none}
+#lcap{left:12px}#rcap{right:12px}
+.options{margin:12px 0;gap:4px}.options nav{border-radius:8px;background:#eae5dc;padding:3px}
+footer{border-top:1px solid #cfc5b7;margin-top:14px;padding-top:10px;color:#675c54;font-size:13px}
+p{margin:5px 0;color:#695951;font-size:14px}a{font-weight:550;text-underline-offset:3px}
+#note{max-width:78ch}
+.embed main{width:100%;min-width:0;padding:10px}
+.embed header,.embed footer,.embed h1{display:none}.embed .controls{justify-content:center;margin-bottom:7px}
+.embed .options{margin:6px 0}.embed p{font-size:12px}
+@media(max-width:700px){
+main{width:100%;padding-top:15px}header{margin-bottom:22px}small{font-size:9px}.controls{align-items:start;gap:13px;flex-direction:column}
+.cap{font-size:10px;padding:5px 6px;top:8px}#lcap{left:7px}#rcap{right:7px}.options{gap:7px}
+button{font-size:13px;padding:8px 10px}nav{gap:3px}
+#caption{margin-bottom:12px}p,footer{font-size:13px}.line:after{font-size:19px;width:33px;line-height:33px}
+}
+@media(max-width:390px){.embed button{padding:8px 6px;font-size:12px}.embed .cap{font-size:9px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong>SMK</strong><small>Studio Madaji Khaoula</small><small>P43 &nbsp; / &nbsp; P44</small></header>
+<div class="controls">
+<h1 id="title">Maison R+2</h1>
+<nav aria-label="Pièces" id="rooms"><button id="living" aria-pressed="true">Séjour</button><button id="bedroom" aria-pressed="false">Chambre</button></nav>
+</div>
+<figure>
+<img id="after" alt="P44" draggable="false"><img id="before" alt="P43" draggable="false">
+<div class="line"></div>
+<span id="lcap" class="cap">P43</span><span id="rcap" class="cap">P44 · Cycles</span>
+<input type="range" min="0" max="100" value="38" id="split" aria-label="Part de la vue P43">
+</figure>
+<div class="options">
+<nav id="versions" aria-label="Rendu P44"><button id="cycles" aria-pressed="true">Blender Cycles</button><button id="webgl" aria-pressed="false">WebGL</button></nav>
+<nav id="positions" aria-label="Affichage"><button id="old">Avant</button><button id="both">Comparer</button><button id="new">Après</button></nav>
+</div>
+<p id="caption">Faites glisser le curseur sur l’image pour comparer les deux versions.</p>
+<p id="note" aria-live="polite"></p>
+<footer><span id="demo">Étude fictive · Marrakech · Même plan et même caméra</span><a href="#" id="full" target="_blank" rel="noopener">Ouvrir l’image P44</a></footer>
+</main>
+<script>
+"use strict";
+const params=new URLSearchParams(location.search),en=params.get("en")==="1",tr=(a,b)=>en?b:a,
+  el=id=>document.getElementById(id),figure=document.querySelector("figure");
+if(params.has("embed"))document.body.classList.add("embed");
+if(en){
+ document.documentElement.lang="en";
+ for(const [key,value] of Object.entries({title:"Three-storey house",living:"Living room",bedroom:"Bedroom",old:"Before",both:"Compare",new:"After",caption:"Drag across the image to compare both versions.",demo:"Demo house · Marrakech · Same plan and camera",full:"Open P44 image"}))el(key).textContent=value;
+ for(const [key,value] of Object.entries({split:"P43 share",versions:"P44 render",rooms:"Rooms",positions:"Display"}))el(key).setAttribute("aria-label",value);
+}
+let room="living",mode="cycles";
+function split(amount){
+ el("split").value=amount;
+ figure.style.setProperty("--split",amount+"%");
+ el("lcap").hidden=amount<21;
+ el("rcap").hidden=amount>65;
+ for(const [key,active] of Object.entries({old:amount===100,new:amount===0,both:amount>0&&amount<100}))el(key).setAttribute("aria-pressed",String(active));
+ el("split").setAttribute("aria-valuetext","P43 "+amount+" % · P44 "+(100-amount)+" %");
+}
+function show(){
+ const after=el("after"),before=el("before"),name=el(room).textContent;
+ for(const key of ["living","bedroom","cycles","webgl"])el(key).setAttribute("aria-pressed",String(key===room||key===mode));
+ after.src=room+"-"+mode+".webp";
+ before.src=room+"-p43.webp";
+ before.alt=name+" · P43 WebGL";
+ after.alt=name+" · P44 "+(mode==="cycles"?"Cycles":"WebGL");
+ el("rcap").textContent=mode==="cycles"?"P44 · Cycles":"P44 · WebGL";
+ el("full").href=after.src;
+ el("note").textContent=mode==="cycles"?tr("Rendu fixe calculé sur PC dans Blender à partir de la scène SMK. Le mobilier, la lumière et les finitions sont retravaillés pour cette vue.","Still rendered on a computer in Blender from the SMK scene with adapted furniture, light and finishes."):tr("Aperçu exporté du navigateur. Les deux versions utilisent leurs réglages par défaut.","Browser preview. Both versions use their default settings.");
+}
+for(const key of ["living","bedroom"])el(key).onclick=()=>{room=key;show()};
+for(const key of ["cycles","webgl"])el(key).onclick=()=>{mode=key;show()};
+el("split").oninput=e=>split(+e.target.value);
+el("old").onclick=()=>split(100);el("new").onclick=()=>split(0);el("both").onclick=()=>split(50);
+show();split(38);
+</script>
+</body>
+</html>

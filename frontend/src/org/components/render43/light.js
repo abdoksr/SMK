@@ -76,7 +76,7 @@ export function illuminate(group,model,o,scene,renderer,small) {
   const vec=[low,mid,high,beam].map(x=>new T.Color(x));
   const daylight=o.night?.04:1;
   scene.environment=makeEnvironment(...vec.slice(0,3),sun,vec[3],daylight);
-  scene.environmentIntensity=exterior?.69:.60;
+  scene.environmentIntensity=exterior?.69:.34;
   scene.fog=new T.FogExp2(low,o.garden==="none"?.002:.011);
   const dome=new T.Mesh(new T.SphereGeometry(1,32,16),new T.ShaderMaterial({
     uniforms:{horizon:{value:vec[0]},middle:{value:vec[1]},high:{value:vec[2]},
@@ -94,7 +94,7 @@ export function illuminate(group,model,o,scene,renderer,small) {
   Object.assign(light.shadow.camera,{left:-radius,right:radius,top:radius,bottom:-radius,near:.1,far:radius*5});
   light.shadow.camera.updateProjectionMatrix();
   light.shadow.bias=-.00016;light.shadow.normalBias=.018;light.shadow.radius=2;
-  const hemi=new T.HemisphereLight(o.night?"#a8bdea":"#e7f1ff",o.night?"#c59f8b":"#e2bfa3",ambient*(exterior?1:.87));
+  const hemi=new T.HemisphereLight(o.night?"#a8bdea":"#e7f1ff",o.night?"#c59f8b":"#e2bfa3",ambient*(exterior?1:.43));
   renderer.toneMappingExposure=exposure*o.exposure*(exterior?1:1.01);
   group.add(dome,light,light.target,hemi);
 }
