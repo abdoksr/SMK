@@ -1,0 +1,176 @@
+// Orthogonal, approved multi-storey studies only. All positions are in mm.
+// +X is east, +Y north, +Z up. Never use a bounding box in place of a
+// non-rectangular solid, e.g. for a different family of guided studies.
+function rectangle(points) {
+  if (!Array.isArray(points) || points.length<4 || !points.every(p=>
+    Array.isArray(p) && p.length===2 && p.every(Number.isFinite))) return null;
+  const xs=points.map(p=>p[0]), ys=points.map(p=>p[1]);
+  const x=Math.min(...xs), y=Math.min(...ys), u=Math.max(...xs), v=Math.max(...ys);
+  if (x>=u || y>=v) return null;
+  let area=0;
+  for (let i=0;i<points.length;i++) {
+    const [a,b]=points[i], [c,d]=points[(i+1)%points.length];
+    if (a!==c && b!==d) return null;
+    area+=a*d-b*c;
+  }
+  return Math.abs(area)===2*(u-x)*(v-y) ? {x,y,u,v} : null;
+}
+
+export function volumeModel(floors,scene) {
+  if (![2,3].includes(floors?.length) || scene?.quantities?.storeys!==floors.length ||
+      !scene.elements?.length || !floors[0]?.envelope) return null;
+  const {width,depth,wall}=floors[0].envelope;
+  const W=Math.round(width*1000), D=Math.round(depth*1000), T=Math.round(wall*1000);
+  const stair=floors[0].level?.stairs;
+  if (![W,D,T,stair?.floor_height_mm,stair?.box?.[0],stair?.flight_width_mm].every(n=>Number.isFinite(n)&&n>0)) return null;
+  const H=stair.floor_height_mm;
+  const parts=[];
+  for (const [i,f] of floors.entries()) {
+    if (f.level?.index!==i || f.level.elevation_mm!==i*H || f.level.stairs?.floor_height_mm!==H ||
+        f.envelope?.width!==width || f.envelope.depth!==depth || f.envelope.wall!==wall) return null;
+  }
+  for(const e of scene.elements) {
+    const r=rectangle(e.polygon);
+    if(!r || r.x<0 || r.u>W || r.y<0 || r.v>D || !Number.isInteger(e.index) ||
+       !floors[e.index] || !Number.isFinite(e.z) || !Number.isFinite(e.height) || e.height<=0 ||
+       !["wall","partition","window","door","slab","stair"].includes(e.kind)) return null;
+    parts.push({...r,index:e.index,kind:e.kind,z:e.z,w:e.z+e.height});
+  }
+  if (floors.some((_,i)=>!parts.some(p=>p.index===i&&p.kind==="slab"&&p.w===i*H) ||
+      !parts.some(p=>p.index===i&&p.kind==="wall"&&p.w===(i+1)*H-200))) return null;
+  const top=floors.length*H-200;
+  const firstFlight=Math.round(stair.box[0]+stair.flight_width_mm/2);
+  return {W,D,T,H,top,firstFlight,floors,parts};
+}
+
+// View from outside. Looking at the north face, east is on the left.
+// Section A looks east, B looks north. Objects exactly on the plane
+// are included on the retained side only.
+export function projection(model,side,axis,offset) {
+  const section=side==="section";
+  const direction=section?(axis==="x"?"west":"south"):side;
+  const alongY=direction==="east" || direction==="west";
+  const horizon=alongY?model.D:model.W;
+  const reverse=direction==="north" || direction==="west";
+  const forward=direction==="south" || direction==="west";
+  const lines=[];
+  for(const p of model.parts) {
+    const a=alongY?p.x:p.y, b=alongY?p.u:p.v;
+    const start=alongY?p.y:p.x, end=alongY?p.v:p.u;
+    const gap=forward?a:(alongY?model.W:model.D)-b;
+    if (section) {
+      if(b<=offset) continue;
+    } else {
+      // Only panel infills embedded in this external wall. Piers and
+      // lintels between them form one continuous façade in elevation.
+      if ((p.kind!=="door" && p.kind!=="window") || gap>=model.T ||
+          (forward?b:(alongY?model.W:model.D)-a)>model.T) continue;
+    }
+    lines.push({kind:p.kind,index:p.index,start:reverse?horizon-end:start,
+      span:end-start,z:p.z,height:p.w-p.z,depth:gap,cut:section&&a<offset});
+  }
+  lines.sort((a,b)=>b.depth-a.depth);
+  return {lines,horizon};
+}
+
+function furnish(floors) {
+  // Indicative extrusions of verified object footprints for the viewer.
+  // Never write these into the IFC model, dimensioned views or quantities.
+  const heights={sofa:440,table:400,desk:740,chair:440,storage:1950,
+    counter:880,bed:450,shower:85,toilet:460,basin:830};
+  const items=[];
+  for (const [index,f] of floors.entries()) {
+    const z=f.level.elevation_mm;
+    for (const obj of f.objects||[]) {
+      const r=rectangle(obj.polygon);
+      const h=heights[obj.kind];
+      if (!r || !Number.isFinite(h)) continue;
+      const {x,y,u,v}=r;
+      const kind=["sofa","bed","chair"].includes(obj.kind)?"linen":
+        ["shower","toilet","basin"].includes(obj.kind)?"ceramic":"wood";
+      const topOnly=["desk","table"].includes(obj.kind) && Math.min(u-x,v-y)>180;
+      items.push({...r,index,z:topOnly?z+h-65:z,w:z+h,kind});
+      if (topOnly) for(const a of [x+25,u-75])for(const b of [y+25,v-75]) {
+        items.push({index,x:a,y:b,u:a+50,v:b+50,z,w:z+h-65,kind});
+      }
+      // Upholstery and fitting relief stays inside each plan footprint.
+      // Choose the bed head closest to its room boundary.
+      const room=rectangle(f.cells?.find(c=>c.number===obj.cell)?.polygon) ||
+        {x:0,y:0,u:f.width*1000,v:f.depth*1000};
+      const along=obj.kind==="bed"?u-x<v-y:u-x>=v-y;
+      const nearest=along?y-room.y<=room.v-v:x-room.x<=room.u-u;
+      const width=along?u-x:v-y, depth=along?v-y:u-x;
+      function detail(a,b,l,d,height,material) {
+        if(width<a+l||depth<b+d||l<=0||d<=0)return;
+        const near=nearest?b:depth-b-d;
+        const left=x+(along?a:near),base=y+(along?near:a);
+        items.push({index,x:left,y:base,u:left+(along?l:d),v:base+(along?d:l),
+          z:z+h,w:z+height,kind:material});
+      }
+      if(obj.kind==="sofa"){
+        detail(0,0,width,150,795,"linen");
+        detail(0,150,135,depth-150,620,"linen");
+        detail(width-135,150,135,depth-150,620,"linen");
+        const size=(width-270)/3;
+        for(let i=0;i<3;i++)detail(139+size*i,157,size-8,depth-165,490,"cushion");
+      }else if(obj.kind==="bed"){
+        const count=width>=1290?2:1, span=width/count;
+        detail(0,0,width,65,880,"wood");
+        for(let i=0;i<count;i++)detail(i*span+span*.1,130,span*.8,375,575,"ceramic");
+        detail(0,590,width,depth-590,520,"cushion");
+        detail(0,depth-350,width,245,535,"linen");
+      }else if(obj.kind==="chair")detail(0,0,width,42,780,"linen");
+      else if(obj.kind==="toilet")detail(0,0,width,170,800,"ceramic");
+      else if(obj.kind==="counter") {
+        detail(0,0,width,depth,910,"ceramic");
+        detail(80,65,510,depth-130,920,"linen");
+        for(let cut=0;cut<4;cut++)detail(width-610+285*(cut%2),55+230*Math.floor(cut/2),200,190,920,"frame");
+      }
+    }
+  }
+  return items;
+}
+
+function frames(part) {
+  if (!["door","window"].includes(part.kind)) return [part];
+  const {x,y,u,v,z,w}=part;
+  const along=u-x>v-y;
+  const span=along?u-x:v-y;
+  if(span<200) return [part];
+  const trim=(start,end,lo,hi)=>({
+    ...part,kind:"frame",z:lo,w:hi,
+    ...(along?{x:x+start,u:x+end,y:y-8,v:v+8}:{y:y+start,v:y+end,x:x-8,u:u+8})
+  });
+  const result=[part,trim(0,55,z,w),trim(span-55,span,z,w),trim(55,span-55,w-55,w)];
+  if(part.kind==="window"){
+    result.push(trim(55,span-55,z,z+55));
+    const panes=Math.ceil(span/1300);
+    for(let i=1;i<panes;i++)result.push(trim(span*i/panes-19,span*i/panes+19,z+55,w-55));
+  }
+  return result;
+}
+
+export function displayBoxes(model,{mode,axis,offset,storey,furnished}) {
+  const all=model.parts.flatMap(frames);
+  if (furnished) all.push(...furnish(model.floors));
+  const result=[];
+  for (const p of all) {
+    if(storey>=0 && storey!==p.index) continue;
+    let {x,y,z,u,v,w}=p;
+    const cap=p.index*model.H+1250;
+    let edge="";
+    if (mode==="slice") {
+      if(axis==="x" && x<offset){x=offset;edge="x";}
+      if(axis==="y" && y<offset){y=offset;edge="y";}
+    } else if(mode==="plan") {
+      if(w>cap){w=cap;edge="z";}
+      if(["door","window","frame"].includes(p.kind)) continue;
+    } else if(mode==="explode" && storey<0) {
+      z+=p.index*2100;
+      w+=p.index*2100;
+    }
+    if(x>=u||y>=v||z>=w)continue;
+    result.push({x,y,z,u,v,w,kind:p.kind,edge});
+  }
+  return result;
+}
