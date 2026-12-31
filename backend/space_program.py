@@ -550,8 +550,25 @@ async def spatial_export(floors, lang):
         "Content-Disposition": 'attachment; filename="SMK-ETUDE.ifc"', "Cache-Control": "private, no-store"})
 
 
+class StackMove(Input):
+    index: int = Field(strict=True, ge=0, le=2)
+    id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,24}$")
+    offset_mm: int = Field(strict=True, ge=-1000, le=1000)
+
+
 class StackBrief(Brief):
     compact: bool = Field(default=False, strict=True)
+    optimize: bool = Field(default=False, strict=True)
+    moves: list[StackMove] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def check_options(self):
+        if self.compact and self.optimize:
+            raise ValueError("Select one distribution")
+        if (len({(m.index,m.id) for m in self.moves}) != len(self.moves)
+                or any(not m.offset_mm or (m.id == "hall" and m.index) for m in self.moves)):
+            raise ValueError("One nonzero adjustment per element")
+        return self
 
 
 class StackChoice(StackBrief):
@@ -567,10 +584,21 @@ async def stack(pid, user, body):
     _, scope = await access(pid, user)
     kw = dict(token=body.token, confirmed=body.confirmed) if isinstance(body, StackChoice) else {}
     try:
-        return await run_in_threadpool(level_review.review, scope, body.text, body.lang, compact=body.compact, **kw)
+        return await run_in_threadpool(level_review.review, scope, body.text, body.lang,
+                                       compact=body.compact, optimize=body.optimize,
+                                       moves=[m.model_dump() for m in body.moves], **kw)
     except ValueError as exc:
         raise HTTPException(422, "Vérifier les niveaux et l’escalier." if body.lang == "fr"
                             else "Check storeys and staircase.") from exc
+
+
+@router.post("/levels/compare")
+async def compare_modes(pid: str, body: Brief, user=Depends(director)):
+    await access(pid, user)
+    try:
+        return await run_in_threadpool(level_review.compare_modes, body.text, body.lang)
+    except ValueError as exc:
+        raise HTTPException(422, "Vérifiez le programme. / Check the brief.") from exc
 
 
 @router.post("/levels/review")
@@ -585,7 +613,7 @@ async def preview_stack(pid: str, body: StackChoice, user=Depends(director)):
 
 
 @router.post("/levels/export/{fmt}")
-async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc"], body: StackExport,
+async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc", "zip"], body: StackExport,
                        user=Depends(director), sheet_style: StackStyle = "classic"):
     floors = (await stack(pid, user, body))["floors"]
     return await render_stack(floors, body, fmt, sheet_style)
@@ -594,6 +622,14 @@ async def export_stack(pid: str, fmt: Literal["dxf", "pdf", "png", "ifc"], body:
 async def render_stack(floors, body, fmt, sheet_style):
     if body.index >= len(floors):
         raise HTTPException(422, "Niveau inconnu." if body.lang == "fr" else "Unknown storey.")
+    if fmt == "zip":
+        if sheet_style != "classic":
+            raise HTTPException(422, "Le ZIP comprend les deux vues. / Both styles are included.")
+        import level_exchange
+        data = await _checked_file(level_exchange.exchange, floors, body.lang)
+        return Response(data, media_type="application/zip",headers={
+            "Content-Disposition": 'attachment; filename="SMK-ECHANGE.zip"',
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
     if sheet_style == "both":
         if fmt != "pdf":
             raise HTTPException(422, "Le dossier complet requiert le PDF." if body.lang == "fr" else
@@ -715,7 +751,10 @@ def display_stack(result, lang):
         building = scene(floors, lang)
     except ValueError:
         building = None
-    return dict(result, scene=building, floors=[_with_sheets(f, lang, comfort=review(f, lang)) for f in floors])
+    from level_edits import handles, metrics
+    return dict(result, scene=building, metrics=metrics(floors),
+                floors=[_with_sheets(f, lang, comfort=review(f, lang),
+                                     handles=handles(f, lang, floors=floors)) for f in floors])
 
 
 SectionInput = dict[Literal["slab","target","ceiling","flight","landing"],
@@ -757,6 +796,10 @@ async def save_stack(pid: str, body: StackSave, user=Depends(director)):
     study = dict(layout="levels", text=body.text, lang=body.lang, section=body.section)
     if body.compact:
         study["compact"] = True
+    if body.optimize:
+        study["optimize"] = True
+    if body.moves:
+        study["moves"] = [m.model_dump() for m in body.moves]
     return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))
 
 
@@ -765,8 +808,13 @@ class SavedFloor(Reprint):
 
 
 @router.post("/levels/history/{key}/export/{fmt}")
-async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "ifc"],
+async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "ifc", "zip"],
                         body: SavedFloor, user=Depends(director), sheet_style: StackStyle = "classic"):
+    floors = await saved_stack(pid, key, body, user)
+    return await render_stack(floors, body, fmt, sheet_style)
+
+
+async def saved_stack(pid, key, body, user):
     _, scope = await access(pid, user)
     item = await org.db.design_studies.find_one({**scope, "id": key, "layout": "levels"},
                                                {"_id": 0, "study": 1, "plan": 1})
@@ -781,4 +829,41 @@ async def reprint_stack(pid: str, key: str, fmt: Literal["dxf", "pdf", "png", "i
         await run_in_threadpool(level_review.validate_stack, floors)
     except ValueError as exc:
         raise HTTPException(409, "Niveaux incompatibles / Incompatible levels") from exc
-    return await render_stack(floors, body, fmt, sheet_style)
+    return floors
+
+
+@router.post("/levels/check")
+@router.post("/levels/history/{key}/check")
+async def check_exchange(pid: str, request: Request, key: str | None = None, user=Depends(director)):
+    """Read the ZIP in memory and compare only against the approved project."""
+    from starlette.formparsers import MultiPartParser, MultiPartException
+    from starlette.datastructures import UploadFile
+    from guide_routes import bounded
+    import level_exchange
+    await access(pid,user)
+    limit=level_exchange.LIMIT
+    buf = await bounded(request, "multipart/form-data", limit+65536)
+
+    async def stream():
+        yield buf
+        yield b""
+
+    try:
+        form=await MultiPartParser(request.headers,stream(),max_files=1,max_fields=1).parse()
+        try:
+            choice, item = form.get("choice"),form.get("file")
+            if not isinstance(choice,str) or len(choice)>32768 or not isinstance(item,UploadFile):
+                raise ValueError
+            body=(SavedFloor if key is not None else StackExport).model_validate_json(choice)
+            raw=await item.read(limit+1)
+            if len(raw)>limit:
+                raise HTTPException(413,"ZIP trop volumineux. / ZIP too large.")
+        finally:
+            await form.close()
+    except (ValueError,MultiPartException) as exc:
+        raise HTTPException(422,"Étude et ZIP requis. / Study and ZIP required.") from exc
+    floors = (await saved_stack(pid,key,body,user) if key is not None else
+              (await stack(pid,user,body))["floors"])
+    if body.index>=len(floors):
+        raise HTTPException(422, "Niveau inconnu. / Unknown storey.")
+    return await _checked_file(level_exchange.exchange,floors,body.lang,raw)

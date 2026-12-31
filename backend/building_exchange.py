@@ -134,9 +134,10 @@ def package(stack, lang="fr", *, studio=False, views=False):
     return target.getvalue()
 
 
-def _read(raw, names, *, studio=False):
+def _read(raw, names, *, studio=False, extra_names=()):
     """Do not extract paths, process nested archives or open user PDF/IFC content."""
     extras = {"facade-coupe.pdf", "facade-coupe.dxf", "coupe.pdf", "coupe.dxf", "planches.pdf", "maquette.ifc", "manifeste.json", "controle.txt"}
+    extras.update(extra_names)
     if not raw.startswith(b"PK\x03\x04") or len(raw) > LIMIT:
         raise ValueError("Expected small ZIP")
     returned = {}

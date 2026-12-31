@@ -1,0 +1,125 @@
+"""Checked transfer of a confirmed, rectangular multilevel study. No client file storage."""
+from csv import writer
+from io import BytesIO, StringIO
+import json
+from threading import BoundedSemaphore
+from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
+from zlib import error as CompressionError
+
+from fastapi import HTTPException
+from building_exchange import _read, LIMIT
+from building_readback import signature, compare
+from level_review import validate_stack
+from architecture_engine import digest
+import bim_geometry
+import spatial_ifc
+import studio_cad
+import studio_sheets
+import plan_sheets
+
+# Limit full-building replays on the free single-instance worker.
+_GATE = BoundedSemaphore(1)
+
+
+def _paths(floors):
+    validate_stack(floors)
+    return ["01-RDC.dxf","02-R1.dxf","03-R2.dxf"][:len(floors)]
+
+
+def _csv(floors,fr):
+    out=StringIO(newline="")
+    rows=writer(out, delimiter=";")
+    rows.writerow(["Niveau","Altitude (mm)","N°","Pièce","Surface (m²)","Surface utile (m²)"] if fr else
+                  ["Storey","Elevation (mm)","No.","Room","Area (m²)","Net area (m²)"])
+    def text(v):
+        return "'"+v if v.lstrip().startswith(("=","+","-","@")) else v
+    for p in floors:
+        level=p["level"]
+        for c in p["cells"]:
+            area=format(c["area_mm2"]/1e6,".6f").rstrip("0").rstrip(".")
+            if fr:
+                area=area.replace(".",",")
+            rows.writerow([text(level["label"]),level["elevation_mm"],c["number"],text(c["name"]),area,
+                           "0" if c["role"]=="stairs" else area])
+    return out.getvalue().encode("utf-8-sig")
+
+
+def _make(floors,lang):
+    names=_paths(floors)
+    quantities=bim_geometry.scene(floors,lang)["quantities"]
+    model=spatial_ifc.export(floors,lang)
+    for k,entity in (("spaces","SPACE"),("storeys","BUILDINGSTOREY"),("walls","WALL"),
+                     ("windows","WINDOW"),("doors","DOOR"),("stairs","STAIR")):
+        if model.count(("=IFC"+entity+"(").encode())!=quantities[k]:
+            raise ValueError("Inconsistent IFC counts")
+    if b"IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)" not in model:
+        raise ValueError("IFC length unit")
+    fr=lang=="fr"
+    meta={"format":"SMK-33","status":"concept","units":"mm","origin_xy":[0,0],"revision":digest(floors),
+          "levels":[],"quantities":quantities,"assumptions":bim_geometry.assumptions(floors,lang)}
+    buf=BytesIO()
+    with ZipFile(buf,"w",compression=ZIP_DEFLATED,compresslevel=5) as z:
+        z.writestr("Maquette.ifc",model)
+        z.writestr("Surfaces.csv",_csv(floors,fr))
+        z.writestr("Planches.pdf",plan_sheets.dossier(floors,lang))
+        for name,f in zip(names,floors,strict=True):
+            info=f["level"]
+            reference=None
+            for style in ("technique","presentation"):
+                drawing=studio_sheets.scene(f,lang,style)
+                data=studio_cad.dxf(f,lang,style,drawing=drawing)
+                marks=signature(data)
+                if style=="technique":
+                    reference=marks
+                    signature(data,visible=True)
+                    if sum(marks["SMK-COTES"].values())!=len(f["dimensions"]):
+                        raise ValueError("Incomplete dimensions")
+                    meta["levels"].append(dict(file=name,label=info["label"],elevation_mm=info["elevation_mm"],
+                        height_mm=info["stairs"]["floor_height_mm"],dimensions=len(f["dimensions"]),
+                        print_scale=drawing.scale,usable_m2=f["usable_area"]))
+                elif marks!=reference:
+                    raise ValueError("Mismatched geometry")
+                z.writestr(name if style=="technique" else "Presentation/"+name,data)
+        z.writestr("Manifeste.json",json.dumps(meta,ensure_ascii=False,indent=2).encode())
+        notes=("Esquisse SMK · Hors exécution\nOuvrir les DXF de la racine en mm dans une copie de travail. "
+               "Conserver l’origine XY. Reporter une seule fois les altitudes du manifeste. Imprimer le PDF en A3 à 100 %. "
+               "Vérifier séparément les baies, les trémies et les niveaux de l’IFC4.\n"
+               "Pour comparer une reprise, réexporter les niveaux en DXF texte UTF-8 avec les calques SMK et les noms d’origine. "
+               "Compresser uniquement ces DXF. Le contrôle 2D porte sur certains calques, dont les points de cote. "
+               "Il ne valide ni la mise en page, ni la structure, ni un IFC réimporté." if fr else
+               "SMK concept · Not for construction\nUse a copy. Import root DXFs in mm keeping the XY origin. Apply manifest elevations once. "
+               "Print at 100% on A3. Separately check openings, voids and storeys in IFC4.\n"
+               "Re-export UTF-8 DXFs with original SMK layers and filenames. Zip only the returned DXFs. "
+               "Only selected 2D layers including dimension endpoints are compared. Layout, structure and returned IFC are outside this check.")
+        z.writestr("Controle.txt",(notes+"\n\n"+"\n".join(meta["assumptions"])).encode())
+    if len(buf.getvalue())>LIMIT:
+        raise ValueError("Archive exceeds roundtrip limit")
+    return buf.getvalue()
+
+
+def _check(floors,lang,raw):
+    names=_paths(floors)
+    fr=lang=="fr"
+    try:
+        files=_read(raw,names,studio=True,extra_names={"surfaces.csv"})
+    except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
+        raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
+                            "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc
+    rows=[]
+    for name,p in zip(names,floors,strict=True):
+        if name not in files:
+            issues=["Niveau absent." if fr else "Missing floor."]
+        else:
+            expected=signature(studio_cad.dxf(p,lang,"technique"),visible=True)
+            issues=compare(expected,files[name],fr,visible=True)
+        rows.append(dict(file=name,label=p["level"]["label"],ok=not issues,issues=issues))
+    return dict(ok=all(r["ok"] for r in rows),levels=rows,revision=digest(floors))
+
+
+def exchange(floors,lang,raw=None):
+    if not _GATE.acquire(timeout=10):
+        raise HTTPException(503,"Export occupé. / Export busy.")
+    try:
+        return _make(floors,lang) if raw is None else _check(floors,lang,raw)
+    finally:
+        _GATE.release()
