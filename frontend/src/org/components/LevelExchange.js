@@ -1,4 +1,5 @@
 import {useState} from "react";
+import LevelTrial from "./LevelTrial";
 import { Files, Download } from "lucide-react";
 import api from "@/org/lib/api";
 import { PrimaryBtn, GhostBtn } from "./kit";
@@ -54,5 +55,6 @@ export default function LevelExchange({fr,run,busy,approved,endpoint,body,floors
           "The original archive can serve as a control. Matching layers do not prove external software use, IFC correctness or print quality.")}</p>
       </div>}
     </div>
+    <LevelTrial fr={fr} scope={endpoint.split("/levels/")[0]} report={report} canExport={!disabled}/>
   </details>;
 }

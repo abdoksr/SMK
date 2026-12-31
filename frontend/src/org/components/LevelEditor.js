@@ -81,7 +81,7 @@ function Sketch({floor,handles,item,choose,delta,move,busy,fr}) {
         onPointerDown={e=>{
           if(busy||!e.isPrimary)return;
           if (!active)choose(v.id);
-          e.currentTarget.setPointerCapture(e.pointerId);
+          e.currentTarget.ownerSVGElement.setPointerCapture(e.pointerId);
           drag.current={pointer:e.pointerId,x:e.clientX,y:e.clientY,offset:active?delta:0};
         }}>
         <title>{v.label}</title><circle r={1.6*unit} fill="transparent"/>
@@ -139,7 +139,7 @@ export function LevelEditor({index,result,moves,payload,path,fr,run,busy,apply})
             type="number" step={1} min={min} max={max} value={amount} disabled={busy} onChange={e=>update(e.target.value)}/>
         </div>
         <input aria-label={tr("Décalage en mm","Offset in mm")} type="range" min={min} max={max} step="1"
-          className="block w-full" disabled={busy} value={valid?delta:0} onChange={e=>update(e.target.value)}/>
+          className="block w-full" style={{accentColor:"var(--org-accent)"}} disabled={busy} value={valid?delta:0} onChange={e=>update(e.target.value)}/>
         <div className="flex justify-between gap-1 text-xs" style={muted}>
           <span>{item.axis==="x"?tr("Ouest","West"):tr("Sud","South")} {min} mm</span>
           <span>{item.axis==="x"?tr("Est","East"):tr("Nord","North")} +{max} mm</span>
@@ -158,7 +158,7 @@ export function LevelEditor({index,result,moves,payload,path,fr,run,busy,apply})
       <Issues items={candidate.data.issues} fr={fr}/>
       {approvedReport(candidate.data)&&<>
         <p>{candidate.next.moves.length?item.label+" · "+(delta>0?"+":"")+delta+" mm":tr("Retour à la variante initiale.","Restore original layout.")}
-          {" · "}{tr("Nouvelle version vérifiée. L’original enregistré est conservé.","Revision checked. The saved original is kept.")}</p>
+          {" · "}{tr("Nouvelle version vérifiée. Les versions enregistrées sont conservées.","Revision checked. The saved original is kept.")}</p>
         {changes.map(([label,change],i)=><div className="flex flex-wrap justify-between gap-1" key={i}><span>{label}</span><b>{change}</b></div>)}
         {!changes.length&&<p>{tr("Surfaces inchangées.","Areas unchanged.")}</p>}
         <PrimaryBtn testId="levels-move-apply" disabled={busy} onClick={()=>apply(candidate.next,candidate.data)}>
