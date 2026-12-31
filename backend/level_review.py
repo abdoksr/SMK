@@ -8,18 +8,25 @@ from architecture_engine import digest
 _GATE = BoundedSemaphore(1)
 
 
-def review(scope, text, lang, *, token=None, confirmed=False, compact=False):
+def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, moves=()):
     from levels import generate
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
     try:
-        result = generate(text, lang, compact=compact)
+        if optimize or moves:
+            import level_edits
+            result = level_edits.generate(text, lang, compact=compact, optimize=optimize, moves=moves)
+        else:
+            result = generate(text, lang, compact=compact)
     finally:
         _GATE.release()
     floors = result.get("floors", [])
     if result["feasible"]:
         validate_stack(floors)
-    key = digest(["levels-2.12", scope, text, lang, compact, floors]) if result["feasible"] else None
+    fields = ["levels-2.12", scope, text, lang, compact, floors]
+    if optimize or moves:
+        fields.extend(["adjustments-30", optimize, moves])
+    key = digest(fields) if result["feasible"] else None
     if token is not None:
         if not confirmed:
             raise HTTPException(422, "Confirmez les niveaux." if lang == "fr" else "Confirm floor layouts.")
@@ -42,3 +49,13 @@ def validate_stack(floors):
     from levels import aligned
     if not aligned(floors):
         raise ValueError("Inconsistent landings or drawing")
+
+def compare_modes(text, lang):
+    """Numbers only, approval and all drawing routes still go through review()."""
+    from level_edits import options
+    if not _GATE.acquire(timeout=12):
+        raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
+    try:
+        return options(text, lang)
+    finally:
+        _GATE.release()
