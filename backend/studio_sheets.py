@@ -15,6 +15,7 @@ from shapely import Polygon, LineString, box, get_parts, union_all
 import architecture_cad as cad
 from architecture_files import _Vector, BOLD, REG, _area, _clean
 import guide_files
+import sheet_finish
 from sheet_annotations import _fit
 
 INK, SOFT, WINE = "#272320", "#6B635C", "#861831"
@@ -175,6 +176,8 @@ def floor_tone(d,role,poly):
         return
     x,y,r,t=poly.bounds
     pitch=max(4*d.scale,215 if wood else 300 if bath else 525 if garden else 600)
+    if d.regular and wood:
+        sheet_finish.planks(d,poly,pitch)
     def joint(a,b):
         for part in get_parts(poly.intersection(LineString([a,b]))):
             if part.geom_type=="LineString" and part.length>1:
@@ -489,7 +492,12 @@ def _labels(d):
             pts=size-.65
             w=(max(stringWidth(name,BOLD,size),stringWidth(area,REG,pts))*1.08/mm+2.5)*k
             h=(size*.8+2.25)*k
-            seat=locate(w+1.3*k,h+1.3*k) or locate(w,h)
+            tag=5.8*k if d.regular and c.get("number") and size>=7 else 0
+            seat=locate(w+tag+1.3*k,h+1.3*k)
+            if not seat:
+                tag=0
+                seat=locate(w+1.3*k,h+1.3*k) or locate(w,h)
+            w+=tag
             if not seat:
                 continue
             x,y=seat
@@ -501,6 +509,8 @@ def _labels(d):
                     a=(start+i*30)*pi/180
                     shape.append((x+dx*(w/2-rad)+rad*cos(a),y+dy*(h/2-rad)+rad*sin(a)))
             d.path(shape,"ETIQUETTES",None,.1,WHITE)
+            if tag:
+                x=sheet_finish.references(d,c["number"],x,y,w,h,tag)
             d.text((x,y+h*.187),name,size,INK,True)
             d.text((x,y-h*.179),area,pts,SOFT)
             break
@@ -580,6 +590,9 @@ def scene(plan,lang="fr",style="presentation"):
     _floors(d)
     if d.colour:
         _rugs(d)
+    if d.regular and d.colour:
+        sheet_finish.contact(d)
+        sheet_finish.entry(d)
     _openings(d)
     def draw_symbol(points,layer,color="#514740",weight=.16,fill=None,dashed=False):
         if not d.colour:
@@ -642,6 +655,8 @@ def _dimensions(d,out):
             _line(out,[(x-1.15,y-1.15),(x+1.15,y+1.15)],color,.23)
     for a,b,v,value,i in data:
         size=8.6 if i<2 else 7.3
+        if d.regular and i>=2 and (abs(b[0]-a[0])+abs(b[1]-a[1]))>13:
+            size=8.3
         face=BOLD if i<2 else REG
         length=stringWidth(value,face,size)/mm+1.15
         x,y=(a[0]+b[0])/2,(a[1]+b[1])/2

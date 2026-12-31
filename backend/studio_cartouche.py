@@ -52,9 +52,11 @@ def panel(d, out):
         out.path(rectangle(x, y, w, h), None, 0, ink)
 
     fill(283,10,126,277,"#F6F4EF")
-    fill(283,286.2,126,.8,TEAL)
     fill(294,253,38,24.6,TEAL)
     _logo(out)
+    from sheet_finish import PETROL, COPPER
+    accent=PETROL if d.colour else COPPER
+    fill(283,286.2,126,.8,accent)
     tx(right,271,tr("ÉTUDE DE NIVEAU","FLOOR STUDY"),9.4,BOLD,INK,"right",59)
     tx(right,262,tr("Cotes en mètres","Dimensions in metres"),9.6,REG,TEAL,"right",59)
     divider(247)
@@ -79,7 +81,9 @@ def panel(d, out):
         omit = i >= len(inside)
         suffix = tr(" (hors total)"," (excluded)") if omit else ""
         ink = SOFT if omit else INK
-        tx(left,y,f"{cell['number']:02d}",min(size,8.6),BOLD,"#986338")
+        badge=min(pitch*.72,5.6)
+        fill(left,y-badge/2,badge,badge,"#D8E4E2" if not omit else "#E6E3DD")
+        tx(left+badge*.5,y,f"{cell['number']:02d}",min(size,8.6),BOLD,PETROL,"center",badge-.5)
         tx(left+9,y,cell["name"]+suffix,size,REG,ink,limit=69)
         tx(right,y,_area(poly.area/1e6,d.lang),size,REG,ink,"right",20)
         divider(y-.5*pitch)
@@ -100,6 +104,10 @@ def panel(d, out):
     tx(left+13,80.8,tr("Débattement ou limite ouverte","Door swing or open boundary"),9.5)
     if d.callouts:
         tx(left,73.5,tr("Au tableau uniquement · ","Schedule only · ")+", ".join(d.callouts),8.4,REG,SOFT)
+    elif p.get("openings"):
+        doors=sum(o["kind"]=="door" for o in p["openings"])
+        windows=sum(o["kind"]=="window" for o in p["openings"])
+        tx(left,72.4,tr("Portes","Doors")+f"  {doors}     /     "+tr("Fenêtres","Windows")+f"  {windows}",9.4,BOLD,accent)
     divider(65,TEAL,.25)
     stair = level.get("stairs")
     if stair:
@@ -119,8 +127,9 @@ def panel(d, out):
     heading(24,tr("ESQUISSE","SKETCH"))
     tx(right,24,tr("Hors exécution","Not for construction"),9.4,BOLD,TEAL,"right")
     tx(14,279,"SMK   /   STUDIO MADAJI KHAOULA",9.1,BOLD)
+    fill(113,275.6,58,6.8,accent)
     tx(142,279,tr("Présentation","Presentation") if d.colour else tr("Technique","Technical"),
-       10,REG,TEAL,"center",64)
+       10,BOLD,"#FFFFFF","center",55)
     tx(272,279,("M" if d.colour else "C")+f"   /   {idx+1:02d}",9,BOLD,INK,"right")
     for y in (271.5,22.3):
         out.path([(14,y),(272,y)],RULE,.18)
