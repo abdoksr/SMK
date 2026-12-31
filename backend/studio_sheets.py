@@ -310,7 +310,8 @@ def _openings(d):
     for points in g.get("doors",()):
         closed=points[0]==points[-1]
         arc=len(points)>8 and not closed
-        d.path(points,"PORTES",SOFT if arc else INK,.13 if arc else .19,WHITE if closed else None,arc)
+        ink = "#80452E" if arc else INK
+        d.path(points,"PORTES",ink,.24 if arc else .28 if closed else .4,WHITE if closed else None,arc)
 
 
 def _both_directions(d,s,route,cut):
@@ -647,7 +648,10 @@ def _dimensions(d,out):
             entry=(not v and side<0 and d.street is not None and abs(x-d.street)<7*k)
             gap=8.5 if entry else 1.2
             _line(out,[pt(x,span+side*gap*k),pt(x,axis+side*1.65*k)],"#A59D91",.115)
-        data.append((start,end,v,metres(b-a,d.fr),i))
+        value = metres(b-a,d.fr)
+        if d.regular and not d.colour:
+            value = f"{(b-a)/1000:.3f}".replace(".","," if d.fr else ".")
+        data.append((start,end,v,value,i))
     for a,b,v,value,i in data:
         color=INK if i<2 else "#564F48"
         _line(out,[a,b],color,.18 if i<2 else .135)
@@ -794,6 +798,34 @@ def _panel(d,out):
     tx(r,17.9,f"1:{k}",9,BOLD,INK,"right")
 
 
+def _references(d, out):
+    """Align default A and B cuts with the viewer. Keep the markers off the rails."""
+    from audit_openings import tags
+    p, k = d.plan, d.scale
+    stair = (p.get("level") or {}).get("stairs", {})
+    if not d.regular or not stair.get("box"):
+        return
+    copper="#8E4226"
+    cut_x = d.ox+round(stair["box"][0]+stair["flight_width_mm"]/2)/k
+    cut_y = d.oy+int((d.h+1)//2)/k
+    x,y,r,t = view_bounds(d, range(len(d.dims)))
+    for xx, yy, key in ((cut_x, max(26, d.oy+y-8), "A"), (cut_x, min(268,d.oy+t+8), "A"),
+                        (max(8,d.ox+x-8), cut_y, "B"), (min(278,d.ox+r+8),cut_y,"B")):
+        _line(out, rectangle(xx-2.6,yy-2.6,5.2,5.2),None,0,copper)
+        arrow = ([(xx+3,yy-1.6),(xx+4.9,yy),(xx+3,yy+1.6)] if key=="A" else
+                 [(xx-1.6,yy+3),(xx,yy+4.9),(xx+1.6,yy+3)])
+        _line(out,arrow,None,0,copper)
+        out.label(xx,yy,key,8.35,BOLD,WHITE,"center",False)
+    # The swing sector is reserved by the planner. Never redraw or mask the leaf.
+    for o,tag in zip(p["openings"], tags(p), strict=True):
+        if o["kind"]!="door" or not o.get("swing") or o["clear"]/k<9:
+            continue
+        pivot, closed, *_, end = o["swing"]
+        xy = [origin+(a+.395*(b+c-2*a))/k for origin,a,b,c in zip(
+            (d.ox,d.oy),pivot,closed,end,strict=True)]
+        out.label(*xy,tag.split("-")[-1],min(7.5,o["clear"]/k*.6),BOLD,copper,"center",False)
+
+
 def _render(d,out):
     k=d.scale
     def place(p):
@@ -804,6 +836,7 @@ def _render(d,out):
         for at,txt,sz,ink,bold in items:
             out.label(*place(at),txt,sz,BOLD if bold else REG,ink,"center",vertical)
     _dimensions(d,out)
+    _references(d,out)
     direction=d.plan["_guide"].get("street")
     if direction:
         out.label(126,10,direction,8.2,BOLD,SOFT,"center",False)

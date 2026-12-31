@@ -12,10 +12,12 @@ from building_readback import signature, compare
 from level_review import validate_stack
 from architecture_engine import digest
 import bim_geometry
+import audit_openings
 import spatial_ifc
 import studio_cad
 import studio_sheets
 import plan_sheets
+import site_review
 
 # Limit full-building replays on the free single-instance worker.
 _GATE = BoundedSemaphore(1)
@@ -46,22 +48,32 @@ def _csv(floors,fr):
 
 def _make(floors,lang):
     names=_paths(floors)
-    quantities=bim_geometry.scene(floors,lang)["quantities"]
+    access=audit_openings.require(floors)
+    scene=bim_geometry.scene(floors,lang)
+    audit_openings.compare_scene(access, scene["elements"])
+    quantities=scene["quantities"]
     model=spatial_ifc.export(floors,lang)
     for k,entity in (("spaces","SPACE"),("storeys","BUILDINGSTOREY"),("walls","WALL"),
                      ("windows","WINDOW"),("doors","DOOR"),("stairs","STAIR")):
         if model.count(("=IFC"+entity+"(").encode())!=quantities[k]:
             raise ValueError("Inconsistent IFC counts")
+    for row in access["openings"]:
+        if model.count((",'"+row["tag"]+"',").encode("ascii")) != 1:
+            raise ValueError("Missing or repeated IFC tag")
     if b"IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)" not in model:
         raise ValueError("IFC length unit")
     fr=lang=="fr"
     meta={"format":"SMK-33","status":"concept","units":"mm","origin_xy":[0,0],"revision":digest(floors),
-          "levels":[],"quantities":quantities,"assumptions":bim_geometry.assumptions(floors,lang)}
+          "levels":[],"access":access,"quantities":quantities,"assumptions":bim_geometry.assumptions(floors,lang)}
+    meta.update(services=site_review.services(floors),furniture=site_review.furniture(floors))
     buf=BytesIO()
     with ZipFile(buf,"w",compression=ZIP_DEFLATED,compresslevel=5) as z:
         z.writestr("Maquette.ifc",model)
         z.writestr("Surfaces.csv",_csv(floors,fr))
         z.writestr("Planches.pdf",plan_sheets.dossier(floors,lang))
+        from roof_sheet import roof_pdf
+        z.writestr("Toiture.pdf",roof_pdf(floors,lang))
+        z.writestr("Coordination.pdf",site_review.coordination_pdf(floors,lang))
         for name,f in zip(names,floors,strict=True):
             info=f["level"]
             reference=None
@@ -84,13 +96,17 @@ def _make(floors,lang):
         notes=("Esquisse SMK · Hors exécution\nOuvrir les DXF de la racine en mm dans une copie de travail. "
                "Conserver l’origine XY. Reporter une seule fois les altitudes du manifeste. Imprimer le PDF en A3 à 100 %. "
                "Vérifier séparément les baies, les trémies et les niveaux de l’IFC4.\n"
-               "Pour comparer une reprise, réexporter les niveaux en DXF texte UTF-8 avec les calques SMK et les noms d’origine. "
+               "Pour comparer une reprise, réexporter les niveaux en DXF texte UTF-8 avec les calques, données étendues SMK et noms d’origine. "
                "Compresser uniquement ces DXF. Le contrôle 2D porte sur certains calques, dont les points de cote. "
                "Il ne valide ni la mise en page, ni la structure, ni un IFC réimporté." if fr else
                "SMK concept · Not for construction\nUse a copy. Import root DXFs in mm keeping the XY origin. Apply manifest elevations once. "
                "Print at 100% on A3. Separately check openings, voids and storeys in IFC4.\n"
-               "Re-export UTF-8 DXFs with original SMK layers and filenames. Zip only the returned DXFs. "
+               "Re-export UTF-8 DXFs with original SMK layers, XDATA and filenames. Zip only the returned DXFs. "
                "Only selected 2D layers including dimension endpoints are compared. Layout, structure and returned IFC are outside this check.")
+        notes+=("\nLes gaines du diagnostic sont des propositions sans percement de dalle validé.\nRepères par niveau dans le manifeste, les données étendues SMK des DXF et le champ Tag de l’IFC. "
+                "P désigne une porte, F une fenêtre. Les accès décrivent des liaisons et ne certifient pas les dégagements." if fr else
+                "\nShaft positions are proposals only. No slab piercing is approved.\nStorey tags are in the manifest, DXF SMK XDATA and IFC Tag fields. "
+                "P denotes a door, F a window. Logical connections do not certify clearance.")
         z.writestr("Controle.txt",(notes+"\n\n"+"\n".join(meta["assumptions"])).encode())
     if len(buf.getvalue())>LIMIT:
         raise ValueError("Archive exceeds roundtrip limit")
@@ -101,7 +117,7 @@ def _check(floors,lang,raw):
     names=_paths(floors)
     fr=lang=="fr"
     try:
-        files=_read(raw,names,studio=True,extra_names={"surfaces.csv"})
+        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf"})
     except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
         raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
                             "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc

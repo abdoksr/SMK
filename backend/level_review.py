@@ -8,7 +8,7 @@ from architecture_engine import digest
 _GATE = BoundedSemaphore(1)
 
 
-def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, moves=()):
+def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, moves=(), site=None):
     from levels import generate
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
@@ -23,7 +23,20 @@ def review(scope, text, lang, *, token=None, confirmed=False, compact=False, opt
     floors = result.get("floors", [])
     if result["feasible"]:
         validate_stack(floors)
+        from site_review import assess, services
+        errors, notes = assess(floors, site or {}, lang)
+        result["checks"].extend(notes)
+        if errors:
+            result.update(feasible=False, floors=[], issues=errors)
+        else:
+            unserved = services(floors)["unresolved"]
+            if unserved:
+                result["checks"].append(
+                    f"Extraction à résoudre pour {unserved} pièce(s). Étude technique en attente." if lang=="fr"
+                    else f"Exhaust path unresolved in {unserved} room(s). Technical study pending.")
     fields = ["levels-2.12", scope, text, lang, compact, floors]
+    if site:
+        fields.extend(["site-47", site])
     if optimize or moves:
         fields.extend(["adjustments-30", optimize, moves])
     key = digest(fields) if result["feasible"] else None
@@ -47,8 +60,10 @@ def review(scope, text, lang, *, token=None, confirmed=False, compact=False, opt
 
 def validate_stack(floors):
     from levels import aligned
+    from audit_openings import require
     if not aligned(floors):
         raise ValueError("Inconsistent landings or drawing")
+    require(floors)
 
 def compare_modes(text, lang):
     """Numbers only, approval and all drawing routes still go through review()."""

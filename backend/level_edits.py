@@ -14,6 +14,7 @@ from shapely.errors import GEOSException
 from architecture_engine import checked_requirements, digest
 from direct_edit import _partition
 import levels
+import site_review
 from levels_brief import Invalid, read
 from levels_layout import FLIGHT, MIN_WIDTHS
 from plan_changes import _refresh
@@ -65,7 +66,7 @@ def metrics(floors):
         overlap += sum(_opposed(first, other) for first, other in combinations(_doors(p), 2))
     errors = [abs(c["area_mm2"] / (c["requested"]*1e6)-1)
               for c in rooms if not c.get("automatic")]
-    return dict(corridor_m2=round(hall/1e6, 2), corridor_pct=round(100*hall/useful, 2),
+    return dict(**site_review.furniture(floors), corridor_m2=round(hall/1e6, 2), corridor_pct=round(100*hall/useful, 2),
                 useful_m2=round(useful/1e6, 2), rooms_m2=round((useful-hall)/1e6, 2),
                 landing_mm=floors[0]["level"]["landing_depth_mm"],
                 max_error_pct=round(100*max(errors, default=0), 2),
@@ -407,6 +408,20 @@ def _guide_doors(p):
     return sum(_mid(o) != x for o, x in zip(doors, original))
 
 
+def _fit_beds(floors, rules, lang):
+    trial = deepcopy(floors)
+    try:
+        for p in trial:
+            site_review.centre_beds(p)
+        changed = {i for i,p in enumerate(trial) if p != floors[i]}
+        if changed:
+            _validate(trial, rules, lang, changed)
+            return trial
+    except _EXCEPTIONS:
+        pass  # Keep the validated layout if the furniture trial fails.
+    return floors
+
+
 def _balanced(floors, rules, lang):
     # First retain the floor programme within ±2% where possible. If there is
     # already a larger deviation, do not widen it to save more circulation.
@@ -430,10 +445,10 @@ def _balanced(floors, rules, lang):
             changed = {i for i, p in enumerate(plans) if p != floors[i]}
             _validate(plans, rules, lang, changed)
             if metrics(plans)["max_error_pct"] <= max(2, metrics(floors)["max_error_pct"]):
-                return plans, moved
+                return _fit_beds(plans, rules, lang), moved
         except _EXCEPTIONS:
             continue
-    return floors, 0
+    return _fit_beds(floors, rules, lang), 0
 
 
 def _scope(text, lang):

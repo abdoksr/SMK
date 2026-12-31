@@ -1,5 +1,7 @@
 """SMK A3 layout for regular floor plans. All paper coordinates are in mm."""
 from base64 import b64encode
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -59,6 +61,8 @@ def panel(d, out):
     fill(283,286.2,126,.8,accent)
     tx(right,271,tr("ÉTUDE DE NIVEAU","FLOOR STUDY"),9.4,BOLD,INK,"right",59)
     tx(right,262,tr("Cotes en mètres","Dimensions in metres"),9.6,REG,TEAL,"right",59)
+    if level.get("stairs",{}).get("box"):
+        tx(right,256,tr("Coupes initiales A et B","Default cuts A and B"),8.5,REG,TEAL,"right",59)
     divider(247)
     heading(238,tr("PLAN MEUBLÉ","FURNISHED PLAN") if d.colour else tr("PLAN COTÉ","DIMENSIONED PLAN"))
     if z is not None:
@@ -123,9 +127,15 @@ def panel(d, out):
         tx(left,49,metres(d.w,d.fr)+" × "+metres(d.h,d.fr)+" m",10)
         if p.get("via_living"):
             tx(left,42,tr("Exception – accès par le séjour","Exception – access through living room"),9.5,BOLD)
-    divider(34)
+    if stair and stair.get("box"):
+        tx(left,36,tr(f"P = porte   ·   préfixe IFC N{idx}-",f"P = door   ·   IFC prefix N{idx}-"),8.5,REG,SOFT)
+    divider(32)
     heading(24,tr("ESQUISSE","SKETCH"))
     tx(right,24,tr("Hors exécution","Not for construction"),9.4,BOLD,TEAL,"right")
+    from architecture_engine import digest
+    revision = digest([p.get(field) for field in ("geometry", "cells", "openings", "level")])[:8].upper()
+    tx(left,16,tr("Indice  ","Revision  ")+revision,8.5,BOLD,INK)
+    tx(right,16,datetime.now(ZoneInfo("Africa/Casablanca")).date().isoformat(),8.5,REG,SOFT,"right")
     tx(14,279,"SMK   /   STUDIO MADAJI KHAOULA",9.1,BOLD)
     fill(113,275.6,58,6.8,accent)
     tx(142,279,tr("Présentation","Presentation") if d.colour else tr("Technique","Technical"),
@@ -151,5 +161,5 @@ def panel(d, out):
     tx(105,14.3,f"1/{d.scale}",11.5,BOLD)
     tx(129,14.3,tr("A3 à 100 %","A3 at 100%"),9.5,REG,TEAL)
     note = (tr("Mobilier et revêtements indicatifs","Indicative furniture and finishes") if d.colour else
-            tr("Cotes en mètres à vérifier sur site","Dimensions in metres, verify on site"))
+            tr("Cotes brutes en m · finitions à confirmer","Rough sizes in m · confirm finishes"))
     tx(272,14.3,note,9.5,REG,SOFT,"right",94)

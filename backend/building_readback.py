@@ -85,6 +85,17 @@ def _collect(entity, result, visible=False):
                                   for v in args[k]) or float(one(230,"1")) != 1):
         raise ValueError("Invalid elevation")
     counts = result[layer]
+    # Attach the SMK tag to its actual leaf / centreline. A tag moved onto a
+    # different entity is not a match even if both linework sets are unchanged.
+    if (visible and layer in ("SMK-PORTES", "SMK-FENETRES", "SMK-P22-PORTES", "SMK-P22-FENETRES")
+            and "SMK" in args[1001]):
+        start = entity.index((1001,"SMK")) + 1
+        values = entity[start:start+2]
+        if (kind != "LINE" or args[1001].count("SMK") != 1
+                or [k for k,_ in values] != [1000,1000]
+                or (len(entity)>start+2 and entity[start+2][0]!=1001)):
+            raise ValueError("Invalid SMK opening")
+        counts["opening", values[0][1], values[1][1], point(10), point(11)] += 1
     if kind == "TEXT" and (layer in TEXT or layer=="SMK-P22-ANNOTATIONS"):
         h, v = int(one(72, "0")), int(one(73, "0"))
         anchor = point(11 if h or v else 10)

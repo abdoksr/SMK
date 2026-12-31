@@ -4,8 +4,9 @@ from math import isfinite
 from uuid import uuid4
 
 from shapely.geometry.polygon import orient
+from shapely import box
 
-from bim_geometry import assumptions, components, scene
+from bim_geometry import Solid, assumptions, components, scene
 
 __all__ = ["export", "scene"]
 
@@ -82,26 +83,45 @@ class _SpatialModel:
             "slab": ("Dalle", "Slab"), "stair": ("Escalier", "Stair"),
             "flight": ("Volée", "Flight"), "landing": ("Palier", "Landing"),
             "shaft": ("Trémie", "Stair opening"), "patio": ("Patio", "Patio"),
-            "opening": ("Baie", "Opening")
+            "roof": ("Toiture", "Roof"), "parapet": ("Acrotère", "Parapet"),
+            "drain": ("Sortie EP", "Rainwater outlet"), "opening": ("Baie", "Opening")
         }
         counter = self.counts.get(kind, 0)+1
         self.counts[kind] = counter
         return _string(f"{names[kind][self.english]} {counter}")
 
+    def panel_body(self, parent, panel, axis_y):
+        """IFC4 local +Y is the opening direction. Keep the closed solid in place."""
+        if axis_y is None:
+            return self.relative(parent), self.body([panel])
+        dx, dy = axis_y
+        x, y, r, t = panel.shape.bounds
+        # The local +X vector is (dy, -dx); map local (0,0) to its world corner.
+        x0 = x if dx+dy > 0 else r
+        y0 = y if dy-dx > 0 else t
+        origin = self.add("IFCCARTESIANPOINT", f"({_number(x0)},{_number(y0)},0.)")
+        ref_x = self.add("IFCDIRECTION", f"({_number(dy)},{_number(-dx)},0.)")
+        axis = self.add("IFCAXIS2PLACEMENT3D", origin, self.z, ref_x)
+        pos = self.add("IFCLOCALPLACEMENT", parent, axis)
+        w, d = (r-x, t-y) if dy else (t-y, r-x)
+        return pos, self.body([Solid(box(0,0,w,d), panel.z, panel.height)])
+
     def structure(self, host):
         slab = host.kind == "slab"
-        typ = {"wall": ".STANDARD.", "partition": ".PARTITIONING.", "slab": ".FLOOR."}[host.kind]
+        roof = host.kind == "roof"
+        typ = {"wall": ".STANDARD.", "partition": ".PARTITIONING.", "slab": ".FLOOR.",
+               "roof": ".FLAT_ROOF.", "parapet": ".PARAPET."}[host.kind]
         pos = self.relative(self.origin)
-        product = self.add("IFCSLAB" if slab else "IFCWALL", _id(), "$", self.title(host.kind), "$", "$",
+        product = self.add("IFCROOF" if roof else "IFCSLAB" if slab else "IFCWALL", _id(), "$", self.title(host.kind), "$", "$",
                            pos, self.body([host.gross]), "$", typ)
-        group = "Qto_SlabBaseQuantities" if slab else "Qto_WallBaseQuantities"
+        group = "SMK_Roof" if roof else "Qto_SlabBaseQuantities" if slab else "Qto_WallBaseQuantities"
         measures = [("VOLUME", "NetVolume", host.net)]
-        if slab:
+        if slab or roof:
             measures.append(("AREA", "NetArea", host.net*1000/host.gross.height))
         self.measure(product, group, *measures)
         products = [product]
         for cut in host.cuts:
-            label = cut.kind if cut.kind in ("shaft", "patio") else "opening"
+            label = cut.kind if cut.kind in ("shaft", "patio", "drain") else "opening"
             opening_pos = self.relative(pos)
             opening = self.add("IFCOPENINGELEMENT", _id(), "$", self.title(label), "$", "$", opening_pos,
                                self.body([cut.hole]), "$", ".OPENING.")
@@ -112,10 +132,11 @@ class _SpatialModel:
             k = cut.kind.upper()
             x, y, r, t = cut.hole.shape.bounds
             width = max(r-x, t-y)
-            operation = ".DOUBLE_DOOR_FOLDING." if k == "DOOR" and cut.folding else ".NOTDEFINED."
-            infill = self.add("IFC"+k, _id(), "$", self.title(cut.kind), "$", "$", self.relative(opening_pos),
-                              self.body([panel]), "$", _number(panel.height), _number(width),
-                              "."+k+".", operation, "$")
+            pos_panel, body = self.panel_body(opening_pos, panel, cut.axis_y)
+            tag = "'"+cut.tag+"'" if cut.tag else "$"
+            infill = self.add("IFC"+k, _id(), "$", self.title(cut.kind), "$", "$", pos_panel,
+                              body, tag, _number(panel.height), _number(width),
+                              "."+k+".", "."+cut.operation+".", "$")
             self.add("IFCRELFILLSELEMENT", _id(), "$", "$", "$", opening, infill)
             self.measure(infill, "Qto_"+cut.kind.capitalize()+"BaseQuantities",
                          ("AREA", "Area", panel.height*width/1e6),

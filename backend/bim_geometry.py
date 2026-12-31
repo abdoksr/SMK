@@ -10,6 +10,7 @@ from shapely import Polygon, box, get_parts, union_all
 
 from extended_geometry import _rectangles, envelope_shapes
 from plan_quality import audit
+import audit_openings
 
 SLAB = 200
 DOOR = 2100
@@ -39,6 +40,9 @@ class Opening:
     hole: Solid
     clear: float = 0
     folding: bool = False
+    tag: str = ""
+    operation: str = "NOTDEFINED"
+    axis_y: tuple | None = None
 
     def panel(self):
         """Door and window are schematic infill, centred within the host."""
@@ -101,7 +105,7 @@ def _walls(plan, z, height, exterior):
 
     for points in plan["geometry"][kind+"s"]:
         insert(Polygon(points), None)
-    for op in plan["openings"]:
+    for op, tag in zip(plan["openings"], audit_openings.tags(plan), strict=True):
         ids = op["a"], op["b"]
         if exterior != (0 in ids or plan.get("courtyard") in ids):
             continue
@@ -112,7 +116,9 @@ def _walls(plan, z, height, exterior):
         h = {"window": WINDOW, "door": DOOR, "open": height}[op["kind"]]
         if sill+h > height:
             raise ValueError("Opening above ceiling")
-        insert(shape, Opening(op["kind"], Solid(shape, z+sill, h), op["clear"], bool(op.get("folding"))))
+        mode, axis = audit_openings.operation(op)
+        insert(shape, Opening(op["kind"], Solid(shape, z+sill, h), op["clear"],
+                              bool(op.get("folding")), tag, mode, axis))
 
     for items in spans.values():
         continuous = union_all([s for s, _ in items])
@@ -188,6 +194,9 @@ def components(floors, lang):
         outer, _ = envelope_shapes(plan)
         slab = Host("slab", Solid(outer, z-SLAB, SLAB), tuple(cuts))
         hosts = [slab, *_walls(plan, z, height, True), *_walls(plan, z, height, False)]
+        if level and index == len(floors)-1 and not any(c.kind == "patio" for c in cuts):
+            from roof_sheet import roof_hosts
+            hosts.extend(roof_hosts(outer, z+height+SLAB))
         yield index, name, z, rooms, hosts, stair
 
 
@@ -203,6 +212,9 @@ def assumptions(floors, lang):
     ]
     if len(floors) == 1:
         notes.append("Hauteur d’étage supposée de 3 m." if fr else "Assumed storey height of 3 m.")
+    else:
+        notes.append("Toiture non accessible. Dalle 200 mm, acrotères de 450 mm, deux sorties EP proposées. Pentes et collecte à confirmer."
+                     if fr else "Non-accessible roof. Slab 200 mm, parapets 450 mm, two proposed outlets. Verify falls and collection.")
     return notes
 
 
@@ -210,7 +222,7 @@ def scene(floors, lang="fr"):
     """Serializable net prisms. Grouping and quantities refer to IFC products."""
     elements = []
     q = dict(walls=0, spaces=0, area_m2=0, wall_m3=0, partition_m3=0, slab_m2=0,
-             doors=0, windows=0, stairs=0, storeys=len(floors))
+             doors=0, windows=0, stairs=0, storeys=len(floors), roof_m2=0, parapet_m3=0)
 
     def append(index, kind, solid):
         points = [[x, y] for x, y in list(solid.shape.exterior.coords)[:-1]]
@@ -220,8 +232,8 @@ def scene(floors, lang="fr"):
         q["spaces"] += len(spaces)
         q["area_m2"] += sum(s.shape.area for _, s in spaces)/1e6
         for host in hosts:
-            if host.kind == "slab":
-                q["slab_m2"] += host.net*1000/SLAB
+            if host.kind in ("roof", "slab"):
+                q[host.kind+"_m2"] += host.net*1000/SLAB
             else:
                 q["walls"] += 1
                 q[host.kind+"_m3"] += host.net
@@ -231,6 +243,8 @@ def scene(floors, lang="fr"):
                 panel = cut.panel()
                 if panel:
                     append(index, cut.kind, panel)
+                    elements[-1].update(tag=cut.tag, operation=cut.operation,
+                                        axis_y=list(cut.axis_y) if cut.axis_y else None)
                     q[cut.kind+"s"] += 1
         if stair:
             q["stairs"] += 1

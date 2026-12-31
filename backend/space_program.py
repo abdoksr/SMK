@@ -556,7 +556,34 @@ class StackMove(Input):
     offset_mm: int = Field(strict=True, ge=-1000, le=1000)
 
 
+class SiteBrief(Input):
+    # Integer mm and exact room counts. Omitted values remain unknown.
+    width: int | None = Field(default=None, strict=True, gt=0, le=1000000)
+    depth: int | None = Field(default=None, strict=True, gt=0, le=1000000)
+    north: int | None = Field(default=None, strict=True, ge=0, le=1000000)
+    south: int | None = Field(default=None, strict=True, ge=0, le=1000000)
+    east: int | None = Field(default=None, strict=True, ge=0, le=1000000)
+    west: int | None = Field(default=None, strict=True, ge=0, le=1000000)
+    party: list[Literal["north","south","west","east"]] | None = Field(default=None, max_length=4)
+    street: Literal["north","south","east","west"] | None = None
+    kitchen: Literal["open","closed"] | None = None
+    parking: int | None = Field(default=None, strict=True, ge=0, le=20)
+    living: int | None = Field(default=None, strict=True, ge=0, le=36)
+    office: int | None = Field(default=None, strict=True, ge=0, le=36)
+    bedroom: int | None = Field(default=None, strict=True, ge=0, le=36)
+    dressing: int | None = Field(default=None, strict=True, ge=0, le=36)
+    wc: int | None = Field(default=None, strict=True, ge=0, le=36)
+
+    @field_validator("party")
+    @classmethod
+    def party_sides(cls, value):
+        if value and len(value) != len(set(value)):
+            raise ValueError("Repeated party wall")
+        return sorted(value) if value else value
+
+
 class StackBrief(Brief):
+    site: SiteBrief | None = None
     compact: bool = Field(default=False, strict=True)
     optimize: bool = Field(default=False, strict=True)
     moves: list[StackMove] = Field(default_factory=list, max_length=12)
@@ -586,7 +613,8 @@ async def stack(pid, user, body):
     try:
         return await run_in_threadpool(level_review.review, scope, body.text, body.lang,
                                        compact=body.compact, optimize=body.optimize,
-                                       moves=[m.model_dump() for m in body.moves], **kw)
+                                       moves=[m.model_dump() for m in body.moves],
+                                       site=body.site.model_dump(exclude_none=True) if body.site else None, **kw)
     except ValueError as exc:
         raise HTTPException(422, "Vérifier les niveaux et l’escalier." if body.lang == "fr"
                             else "Check storeys and staircase.") from exc
@@ -752,7 +780,10 @@ def display_stack(result, lang):
     except ValueError:
         building = None
     from level_edits import handles, metrics
+    import audit_openings
+    import site_review
     return dict(result, scene=building, metrics=metrics(floors),
+                access=audit_openings.review(floors), services=site_review.services(floors),
                 floors=[_with_sheets(f, lang, comfort=review(f, lang),
                                      handles=handles(f, lang, floors=floors)) for f in floors])
 
@@ -794,6 +825,8 @@ async def save_stack(pid: str, body: StackSave, user=Depends(director)):
     area = round(sum(c["area_mm2"] for f in floors for c in f["cells"] if c["role"] != "stairs") / 1e6, 2)
     plan = dict(kind="levels", floors=floors, area=area, count=sum(len(f["cells"])-1 for f in floors))
     study = dict(layout="levels", text=body.text, lang=body.lang, section=body.section)
+    if body.site:
+        study["site"] = body.site.model_dump(exclude_none=True)
     if body.compact:
         study["compact"] = True
     if body.optimize:

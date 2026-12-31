@@ -17,6 +17,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from shapely import Polygon
 
 import architecture_cad as cad
+from audit_openings import mark_dxf
 from architecture_files import _area, _measured
 from building_readback import signature
 from studio_dxf import _path
@@ -206,6 +207,7 @@ def _check(raw, reference, plan, drawing, center):
     scale = drawing.scale
     technical = drawing.style=="technique"
     doc = ezdxf.read(StringIO(raw.decode("utf-8")))
+    mark_dxf(plan, doc, verify=True)
     audit = doc.audit()
     if audit.errors or audit.fixes or doc.units!=4:
         raise ValueError("Invalid studio drawing")
@@ -283,6 +285,7 @@ def dxf(plan, lang="fr", style="technique", *, drawing=None, source=None):
     _rectangle(doc.modelspace(),back,(left-5)*k,(bottom-5)*k,
                (right-left+10)*k,(top-bottom+10)*k,"#FFFFFF")
     _illustration(doc,drawing,k)
+    mark_dxf(plan, doc)
     _dimensions(doc,drawing,plan,k,style=="technique")
     _sheet(doc,prepared,lang,style,k,center)
     doc.set_modelspace_vport(height=max(top-bottom+18,right-left+18)*k,center=center)
