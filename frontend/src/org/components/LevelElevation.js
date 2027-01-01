@@ -77,6 +77,12 @@ function BlindArcade({arc,k}) {
     <rect x={-pad} y={spring-cap} width={span+2*pad} height={cap-base}
       stroke="#8c4735" strokeWidth="13" fill={depth>800?"#efb197":depth<700?"#df9679":"#e7a288"}/>
     <path d={reveal} fill="#bd6d53"/>
+    {base>100&&<g transform={`translate(0 ${Math.max(120,bottom-840)})`}>
+      <rect width={span} height={Math.min(720,bottom-240)} fill="#61351f"/>
+      {Array.from({length:Math.ceil(span/88)},(_,i)=><rect key={i} x={i*span/Math.ceil(span/88)}
+        width={span/Math.ceil(span/88)*.72} height={Math.min(720,bottom-240)} fill="#956041"/>)}
+      <rect width={span} height={55} y={-55} fill="#ebcbac"/>
+    </g>}
     <path d={`M0 ${bottom}V0a${r} ${rise} 0 0 1 ${span} 0V${bottom}l${-depth*.39} 0
       V${depth*.35}a${r-depth*.195} ${rise} 0 0 0 ${depth*.39-span} 0Z`}
       stroke="#954932" strokeWidth="8" fill="#90432f"/>

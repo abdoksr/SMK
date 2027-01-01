@@ -47,6 +47,7 @@ export function direction(input){
 
 export function describe(o,fr){
   return Object.entries(palette).map(([field,list])=>list.find(row=>row[0]===o[field])?.[fr?1:2])
+    .concat(o.pool?(fr?"Bassin est":"East pool"):null)
     .concat(typeof o.furnished==="boolean"?o.furnished?(fr?"Meublé":"Furnished"):(fr?"Sans mobilier":"Unfurnished"):null)
     .filter(Boolean).join(" · ");
 }

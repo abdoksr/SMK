@@ -128,7 +128,7 @@ def panel(d, out):
         if p.get("via_living"):
             tx(left,42,tr("Exception – accès par le séjour","Exception – access through living room"),9.5,BOLD)
     if stair and stair.get("box"):
-        tx(left,36,tr(f"P = porte   ·   préfixe IFC N{idx}-",f"P = door   ·   IFC prefix N{idx}-"),8.5,REG,SOFT)
+        tx(left,36,tr(f"P = porte   ·   F = fenêtre   ·   préfixe IFC N{idx}-",f"P = door   ·   F = window   ·   IFC prefix N{idx}-"),8.5,REG,SOFT)
     divider(32)
     heading(24,tr("ESQUISSE","SKETCH"))
     tx(right,24,tr("Hors exécution","Not for construction"),9.4,BOLD,TEAL,"right")

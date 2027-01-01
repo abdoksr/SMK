@@ -236,7 +236,10 @@ def services(floors):
         for key in keys:
             if entries[key]["strategy"]=="unresolved":
                 entries[key].update(strategy="extract", shaft=tag)
-    return dict(rooms=list(entries.values()), shafts=shafts,
+    from use_study56 import branches, divider
+    links = branches(floors,entries,shafts)
+    return dict(rooms=list(entries.values()), shafts=shafts, branches=links,
+                divider=divider(floors[0]) if floors else None,
                 unresolved=sum(v["strategy"]=="unresolved" for v in entries.values()))
 
 
@@ -306,6 +309,9 @@ def coordination_pdf(floors, lang="fr"):
         for k in ("stair_treads","fixtures","sanitary","windows","doors"):
             for path in p["geometry"].get(k,[]):
                 draw(path, INK if k=="doors" else TEAL,.24 if k=="doors" else .15)
+        for link in ventilation["branches"]:
+            if link["level"] == i:
+                draw(link["path"],terra,.66)
         for shaft in ventilation["shafts"]:
             a,b,u,v=shaft["box"]
             px,py=xy(a,b)
@@ -319,6 +325,8 @@ def coordination_pdf(floors, lang="fr"):
             mode=room["strategy"]
             desc = tr("Extraction","Extract")+" "+room["shaft"] if mode=="extract" else (
                     tr("Baie à vérifier","Check window") if mode=="window" else tr("Sans solution","Unresolved"))
+            if mode=="branch":
+                desc = tr("Branche","Branch")+" "+room["shaft"]
             label(l,yy,f'{room["room"]:02d}   '+room["name"],9.3,BOLD,limit=col_w-43)
             label(r,yy,desc,9.3,BOLD,terra if mode!="window" else TEAL,"right")
         y_label=82

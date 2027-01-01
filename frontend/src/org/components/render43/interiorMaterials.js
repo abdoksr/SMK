@@ -36,6 +36,29 @@ function makePixels(type,size) {
       const fold=6*x+Math.sin(x+y)*.26;
       n=31*Math.cos(fold)+10*Math.cos(fold*2)+11*rand()-14*(1-v);
       [r,g,b]=[205,186,159];
+    }else if(type==="enamel"){
+      // A subtly rolled tile edge in the glaze. One UV unit per bejmat.
+      const rim=Math.min(u,1-u,3*v,3-3*v);
+      n=4*rand()+5*Math.cos(x+Math.sin(4*y))+4*Math.sin(5*x+8*y)
+        +2*Math.sin(6*x+19*y)-28*Math.exp(-52*rim);
+      [r,g,b]=[242,244,241];
+    }else if(type==="breccia"||type==="calacatta"){
+      // Folded stone strata with discontinuous light mineral inclusions.
+      // All frequencies are integral so each texture tiles seamlessly.
+      const crinkle=.23*Math.cos(8*x-y)+.091*Math.cos(10*x+18*y)+.034*Math.cos(34*x-41*y);
+      const warp=x+2*y+.82*Math.cos(2*x+2*y)+.55*Math.sin(x+4*y)+crinkle;
+      const fault=Math.abs(Math.sin(warp));
+      const split=Math.abs(Math.sin(2*x-y+.72*Math.sin(warp)+.64*crinkle));
+      const line=Math.exp(-21*fault)+.61*Math.exp(-38*split);
+      const stone=Math.cos(warp)+.27*Math.cos(3*x-y+crinkle);
+      n=9*rand()+5*Math.cos(8*warp)+3*Math.sin(7*x-y);
+      if(type==="breccia"){
+        const light=151/(1+Math.exp(-17*(stone-.53)))+67*line;
+        [r,g,b]=[40+light,57+.88*light,44+.78*light];
+      }else{
+        const seam=52*line+14*Math.exp(-4*fault);
+        [r,g,b]=[239-.87*seam,227-seam,212-1.11*seam];
+      }
     }else if(type==="marble"){
       const vein=Math.sin(2*x+2*y+.66*Math.sin(x+4*y)+.27*Math.cos(8*x-y)+.065*Math.cos(10*x+18*y)+.13*rand());
       n=7*rand()+3*Math.sin(x+y)*Math.cos(3*y) - 25*Math.exp(-Math.abs(vein)*19)
@@ -100,8 +123,8 @@ export function interiorMaterials(o) {
   const wood=o.wood==="walnut"?0x865739:0xc38a61;
   const wine=o.bath==="wine";
   const swatches={
-    metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[0x91867b,.8],
-    vein:[wine?0xffeed9:0x42604c,.22,"marble"],
+    metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[wine?0x9d816d:0x827561,.8],
+    vein:[0xffffff,.225,wine?"calacatta":"breccia"],
     wood:[wood,.49,"grain"],oak:[0xffe6c6,.49,"oak"],marble:[0xffffff,.34,"marble"],
     zellige:[0xffffff,.33,"zellige"],cloth:[linen,.91,"cloth"],pillow:[0xf8efd9,.96,"cloth"],
     carpet:[0xffffff,.96,"carpet"],rug:[0xffffff,.95,"rug"], rust:[0x752028,.83,"cloth"],jade:[0x926b4e,.78,"cloth"],
@@ -110,10 +133,10 @@ export function interiorMaterials(o) {
     alabaster:[0xfff0e5,.48,"alabaster"],sheer:[0xfff6e7,.91,"cloth"],
     dark:[0x322c27,.6],brass:[0xd6a263,.32,null,.67],cane:[0xc78b54,.61,"grain"],
     milk:[0xf7eedb,.41],ceramic:[0x732b23,.23],leaf:[0x57713e,.7],ivory:[0xfff8ea,.93],
-    bulb:[0xfff3d9,.61],mirror:[0xced5d1,.26,null,.62]
+    bulb:[0xfff3d9,.61],mirror:[0xbecac2,.072,null,.83],amber:[0x542415,.165]
   };
   (wine?[0x521b22,0x651e29,0x5b2126,0x541a24,0x451217]:[0x1d4026,0x234a30,0x16371e,0x254828,0x1f3925])
-    .forEach((col,i)=>{swatches["glaze"+i]=[col,.11+i*.024,"stucco"];});
+    .forEach((col,i)=>{swatches["glaze"+i]=[col,.135+i*.018,"enamel"];});
   return key=>{
     if(!mats[key]){
       if(key==="shadow"){
@@ -121,10 +144,13 @@ export function interiorMaterials(o) {
       }else{
         const [color,roughness,kind,metalness=0]=swatches[key];
         if(kind&&!maps[kind])maps[kind]=tile(kind);
-        mats[key]=new T.MeshStandardMaterial({color,roughness,metalness,map:kind?maps[kind]:null});
-        if(o.detail&&["cloth","rug","oxblood","travertine","stucco"].includes(kind)){
+        const properties={color,roughness,metalness,map:kind?maps[kind]:null};
+        mats[key]=o.detail&&kind==="enamel"
+          ?new T.MeshPhysicalMaterial({...properties,clearcoat:.48,clearcoatRoughness:.12})
+          :new T.MeshStandardMaterial(properties);
+        if(o.detail&&["cloth","rug","oxblood","travertine","stucco","enamel"].includes(kind)){
           mats[key].bumpMap=maps[kind];
-          mats[key].bumpScale=kind==="oxblood"?.025:.004;
+          mats[key].bumpScale=kind==="oxblood"?.025:kind==="enamel"?.00036:.004;
         }
         if(["voile","alabaster","stucco","bulb","oxblood","leaf","rust","cloth","wood"].includes(key))mats[key].side=T.DoubleSide;
         if(key==="metal"||key==="mirror")mats[key].side=T.DoubleSide;

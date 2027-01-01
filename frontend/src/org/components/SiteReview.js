@@ -98,7 +98,7 @@ export function SiteReview({fr,values,update,busy}){
 }
 
 const total=items=>items.reduce((a,b)=>a+b,0);
-function AccessMap({plan,route,shafts,fr}){
+function AccessMap({plan,route,shafts,branches=[],divider,fr}){
   const i=plan.level.index, w=plan.width*1000, h=plan.depth*1000;
   const pts=points=>points.map(([x,y])=>x+","+(h-y)).join(" ");
   const size=Math.max(w,h)/33;
@@ -112,6 +112,15 @@ function AccessMap({plan,route,shafts,fr}){
         stroke="#284b50" strokeWidth={size*.08} fill={["walls","partitions"].includes(k)?"#284b50":"none"}/>)}</g>)}
     {plan.objects.map((o,j)=><polygon key={j} points={pts(o.polygon)} fill="#294146" fillOpacity=".08"
       stroke="#688180" strokeWidth={size*.045}/>)}
+    {branches.filter(b=>b.level===i).map(b=><polyline key={b.room} points={pts(b.path)}
+      stroke="#a33714" strokeWidth={size*.21} strokeDasharray="130 75" fill="none"/>)}
+    {divider&&<g data-testid="levels-panel-overlay">
+      <rect x={divider.box[0]} y={h-divider.box[3]} width={divider.box[2]-divider.box[0]}
+        height={divider.box[3]-divider.box[1]} fill="#a33714"/>
+      <rect x={divider.clear[0]} y={h-divider.clear[3]} width={divider.clear[2]-divider.clear[0]}
+        height={divider.clear[3]-divider.clear[1]} fill="#65c6b6" fillOpacity=".42"
+        stroke="#156055" strokeWidth={size*.11} strokeDasharray="100 60"/>
+    </g>}
     {plan.cells.map(c=><text x={c.label[0]} y={h-c.label[1]} dominantBaseline="central"
       fontSize={size*1.4} fontWeight="bold" textAnchor="middle" fill="#204340" key={c.number}>{c.number}</text>)}
     {shafts.map(s=><g key={s.id}>
@@ -125,8 +134,11 @@ export function CoordinationReview({fr,index,result,canExport}){
   const tr=(a,b)=>fr?a:b;
   const {access,services,metrics:m,floors}=result;
   const [room,choose]=useState("");
+  const [panelPlan,setPanelPlan]=useState(null);
   if(!access||!services||!floors[index])return null;
   const plan=floors[index];
+  const option=index===0&&services.divider;
+  const showPanel=option&&panelPlan===plan;
   const rooms=plan.cells.filter(c=>c.role!=="stairs");
   const current=rooms.find(c=>String(c.number)===room)||rooms[0];
   const route=access.routes[index+"-"+current.number]||[];
@@ -152,8 +164,20 @@ export function CoordinationReview({fr,index,result,canExport}){
       {" · "}{access.reachable}/{access.spaces} {tr("espaces reliés","connected spaces")}</summary>
     {!access.ok&&<p role="alert">{access.errors.join(" · ")}</p>}
     <div className="grid items-start gap-3 md:grid-cols-2">
-      <AccessMap {...{fr,plan,route}} shafts={services.shafts}/>
+      <AccessMap {...{fr,plan,route}} shafts={services.shafts} branches={services.branches}
+        divider={showPanel?option:null}/>
       <div className="min-w-0 space-y-2">
+        {option&&<div className="rounded-lg p-2" style={{background:"var(--bg)"}}>
+          <label className="flex items-center gap-2 min-h-11 cursor-pointer font-semibold">
+            <input type="checkbox" className="h-5 w-5" data-testid="levels-divider" checked={showPanel}
+              onChange={e=>setPanelPlan(e.target.checked?plan:null)}/>
+            {tr("Simuler une cuisine semi-ouverte","Preview a semi-open kitchen")}</label>
+          {showPanel&&<p className="leading-relaxed">{tr("Écran côté séjour","Living room screen")} · {option.length_mm} mm.
+            {" "}{tr("Ouverture restante","Remaining span")} · {option.gap_mm} mm.
+            {" "}{tr("Pointillés verts","Dashed green area")} · 900 × {option.width_mm} mm.
+            {" "}{tr("Zone libre du mobilier et des battants dessinés. Option hors maquette et métrés.",
+              "Zone clear of drawn furniture and swings. Option excluded from model and quantities.")}</p>}
+        </div>}
         <label className="block font-medium">{tr("Trajet depuis l’entrée","Path from entrance")} · {plan.level.label}
           <select className={input} style={fieldStyle} data-testid="levels-route" value={current.number} onChange={e=>choose(e.target.value)}>
             {rooms.map(c=><option key={c.number} value={c.number}>{c.number} · {c.name}</option>)}
@@ -180,7 +204,12 @@ export function CoordinationReview({fr,index,result,canExport}){
       <h4 className="font-sans text-sm font-semibold">{tr("Ventilation des salles d’eau et WC","Bathroom and WC ventilation")}</h4>
       {services.rooms.map(r=><p key={r.level+"-"+r.room}>{floors[r.level].level.label} · {r.name} — <b>{
         r.strategy==="extract"?tr("Extraction proposée","Proposed extract")+" "+r.shaft:
+          r.strategy==="branch"?tr("Branche vers ","Branch to ")+r.shaft:
           r.strategy==="window"?tr("Baie à vérifier","Check window"):tr("Passage de gaine à résoudre","Resolve duct path")}</b></p>)}
+      {(services.branches||[]).map(b=><p key={b.level+"-"+b.room}>
+        {floors[b.level].level.label} · {name(b.level,b.room)} → {b.shaft} · {b.length_mm} mm.
+        {" "}{tr("Branche en plafond à travers une cloison. Vérifier la hauteur disponible et la traversée.",
+          "Proposed ceiling branch across one partition. Verify headroom and penetration.")}</p>)}
       {services.shafts.map(s=><p key={s.id} className="rounded-lg p-2" style={{background:"var(--bg)"}}>
         <b>{s.id}</b> · {tr("Carré terre cuite sur le schéma, 300 × 300 mm. Angle sud-ouest à","Terracotta square, 300 × 300 mm. Southwest corner at")}
         {" "}X {s.box[0]} / Y {s.box[1]} mm {tr("depuis l’angle sud-ouest du bâtiment.","from the building southwest corner.")}</p>)}

@@ -390,7 +390,9 @@ export function buildInterior(group,model,options={}) {
   if(options.interior&&focus){
     const {x,z,alt,subject:a}=focus;
     const table=focus.items.find(i=>i.kind==="table");
-    const glow=new PointLight(options.night?0xffc087:0xffe6c6,options.night?8:2.1,6);
+    const noon=options.time==="noon",morning=options.time==="dawn";
+    const glow=new PointLight(options.night?0xffc087:morning?0xffdbc2:0xffe6c6,
+      options.night?8:noon?.85:morning?1.55:2.1,6);
     glow.position.set(table?.x??x,alt+height-(table?1.05:.72),table?.z??z);
     group.add(glow);
     if(a){
@@ -405,7 +407,8 @@ export function buildInterior(group,model,options={}) {
           &&Math.min(Math.abs(focus.f+p.y*mm),Math.abs(focus.b+p.y*mm))<model.T*mm);
         for(const p of openings.slice(0,2)){
           const wall=p.y>model.D*.5?focus.f-.25:focus.b+.25;
-          const bounce=new PointLight(0xffebd5,5.6,5.4);
+          const bounce=new PointLight(noon?0xe1eeff:morning?0xffedd7:0xffd5ab,
+            noon?8.6:morning?6.1:5.6,5.4);
           bounce.position.set((p.x+p.u)*mm/2,(p.z+p.w)*mm/2,wall);
           group.add(bounce);
         }

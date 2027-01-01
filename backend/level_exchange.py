@@ -74,6 +74,8 @@ def _make(floors,lang):
         from roof_sheet import roof_pdf
         z.writestr("Toiture.pdf",roof_pdf(floors,lang))
         z.writestr("Coordination.pdf",site_review.coordination_pdf(floors,lang))
+        from use_study56 import pdf as use_pdf
+        z.writestr("Usages.pdf",use_pdf(floors,lang,access,meta["services"]))
         for name,f in zip(names,floors,strict=True):
             info=f["level"]
             reference=None
@@ -107,6 +109,8 @@ def _make(floors,lang):
                 "P désigne une porte, F une fenêtre. Les accès décrivent des liaisons et ne certifient pas les dégagements." if fr else
                 "\nShaft positions are proposals only. No slab piercing is approved.\nStorey tags are in the manifest, DXF SMK XDATA and IFC Tag fields. "
                 "P denotes a door, F a window. Logical connections do not certify clearance.")
+        notes+=("\nUsages.pdf détaille les baies par étage. Les écrans et les branches en plafond sont des études hors IFC et métrés." if fr else
+                "\nUsages.pdf lists openings by storey. Screen and ceiling duct options are excluded from IFC and quantities.")
         z.writestr("Controle.txt",(notes+"\n\n"+"\n".join(meta["assumptions"])).encode())
     if len(buf.getvalue())>LIMIT:
         raise ValueError("Archive exceeds roundtrip limit")
@@ -117,7 +121,7 @@ def _check(floors,lang,raw):
     names=_paths(floors)
     fr=lang=="fr"
     try:
-        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf"})
+        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf"})
     except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
         raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
                             "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc

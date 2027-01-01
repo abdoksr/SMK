@@ -43,7 +43,10 @@ function pixels(name) {
         light=226+noise(u,v,4)*18+noise(u,vein,3,65)*24+noise(u,vein,8,180)*14+
           grain*12-(noise(u,v,74,164)>.33?35:0);
       }else{
-        light=235+noise(u,v,5)*10+noise(u,v,22)*7+grain*21;
+        // Hand-floated mineral finish, from soft trowel marks to fine pinholes.
+        const bend=u+.034*noise(u,v,9,3);
+        light=234+noise(bend,v,7,3)*14+noise(u,v,27,17)*9+grain*24
+          +noise(bend,v,92,8)*6-(grain>.459?26:0);
       }
       r=light;g=light;b=light;
     }

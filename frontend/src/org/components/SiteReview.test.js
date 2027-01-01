@@ -54,3 +54,19 @@ test("unsolved ducts remain visible and private review excludes approval token",
     expect(data.services.unresolved).toBe(1);
   });
 });
+test("the optional kitchen screen toggles without changing the model",()=>{
+  const plan={id:"floor",level:{label:"RDC",index:0},width:9,depth:8,
+    cells:[{number:1,name:"Séjour",role:"living",polygon:[[0,0],[1,1],[0,2]],label:[0,1]}],geometry:{},objects:[]};
+  const divider={box:[7213,200,7293,2200],clear:[6843,2200,7743,3300],width_mm:1100,length_mm:2000,gap_mm:1930};
+  const result={floors:[plan],access:{routes:{"0-1":["0-0","0-1"]},ok:true,doors:[1],windows:[0],openings:[],spaces:1,reachable:1},
+    metrics:{swing_conflicts:0},services:{shafts:[],rooms:[],unresolved:0,divider}};
+  const before=JSON.stringify(result);
+  act(()=>root.render(<CoordinationReview fr index={0} result={result}/>));
+  expect(find("levels-panel-overlay")).toBeNull();
+  click("levels-divider");
+  expect(find("levels-panel-overlay").querySelectorAll("rect")).toHaveLength(2);
+  expect(host.textContent).toContain("1930 mm");
+  click("levels-divider");
+  expect(find("levels-panel-overlay")).toBeNull();
+  expect(JSON.stringify(result)).toBe(before);
+});

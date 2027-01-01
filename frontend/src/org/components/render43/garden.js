@@ -272,18 +272,21 @@ export function buildGarden(group,model,options={}){
     }
   }
 
+  const pool=options.pool&&poolFits(model);
+  if(pool)basin(group,W+4.5,centerZ,night,detail);
   const height=Math.min(9,Math.max(6.7,model.top/1000*.91));
   flora.palm(-2.87,ground,front(-.72),height*.96,.55);
-  flora.palm(W+3.72,ground,front(-1.5),height*1.16,.41);
-  if(!dry){
+  if(!pool)flora.palm(W+3.72,ground,front(-1.5),height*1.16,.41);
+  if(!dry&&!pool){
     flora.palm(W+4.62,ground,front(-3.1),height*.78,.62);
   }
   for(const s of [-1,1]){
     const x=s<0?-2.29:W+2.28;
     const z=front(-D*.8);
-    if(!dry||s<0)flora.olive(x,ground,z,s<0?1.27:1.04);
+    if((!dry&&!pool)||s<0)flora.olive(x,ground,z,s<0?1.27:1.04);
     for(let k=0;k<Math.min(22,D+5);k++){
       const d=front(1.68-k*.92);
+      if(pool&&s>0&&Math.abs(d-centerZ)<4.4)continue;
       if(k%3===1)flora.shrub(x,ground,d,.83);
       flora.aloe(x+s*rand()*.91,ground,d,.53+rand()*.57,k%2===0);
     }
@@ -312,4 +315,36 @@ export function buildGarden(group,model,options={}){
   gardenBeds.finish(group,"Parvis · accès",true);
   plants.finish(group,"Jardin",true);
   lanterns.finish(group,"Luminaires",false,true);
+}
+
+// Option d'esquisse indépendante des quantités et de la structure. Le
+// dégagement inclut les margelles de 25 cm. Un site absent reste fictif.
+export function poolFits(model){
+  return model.D>=7000&&(model.allowance?.east??Infinity)>=6150;
+}
+function basin(group,x,z,night,detail) {
+  const rim=batch(),stone=rim.paint("#e2ccae");
+  for(const s of [-1,1]){
+    for(let i=0;i<10;i++)rim.block(x+s*1.525,-.16,z-2.925+i*.65,.25,.12,.645,stone);
+    for(let i=0;i<4;i++)rim.block(x-1.05+i*.7,-.16,z+s*3.125,.695,.12,.25,stone);
+  }
+  rim.block(x-2.03,-.16,z,.76,.116,6.5,rim.paint("#ccb699"));
+  rim.finish(group,"SMK Deck",true);
+  const n=detail?256:96,bits=new Uint8Array(n*n*4);
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+    const u=i*circle/n,v=j*circle/n;
+    const a=sin(4*u+sin(6*v)+.45*sin(3*v-2*u)),b=sin(7*v+sin(3*u+v));
+    const k=14*a+9*b+57*Math.pow(1-Math.abs(a*b),12);
+    bits.set([36+k,131+k,142+k*.87,255],4*(i+n*j));
+  }
+  const map=new DataTexture(bits,n,n);
+  map.needsUpdate=true;map.generateMipmaps=true;
+  map.colorSpace=SRGBColorSpace;map.minFilter=LinearMipmapLinearFilter;
+  map.wrapS=map.wrapT=RepeatWrapping;map.repeat.set(2,4);
+  const mesh=new Mesh(new PlaneGeometry(2.8,6),new MeshStandardMaterial({
+    map,bumpMap:map,bumpScale:.018,roughness:.16,metalness:.16,
+    emissive:night?0x084754:0x000000
+  }));
+  mesh.name="SMK Basin";mesh.rotation.x=-PI/2;mesh.position.set(x,-.08,z);
+  mesh.receiveShadow=true;group.add(mesh);
 }

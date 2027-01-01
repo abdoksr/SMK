@@ -129,7 +129,14 @@ function door(draw,{a,b,z,w,inset:q,outer,left,right},options,sconce){
   draw("rim",b-37,b,z,w,q-40,q+40);
   draw("rim",a+37,b-37,w-34,w,q-40,q+40);
   const x=a+140;
-  if(outer&&options.facade==="rose")return;
+  if(outer&&options.facade==="rose"){
+    // Flush battens and pull remain inside the entrance opening, including
+    // when the declared setback rules out any applied façade relief.
+    for(let i=a+75;i<b-52;i+=82)draw("recess",i,i+5,z+15,w-36,q+23,q+26);
+    for(const h of [z+704,z+1424])draw("brass",x,x+24,h,h+24,q+23,q+66);
+    draw("brass",x,x+24,z+564,z+1580,q+62,q+86);
+    return;
+  }
   if(!outer){
     // Minimal inner timber casing and a return lever on both sides.
     for(const k of [-1,1]){

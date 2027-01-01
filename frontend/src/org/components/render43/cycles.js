@@ -1,3 +1,4 @@
+import {gardenEntrance,poolFits} from "./garden";
 import {PerspectiveCamera,Vector3} from "three";
 import {pose} from "./engine";
 import {sunPosition} from "./light";
@@ -50,7 +51,7 @@ export async function cyclesArchive(model,view,style,fr,signal){
   }));
   const cmd="blender --background --factory-startup --python-exit-code 1 --python studio.py";
   const guide=fr?
-    `SMK   /   Intérieurs P55
+    `SMK   /   Intérieurs P65
 
 Décompressez le dossier sur un ordinateur équipé de Blender 4.3. Ouvrez un terminal dans ce dossier et exécutez
 ${cmd}
@@ -62,7 +63,7 @@ Le calcul local crée SMK.blend et SMK.png. Pour une épreuve rapide, ajoutez «
 
 La maquette reprend l’étage et la caméra de l'étude. Habillage, rideaux, objets et paysage sont indicatifs. Vérifiez chaque dégagement avant présentation. Le fichier contient le plan. Conservez-le en privé. N’exécutez que les scripts de votre propre export SMK.
 `:
-    `SMK   /   Interiors P55
+    `SMK   /   Interiors P65
 
 Extract to a PC with Blender 4.3. Open a terminal there and run
 ${cmd}
@@ -79,7 +80,9 @@ export function exteriorSpec(model,view,style){
   const cfg=restore(JSON.stringify({format:"SMK-CAMERA-43",style}),[view]);
   const camera=new PerspectiveCamera();
   pose(camera,model,view,cfg);
-  return {format:"SMK-EXTERIEUR-55",eye:xyz(camera.position),fov:camera.fov,
+  return {format:"SMK-EXTERIEUR-55",width:model.W/1000,depth:model.D/1000,
+    entry:gardenEntrance(model),garden:cfg.garden,facade:cfg.facade,
+    pool:!!cfg.pool&&poolFits(model)&&cfg.garden!=="none",eye:xyz(camera.position),fov:camera.fov,
     ray:xyz(camera.getWorldDirection(new Vector3())),shift:camera.projectionMatrix.elements[9],
     sun:xyz(sunPosition(cfg.time,cfg.azimuth)),exposure:cfg.exposure,time:cfg.time};
 }

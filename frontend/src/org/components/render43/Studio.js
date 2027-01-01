@@ -1,3 +1,5 @@
+import StudioStyles from "./StudioStyles";
+import {poolFits,gardenEntrance} from "./garden";
 import ReviewPair from "./ReviewPair";
 import {sameCamera,inspectPair} from "./review";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
@@ -96,6 +98,7 @@ function Frame({model,fr,canExport,active}){
     const next={...old,...fields};
     if(fields.time&&fields.azimuth===undefined)next.azimuth=defaultAzimuth(fields.time);
     if(fields.view&&fields.turn===undefined)Object.assign(next,resetLens);
+    if(next.garden==="none"||!poolFits(model))next.pool=false;
     current.current=next;
     set(next);report("");
   }
@@ -162,7 +165,7 @@ function Frame({model,fr,canExport,active}){
       if(type==="cycles"){
         const kit=view.eye?await cyclesArchive(model,view,settings,fr,job.signal):await exteriorArchive(studio.current,model,view,settings,fr,job.signal);
         if(ok()){
-          downloadLocal(kit,"SMK-P55-"+view.id+".zip");
+          downloadLocal(kit,"SMK-P65-"+view.id+".zip");
           report(tr("Dossier Blender préparé. Décompressez le ZIP sur un ordinateur et ouvrez LISEZ-MOI.txt.","Blender files ready. Extract the ZIP on a computer and open LISEZ-MOI.txt."));
         }
       }else if(type==="glb"){
@@ -294,14 +297,14 @@ function Frame({model,fr,canExport,active}){
           <section className="rounded-xl border p-3 space-y-2" style={edge}>
             <div className="flex gap-2 items-center justify-between flex-wrap">
               <h5 className="font-semibold text-sm">{tr("Matières et perspectives","Materials and views")}</h5>
-              <a className="underline py-2" href="/smk55/" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P55","Townhouse · P55 studies")} ↗</a>
+              <a className="underline py-2" href="/smk65/index.html" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P65","Townhouse · P65 studies")} ↗</a>
               <Button id="demo" aria-expanded={demo} onClick={()=>showDemo(!demo)}>
                 {demo?tr("Fermer le comparatif","Close comparison"):tr("Exemple avant / après","Before / after example")}
               </Button>
             </div>
             {demo&&<div>
-              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk44/comparatif.html?embed=1"+(fr?"":"&en=1")}/>
-              <a className="inline-block underline py-2" href={"/smk44/comparatif.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
+              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk65/index.html?embed=1"+(fr?"":"&en=1")}/>
+              <a className="inline-block underline py-2" href={"/smk65/index.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
             </div>}
             {view.eye&&<div className="flex flex-wrap gap-2">
               <Button id="angle-1" disabled={locked} onClick={()=>change(resetLens)}>{tr("Vue principale","Primary view")}</Button>
@@ -340,6 +343,15 @@ function Frame({model,fr,canExport,active}){
           <div className="grid min-w-0 grid-cols-2 gap-2">{["facade","wood","floor","trim"].map(select)}</div>
           <div className="grid grid-cols-1 gap-2">{["textile","garden","bath"].map(select)}</div>
           {settings.facade==="rose"&&<p style={quiet}>{tr("Arcades pleines et encadrements en option, hors IFC. Saillies de 38 à 86 cm à vérifier sur place. Les faces mitoyennes déclarées restent planes.","Optional blind arches and surrounds outside IFC. Check projections of 38–86 cm on site. Declared party walls stay flat.")}</p>}
+          <label className="block">
+            <input type="checkbox" data-testid="render-pool" checked={settings.pool}
+              disabled={!poolFits(model)||settings.garden==="none"} onChange={e=>change({pool:e.target.checked})}/>
+            {" "}{tr("Bassin à l’est · 6 × 2,8 m","East pool · 6 × 2.8 m")}
+          </label>
+          {!poolFits(model)?<p style={quiet}>{tr("Espace insuffisant pour cette option.","Insufficient space for this study.")}</p>:settings.pool&&<>
+            <p style={quiet}>{tr("Terrain à confirmer. Option paysagère indicative, hors plans et IFC.","Verify site dimensions. Landscape concept excluded from plans and IFC.")}</p>
+            <Button id="pool-view" onClick={()=>{overlay(null);change({view:"entry",turn:gardenEntrance(model).sign<0?46:-134,tilt:16,zoom:.73});}}>
+              {tr("Voir le bassin","View pool")}</Button></>}
           {select("time")}
           <label className="block">{settings.time==="night"?tr("Direction de la lune","Moon direction"):tr("Azimut du soleil","Sun azimuth")} · {settings.azimuth}°
             <input type="range" className="mt-1 block w-full accent-[#986c42]" data-testid="render-azimuth" min="0" max="359" value={settings.azimuth} onChange={e=>change({azimuth:+e.target.value})}/></label>
@@ -351,6 +363,7 @@ function Frame({model,fr,canExport,active}){
           </div>
         </fieldset>
       </div>
+      <StudioStyles {...{fr,settings,change,canExport}} disabled={locked}/>
       <div className="space-y-2 border-t pt-3" style={edge}>
         <label className="font-semibold" htmlFor="smk-directions">{tr("Changer l’ambiance par mots-clés","Set the mood with keywords")}</label>
         <div className="flex flex-wrap gap-2">

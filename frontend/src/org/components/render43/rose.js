@@ -10,9 +10,22 @@ export function roseReveal(group,material,draw,p,lines,width,floorHeight) {
   if(!arch)return;
   const {radius,rise,cap,left,right,depth:out}=arch,base=z-arch.base;
   const lo=a-left,hi=b+right;
-  draw("render",lo,a,base,w,0,out);
-  draw("render",b,hi,base,w,0,out);
-  if(kind==="window")draw("render",a,b,base,z,0,out);
+  const lit=kind==="door"&&left>=96&&right>=96;
+  for(const [x,y,c] of [[lo,a,a-52],[b,hi,b+52]]){
+    if(!lit){draw("render",x,y,base,w,0,out);continue;}
+    draw("render",x,y,base,base+1210,0,out);
+    draw("render",x,y,base+1750,w,0,out);
+    draw("render",x,c-29,base+1210,base+1750,0,out);
+    draw("render",c+29,y,base+1210,base+1750,0,out);
+    draw("rim",c-29,c+29,base+1210,base+1750,0,out-6);
+    draw("light",c-11,c+11,base+1240,base+1720,out-6,out);
+  }
+  if(kind==="window"){
+    draw("render",a,b,base,base+22,0,out);
+    draw("render",a,b,base+38,z-34,0,out);
+    draw("limestone",a,b,z-34,z,0,out,1);
+    draw("rim",a,b,base+22,base+38,0,out);
+  }
   archCap(group,material,{a,w,lo,hi,radius,rise,cap,out,origin,sign,along});
 }
 
@@ -29,7 +42,15 @@ export function blindReliefs(group,material,draw,side,model){
     const lo=a-pad,hi=b+pad;
     draw("render",lo,a,base,spring,0,depth);
     draw("render",b,hi,base,spring,0,depth);
-    if(base>100)draw("render",a,b,base,base+120,0,depth);
+    if(base>100){
+      draw("render",a,b,base,base+120,0,depth);
+      // A low timber lining and a returned stone ledge inside the blind recess.
+      const seat=Math.min(spring-120,base+840);
+      draw("recess",a,b,base+120,seat,0,30);
+      const n=Math.ceil(span/88),pitch=span/n;
+      for(let j=0;j<n;j++)draw("wood",a+j*pitch,a+(j+.72)*pitch,base+120,seat,30,89,.94+.06*Math.cos(j));
+      draw("limestone",a,b,seat,seat+55,0,depth*.64);
+    }
     archCap(group,material,{a,w:spring,lo,hi,radius:span/2,rise,cap:cap-spring,out:depth,origin,sign,along});
   }
 }

@@ -46,5 +46,8 @@ Ambiance de ${time}. Respecte la direction des ombres. Donne de la profondeur au
 Keep existing colours and finishes. Where present, refine the linen weave, seams, folds, cushion weight, rug fibres, stone pores, wood grain and subtle individual zellige reflections. Preserve all joinery, niches, ceiling geometry and fixtures.
 
 Maintain the ${time} lighting and shadow directions. Add realistic reveal depth, indirect bounce, soft contact shadows, restrained highlights and natural detail in the existing outdoor view. Maintain the exact project design.`;
-  return new Blob(["\uFEFF",notes],{type:"text/plain;charset=utf-8"});
+  const exterior=["entry","street","sky","back"].includes(style.view);
+  const focus=exterior?(fr?"Conserve exactement les arcs pleins, les vitrages, les accès et les refends. Ne transforme aucune niche en baie. Ne déplace ni le chemin ni les arbres.":"Preserve blind arches, glazing, access, walls, trees and paths. Never turn a recess into a window."):
+    (fr?"Préserve les joints du carrelage, les reflets des miroirs et les positions de plomberie.":"Preserve grout lines, mirror reflections and plumbing positions.");
+  return new Blob(["\uFEFF",notes,"\n\n",focus," PNG · 1600 × 1000 px."],{type:"text/plain;charset=utf-8"});
 }

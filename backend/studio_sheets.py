@@ -581,7 +581,7 @@ def supports(plan):
             and all(isinstance(o.get("box"),(tuple,list)) for o in plan.get("openings",[])))
 
 
-def scene(plan,lang="fr",style="presentation"):
+def scene(plan,lang="fr",style="presentation",*,label_exclusions=()):
     import studio_symbols
     d=Drawing(guide_files._model(plan,lang),lang,style)
     _framing(d)
@@ -608,6 +608,7 @@ def scene(plan,lang="fr",style="presentation"):
     _stairs(d)
     if d.regular:
         _number_return_stair(d)
+    d.reserved.extend(label_exclusions)
     _labels(d)
     return d
 
@@ -800,7 +801,6 @@ def _panel(d,out):
 
 def _references(d, out):
     """Align default A and B cuts with the viewer. Keep the markers off the rails."""
-    from audit_openings import tags
     p, k = d.plan, d.scale
     stair = (p.get("level") or {}).get("stairs", {})
     if not d.regular or not stair.get("box"):
@@ -816,14 +816,37 @@ def _references(d, out):
                  [(xx-1.6,yy+3),(xx,yy+4.9),(xx+1.6,yy+3)])
         _line(out,arrow,None,0,copper)
         out.label(xx,yy,key,8.35,BOLD,WHITE,"center",False)
-    # The swing sector is reserved by the planner. Never redraw or mask the leaf.
+    opening_markers(d,out,d.ox,d.oy,k,True)
+
+
+def opening_markers(d,out,ox,oy,k,rails=False):
+    """Match the IFC tags in plan and schedule, keeping dimension witnesses clear."""
+    from audit_openings import tags
+    p, copper = d.plan, "#8E4226"
     for o,tag in zip(p["openings"], tags(p), strict=True):
+        short = tag.split("-")[-1]
+        if o["kind"]=="window":
+            x,y,r,t = o["box"]
+            if y!=0 and t!=d.h:
+                continue
+            above = y>0
+            marks = [coord/k for vert,a,b,axis,_ in d.dims
+                     if rails and not vert and (axis>0)==above for coord in (a,b)]
+            for delta in (0,-1,1,-2,2,-3,3,-4,4):
+                at = (x+r)/(2*k)+delta
+                if x/k<at<r/k and all(abs(m-at)>3.7 for m in marks):
+                    xx,yy = ox+at,oy+(d.h/k+2.55 if above else -2.55)
+                    _line(out,rectangle(xx-3.4,yy-1.6,6.8,3.2),None,0,"#DFEAE6")
+                    out.label(xx,yy,short,7.2,BOLD,"#28574D","center",False)
+                    break
+            continue
+        # The swing sector is reserved by the planner. Never redraw or mask the leaf.
         if o["kind"]!="door" or not o.get("swing") or o["clear"]/k<9:
             continue
         pivot, closed, *_, end = o["swing"]
         xy = [origin+(a+.395*(b+c-2*a))/k for origin,a,b,c in zip(
-            (d.ox,d.oy),pivot,closed,end,strict=True)]
-        out.label(*xy,tag.split("-")[-1],min(7.5,o["clear"]/k*.6),BOLD,copper,"center",False)
+            (ox,oy),pivot,closed,end,strict=True)]
+        out.label(*xy,short,min(7.5,o["clear"]/k*.6),BOLD,copper,"center",False)
 
 
 def _render(d,out):

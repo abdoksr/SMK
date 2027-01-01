@@ -23,6 +23,8 @@ export function restore(raw,views){
     if(typeof o[key]!=="boolean")throw Error("boolean");
     style[key]=o[key];
   }
+  if(o.pool!==undefined&&typeof o.pool!=="boolean")throw Error("pool");
+  style.pool=o.pool===true&&style.garden!=="none";
   return style;
 }
 export function cameraFile(style){

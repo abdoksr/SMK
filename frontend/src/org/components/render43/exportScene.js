@@ -48,7 +48,8 @@ function snapshot(scene,camera) {
     if(node.isMesh&&(node.material?.isMeshStandardMaterial||node.material?.isMeshBasicMaterial)){
       if(!node.material.visible)return;
       const family=node.name.startsWith("SMK / shell /")?"Envelope":
-        node.name.startsWith("SMK / interior /")?"Interior":"Site";
+        node.name.startsWith("SMK / interior /")?"Interior":
+        node.name==="Jardin"?"Plants":node.name==="SMK Deck"?"Deck":node.name==="SMK Basin"?"Basin":"Site";
       const name="SMK "+family+" "+(++count);
       const item=new Mesh(geometry(node.geometry),material(node.material,name));
       item.name=name;
