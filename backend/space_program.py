@@ -779,6 +779,15 @@ def display_stack(result, lang):
         building = scene(floors, lang)
     except ValueError:
         building = None
+    if building is not None:
+        # Mirror only the presentation overlay generated on the two A3 sheets.
+        # Keep the approved geometry, revision token and persisted floors intact.
+        from studio_accessories import meal_area
+        ground = floors[0]
+        dressed = meal_area(ground)
+        building["meal"] = [{k: obj[k] for k in ("cell", "kind", "polygon")}
+                            for obj in dressed["objects"][len(ground["objects"]):]
+                            if obj["kind"] in ("dining_table", "dining_chair")]
     from level_edits import handles, metrics
     import audit_openings
     import site_review

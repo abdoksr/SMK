@@ -39,7 +39,7 @@ details{margin:26px 0;border-top:1px solid var(--rule);padding:18px 0}summary{cu
 </div>
 <aside><div class="meta tag" id="no">01 &nbsp; / &nbsp; WebGL</div>
 <div aria-live="polite"><h2 id="title">La façade nord</h2><p id="desc">Les trois fenêtres et la porte restent à leur place. Les arcades pleines donnent de la profondeur aux murs sans percer de nouvelles baies.</p></div>
-<nav aria-label="Choisir la vue"><button aria-pressed="true">Entrée</button><button>Plan R+2</button><button>Salle d’eau</button><button>Façade Cycles</button></nav>
+<nav aria-label="Choisir la vue"><button aria-pressed="true">Entrée</button><button>Plan R+2</button><button>Salle d’eau</button><button>Façade Cycles</button><button>Repas</button></nav>
 <a class="open" href="entree55.webp" id="large" target="_blank" rel="noopener">Agrandir la vue P55 ↗</a>
 <p class="sm" id="note">Même caméra et même soleil. Faites glisser le curseur pour comparer.</p>
 </aside>
@@ -65,7 +65,8 @@ const scenes=[
 ["WebGL","La façade nord","Les trois fenêtres et la porte restent à leur place. Les arcades pleines donnent de la profondeur aux murs sans percer de nouvelles baies.","entree","Même caméra et même soleil. Faites glisser le curseur pour comparer."],
 ["Plan coté","Les accès du R+2","Les cinq portes existaient déjà. Les traits sont renforcés et chaque ouverture porte un repère partagé avec le DXF et la maquette IFC.","plan","Sélectionnez une version puis agrandissez le plan pour lire les cotes."],
 ["WebGL","La vasque au RDC","Les appareils restent à leurs emplacements. Le nouveau cadrage se rapproche du miroir et des appliques.","bain","Les angles de vue diffèrent. Affichez les images entières pour comparer."],
-["Blender Cycles","La lumière sur l’enduit","La scène 3D reprend les ouvertures de la maquette. Les reliefs en terre rose sont des habillages facultatifs hors IFC. Leurs saillies doivent être vérifiées sur la parcelle.","volume","Calcul local sans retouche IA. Les palmiers et le voisinage sont fictifs."]];
+["Blender Cycles","La lumière sur l’enduit","La scène 3D reprend les ouvertures de la maquette. Les reliefs en terre rose sont des habillages facultatifs hors IFC. Leurs saillies doivent être vérifiées sur la parcelle.","volume","Calcul local sans retouche IA. Les palmiers et le voisinage sont fictifs."],
+["Blender Cycles","Six places côté séjour","La table de 1,80 m sur 75 cm et ses six chaises occupent les positions du plan meublé du rez-de-chaussée.","repas","La vue Repas utilise les emplacements vérifiés sur le plan. Les matières et la vaisselle sont illustratives."]];
 let active=0;
 function move(n){
  el("split").value=n;el("stage").style.setProperty("--x",n+"%");
@@ -78,7 +79,7 @@ el("split").oninput=e=>move(e.target.value);
 const buttons=Array.from(document.querySelectorAll("nav button"));
 buttons.forEach((b,index)=>b.onclick=()=>{
  active=index;
- const [kind,title,desc,prefix,note]=scenes[index],single=index===3;
+ const [kind,title,desc,prefix,note]=scenes[index],single=index>=3;
  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===index));
  el("no").textContent="0"+(index+1)+"   /   "+kind;el("title").textContent=title;
  el("desc").textContent=desc;el("note").textContent=note;

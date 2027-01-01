@@ -1,3 +1,4 @@
+import {volumeModel} from "../levelVolume";
 import {reliefLimits} from "../roseArch";
 import {Group,Raycaster,Vector3} from "three";
 import {initialStyle,viewpoints} from "./engine";
@@ -63,4 +64,27 @@ test("Reject a moved silhouette or blank image and require an unedited paired pa
   const edit={...source,ai:true,source,review:{pass:true,added:1,missing:2}};
   expect(()=>portfolio([edit],"",true)).toThrow();
   expect(portfolio([source,edit],"",true)).toContain("Finition IA · original p. 1");
+});
+
+test("Only a complete meal layout is projected from the A3 study into the WebGL and Cycles rooms",()=>{
+  const shape=(x,y,w,d)=>[[x,y],[x+w,y],[x+w,y+d],[x,y+d]];
+  const floors=[0,1].map(index=>({
+    level:{index,elevation_mm:3000*index,stairs:{box:[200,5260,2300,8600],flight_width_mm:1000,floor_height_mm:3000}},
+    envelope:{width:10.6,depth:8.8,wall:.2},
+    cells:[{number:2,role:"living",name:"Séjour",polygon:shape(200,200,7093,3930)}],
+    objects:[{cell:2,kind:"sofa",polygon:shape(5193,450,1800,800)}]
+  }));
+  const scene={quantities:{storeys:2},elements:floors.flatMap((f,index)=>[
+    {index,kind:"slab",polygon:shape(0,0,10600,8800),z:index*3000-200,height:200},
+    {index,kind:"wall",polygon:shape(0,0,200,8800),z:index*3000,height:2800}
+  ])};
+  const meal=[{cell:2,kind:"dining_table",polygon:shape(1000,1275,1800,750)},
+    ...[1085,1685,2285].flatMap(x=>[800,2070].map(y=>({cell:2,kind:"dining_chair",polygon:shape(x,y,430,430)})))];
+  const m=volumeModel(floors,{...scene,meal}),v=viewpoints(m).find(o=>o.id==="room-0-2-meal");
+  const spec=specification(m,v,{...initialStyle,view:v.id});
+  expect(spec.rooms[0].items).toContainEqual(["dining_table",1,1.275,2.8,2.025]);
+  expect(spec.rooms[0].items.filter(o=>o[0]==="dining_chair")).toHaveLength(6);
+  expect(floors[0].objects).toHaveLength(1);
+  expect(m.floors[1]).toBe(floors[1]);
+  expect(viewpoints(volumeModel(floors,{...scene,meal:meal.slice(1)})).some(o=>o.id.endsWith("-meal"))).toBe(false);
 });

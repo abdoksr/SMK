@@ -48,3 +48,9 @@ Ces réglages locaux ne modifient ni les plans approuvés ni le contenu de l’I
 ## Recette reproductible
 
 Dans `backend`, exécuter `python -m unittest discover -s tests -p test_roof50.py`. Dans `frontend`, exécuter `CI=true npm test -- --watchAll=false --runInBand LevelViews.test.js`. Vérifier ensuite l’exemple R+2 en navigateur. Au nord, la porte de 1 m du RDC doit apparaître à droite de la fenêtre. La coupe A–A initiale passe à 700 mm du nu ouest. Les dalles supérieures conservent leur trémie. Sur les six vues, l’arase est à +8,80 m et l’échelle vaut 1/50. Le fichier imprimable doit fournir six pages. Refaire la visite sur écran tactile, déplacer la coupe et contrôler les vues exportées avant tout partage.
+
+## Comparer la table au plan et vérifier une retouche
+
+La vue **Repas · RDC** reprend une implantation de la table et de ses chaises lorsque le plan meublé en autorise une et que le séjour offre un point de vue dégagé. Les emprises proviennent du même calcul que les deux planches A3. Sur la maison témoin équilibrée, la table de 1 800 × 750 mm est centrée en X 1 900 et Y 1 650 mm. Les six chaises se répartissent en deux rangées de trois. Ces accessoires de présentation restent hors des quantités IFC. Les dimensions et les matériaux de la vaisselle sont illustratifs.
+
+Dans l’atelier, conserver la vue rendue avant d’importer une finition IA en PNG au format 16/10. Les deux vues doivent garder le même cadrage. L’outil compare les contours sur 320 × 200 pixels. Il bloque une image peu lisible, une perte supérieure à 20 % ou un ajout supérieur à 24 %. Ces seuils ne mesurent pas la fidélité géométrique. Examiner à la main les baies, les meubles, les perspectives et les détails fixes avant d’accepter la paire. La planche imprimée doit conserver le renvoi à la page d’origine.

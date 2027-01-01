@@ -1,4 +1,5 @@
 """Model checks are server-side, site requirements are scoped to a single review."""
+import json
 from copy import deepcopy
 from pathlib import Path
 import unittest
@@ -97,9 +98,23 @@ class Coordination(unittest.TestCase):
         self.assertEqual(preview["access"]["doors"],[6,6,5])
         self.assertEqual(preview["access"]["reachable"],19)
         self.assertEqual(preview["services"]["unresolved"],0)
+        # Match the checked 2D furniture on both sheets, without baking the
+        # presentation-only group into the underlying approved level.
+        import studio_sheets
+        meal=preview["scene"]["meal"]
+        self.assertEqual([o["kind"] for o in meal],["dining_table"]+["dining_chair"]*6)
+        self.assertTrue(all(o["cell"]==2 for o in meal))
+        ground=self.balanced[0]
+        self.assertFalse(any(o["kind"].startswith("dining_") for o in preview["floors"][0]["objects"]))
+        for style in ("presentation","technique"):
+            sheet=studio_sheets.scene(ground,"fr",style).plan
+            expected=[{k:o[k] for k in ("kind","cell","polygon")} for o in sheet["objects"]
+                      if o["kind"] in ("dining_table","dining_chair")]
+            self.assertEqual(meal,json.loads(json.dumps(expected)))
         key=self.c.post(url+"save",json=approved).json()["id"]
         restored=self.c.get("p/design/history/"+key).json()
         self.assertEqual(restored["study"]["site"],site)
+        self.assertEqual(restored["plan"]["scene"]["meal"],meal)
         for field in ("metrics","access","services"):
             self.assertEqual(restored["plan"][field],preview[field])
 

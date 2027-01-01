@@ -6,7 +6,7 @@ import {restore} from "./memory";
 // XYZ plan coordinates in metres. Restrict the handoff to a single storey
 // plus the soffit above. No client name, address, URLs, or free text.
 const xyz=v=>[v.x,-v.z,v.y];
-const supported=new Set(["bed","sofa","counter","table","wardrobe","storage","desk","chair","dining_table","basin","shower","toilet"]);
+const supported=new Set(["bed","sofa","counter","table","wardrobe","storage","desk","chair","dining_table","dining_chair","basin","shower","toilet"]);
 export function cyclesView(view,model){
   return !!view.eye&&model.floors.some((f,i)=>f.objects?.some(o=>
     ["bed","sofa","basin"].includes(o.kind)&&(view.room||view.id)==="room-"+i+"-"+o.cell));

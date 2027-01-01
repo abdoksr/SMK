@@ -36,6 +36,21 @@ export function interiorViews(model){
   for(const room of rooms(model)){
     const {subject:a,index,cell,alt}=room;
     if(!a||Math.min(room.w,room.d)<1.5)continue;
+    const meal=room.items.find(obj=>obj.kind==="dining_table");
+    if(meal&&a.kind==="sofa"){
+      // Look down the long side from an unoccupied position, with both rows in frame.
+      const across=meal.w>meal.d;
+      let found=false;
+      for(const range of [3.15,2.85,2.55,2.3])for(const sign of [1,-1])for(const offset of [.95,-.95,0]){
+        if(found)continue;
+        const x=meal.x+(across?range*sign:offset),z=meal.z+(across?offset:range*sign);
+        if(x<room.l+.32||x>room.r-.32||z<room.f+.32||z>room.b-.32||
+          room.items.some(o=>x>o.l-.23&&x<o.r+.23&&z>o.f-.23&&z<o.b+.23))continue;
+        list.push({id:room.id+"-meal",room:room.id,fr:"Repas · RDC",en:"Dining · Ground",
+          eye:[x,alt+1.42,z],target:[meal.x,alt+.99,meal.z],fov:51,rank:6});
+        found=true;
+      }
+    }
     const sin=Math.sin(a.angle),cos=Math.cos(a.angle),targetY=a.kind==="bed"?.89:a.kind==="sofa"?.925:1.04;
     const u=a.x+.16*sin,v=a.z+.16*cos;
     if(a.kind==="basin"){
@@ -194,6 +209,10 @@ function furniture(g,room,a,detail){
     const desk=room.items.find(i=>i.kind==="desk");
     if(desk)orientation=desk.angle;
   }
+  if(kind==="dining_chair"){
+    const meal=room.items.find(i=>i.kind==="dining_table");
+    if(meal)orientation=meal.w>meal.d?(a.z>meal.z?0:pi):(a.x>meal.x?pi/2:-pi/2);
+  }
   g.face(a.x,room.alt,a.z,orientation);
   if(kind!=="guardrail")floor("shadow",0,.017,0,w*1.37,d*1.57);
   switch(kind){
@@ -210,7 +229,18 @@ function furniture(g,room,a,detail){
       }else{
         for(const x of [-1,1])for(const z of [-1,1])box("wood",x*(w/2-.055),h/2,z*(d/2-.06),.066,h-.06,.066);
       }
-      if(detail&&w>.6&&d>.35){
+      if(detail&&kind==="dining_table"){
+        const seats=room.items.filter(i=>i.kind==="dining_chair").length/2;
+        for(let j=0;j<seats;j++)for(const side of [-1,1]){
+          const x=(j+.5-seats/2)*.6,z=side*.205;
+          soft("cloth",x,h+.002,z,.395,.004,.293,.002);
+          g.turn("milk",x,h+.005,z,[[0,0],[.083,0],[.126,.013],[.126,.018],[.082,.008],[0,.008]]);
+          box("brass",x+.158,h+.009,z,.012,.008,.181);
+          cone("ceramic",x-.188,h+.05,z*.39,.039,.029,.092);
+        }
+        g.turn("wood",0,h,0,[[0,0],[.061,0],[.11,.043],[.102,.044],[.054,.015],[0,.015]]);
+        for(let j=-1;j<2;j++)sphere("rust",j*.055,h+.049,0,.032,.03,.032);
+      }else if(detail&&w>.6&&d>.35){
         stillLife(g,h,desk?-w*.29:0,0);
         if(desk){
           box("dark",.16,h+.013,0,.39,.025,.25);
@@ -349,7 +379,7 @@ export function buildInterior(group,model,options={}) {
         if(options.detail&&room===focus){
           ceiling(g,room,height);
         }
-        if(room===focus&&room.subject?.kind==="sofa"){
+        if(room===focus&&room.subject?.kind==="sofa"&&!room.items.some(o=>o.kind==="dining_table")){
           readingChair(g,model,room,interiorViews(model).find(v=>v.id===room.id)?.eye);
         }
         drapes(g,model,room,height);

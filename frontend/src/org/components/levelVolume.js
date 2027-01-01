@@ -49,7 +49,16 @@ export function volumeModel(floors,scene) {
        roof.x!==0 || roof.y!==0 || roof.u!==W || roof.v!==D ||
        parapets.some(p=>p.index!==roof.index || p.z<roof.w)))) return null;
   const crown=Math.max(top,roof?.w||0,...parapets.map(p=>p.w));
-  return {W,D,T,H,top,crown,firstFlight,floors,parts};
+  // The drawing service supplies a placement only when access and pull-back fit.
+  // Keep the approved floors immutable. Old studies may have no overlay.
+  const ground=floors[0], objects=ground.objects||[], group=scene.meal;
+  const include=Array.isArray(group)&&[5,7].includes(group.length)&&
+    group.filter(o=>o?.kind==="dining_table").length===1&&
+    group.every(o=>o&&["dining_table","dining_chair"].includes(o.kind)&&
+      o.cell===group[0].cell&&rectangle(o.polygon))&&
+    !objects.some(o=>o.kind==="dining_table");
+  const display=include?[{...ground,objects:objects.concat(group)},...floors.slice(1)]:floors;
+  return {W,D,T,H,top,crown,firstFlight,floors:display,parts};
 }
 
 // View from outside. Looking at the north face, east is on the left.
@@ -85,7 +94,7 @@ export function projection(model,side,axis,offset) {
 function furnish(floors) {
   // Indicative extrusions of verified object footprints for the viewer.
   // Never write these into the IFC model, dimensioned views or quantities.
-  const heights={sofa:440,table:400,desk:740,chair:440,storage:1950,
+  const heights={sofa:440,table:400,desk:740,chair:440,dining_table:752,dining_chair:440,storage:1950,
     counter:880,bed:450,shower:85,toilet:460,basin:830};
   const items=[];
   for (const [index,f] of floors.entries()) {
@@ -95,9 +104,9 @@ function furnish(floors) {
       const h=heights[obj.kind];
       if (!r || !Number.isFinite(h)) continue;
       const {x,y,u,v}=r;
-      const kind=["sofa","bed","chair"].includes(obj.kind)?"linen":
+      const kind=["sofa","bed","chair","dining_chair"].includes(obj.kind)?"linen":
         ["shower","toilet","basin"].includes(obj.kind)?"ceramic":"wood";
-      const topOnly=["desk","table"].includes(obj.kind) && Math.min(u-x,v-y)>180;
+      const topOnly=["desk","table","dining_table"].includes(obj.kind) && Math.min(u-x,v-y)>180;
       items.push({...r,index,z:topOnly?z+h-65:z,w:z+h,kind});
       if (topOnly) for(const a of [x+25,u-75])for(const b of [y+25,v-75]) {
         items.push({index,x:a,y:b,u:a+50,v:b+50,z,w:z+h-65,kind});

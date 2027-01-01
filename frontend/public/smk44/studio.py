@@ -564,9 +564,81 @@ def dressing(x,y,w,d,yaw,edge,walls):
         lathe(drape,-.06,-.412,[(.023,.01),(.023,.195),(.051,.22),(.338,.22),(.381,.21),(.394,.18),(.397,0)])
         return
 
+def dining(items):
+    """Render the approved table and each measured chair, also after rotation."""
+    top = next((it for it in items if it[0]=='dining_table'), None)
+    if not top:
+        return
+    _,a,b,c,e = top
+    x,y = (a+c)/2,(b+e)/2
+    w,d = c-a,e-b
+    yaw = 0 if w>=d else pi/2
+    if yaw:
+        w,d = d,w
+    at(x,y,0,yaw)
+    # Twin turned walnut pedestals, inset brass shoes and a honed stone top.
+    for sign in (-1,1):
+        cx=sign*w*.258
+        lathe(gold,cx,0,[(.008,.141),(.026,.141),(.029,.133)])
+        lathe(wood,cx,0,[(.024,.138),(.038,.148),(.065,.147),(.32,.107),
+                          (.49,.098),(.64,.121),(.686,.154),(.692,.151)])
+    box(wood,0,0,.699,w-.126,d-.126,.034,.012)
+    box(stone,0,0,.733,w,d,.042,.016)
+    # Preserve the fabric and botanical variations in the rest of the room.
+    state=rng.getstate()
+    vase(0,0,.754,.6)
+    rng.setstate(state)
+    for kind,l,f,r,t in items:
+        if kind!='dining_chair':
+            continue
+        sx,sy=(l+r)/2,(f+t)/2
+        u=(sx-x)*cos(yaw)+(sy-y)*sin(yaw)
+        side=1 if (sy-y)*cos(yaw)-(sx-x)*sin(yaw)>0 else -1
+        # The meal layout has two facing rows. Place settings follow their centres.
+        if abs(u)+.226 < w/2 and d>=.70:
+            at(x,y,0,yaw)
+            v=side*(d/2-.172)
+            lathe(ceilmat,u,v,[(.754,0),(.754,.076),(.76,.094),(.771,.132),
+                              (.774,.132),(.774,.123),(.762,.085),(.762,0)])
+            lathe(gold,u,v,[(.774,.13),(.7744,.128)])
+            box(drape,u,v,.778,.078,.164,.009,.004)
+            for sign in (-1,1):
+                box(gold,u+sign*.16,v,.757,.013,.186,.006,.003)
+            lathe(amber,u+side*.20,v-side*.099,[(.754,0),(.754,.030),(.836,.04),
+                                                (.838,.04),(.838,.036),(.763,.027),(.763,0)],28)
+        # +Y of each seat is its back, pointing away from the table.
+        at(sx,sy,0,yaw+(pi if side<0 else 0))
+        sw,sd=(t-f,r-l) if yaw else (r-l,t-f)
+        box(wood,0,-.015,.389,sw-.042,sd-.068,.046,.017)
+        box(drape,0,-.023,.439,sw-.01,sd-.052,.068,.029)
+        for end in (-1,1):
+            for sign in (-1,1):
+                px,py=sign*(sw/2-.038),end*(sd/2-.046)
+                lathe(gold,px,py,[(.008,.016),(.042,.017)],16)
+                lines(wood,[[(px,py,.042),(px*.855,py*.86,.395)]],.018)
+            lines(wood,[[(end*sw*.36,sd*.335,.39),(end*sw*.37,sd*.388,.735)]],.017)
+        # A bowed backrest with a timber edge and a linen inner face.
+        for ma,offset,thick,low,high in ((wood,0,.032,.60,.81),(drape,-.028,.029,.617,.794)):
+            verts,faces=[],[]
+            for j in range(25):
+                q=j/12-1
+                u=q*(sw/2-.012)
+                v=sd/2-.007-.079*q*q+offset
+                for yy,zz in ((v-thick,low),(v,low),(v,high),(v-thick,high)):
+                    verts.append((u,yy,zz-.034*q*q))
+                if j:
+                    i=4*(j-1)
+                    for k in range(4):
+                        m,n=i+k,i+(k+1)%4
+                        faces.append((m,n,n+4,m+4))
+            faces.extend(((3,2,1,0),(96,97,98,99)))
+            mesh(ma,verts,faces,.006)
+    at()
+
 def furnish():
     for room in S['rooms']:
         walls=room['bounds']
+        dining(room['items'])
         for it in room['items']:
             kind=it[0]
             x,y,w,d,yaw,edge=place(walls,it)
