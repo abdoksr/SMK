@@ -351,3 +351,10 @@ def armchair(w, d):
                             y+sign*radius*(ny*cos(t)-nx*sin(t)), .091+(high-.091)*(u+1)/2))
         rows.append(row[::-1])
     _grid("fauteuil", mat, (0, 0, 0), rows)
+
+
+def seat_linen():
+    """Warm oat weave, with a quiet echo of the selected upholstery."""
+    oat = (.511, .423, .351)
+    tint = tuple(.63 * v + .37 * t for v, t in zip(oat, TINT))
+    return _cloth(tint, .00221, .563)

@@ -38,7 +38,7 @@ function handTowel(g){
 }
 
 // Coordinates in metres relative to the position of each fixture.
-export function wetFinish(g,a,room,model,detail) {
+export function wetFinish(g,a,room,model,detail,illuminate) {
   const basin=a.kind==="basin";
   let angle=a.angle;
   if(!basin && Math.min(a.f-room.f,room.b-a.b)<.04)angle=a.f-room.f<.04?0:Math.PI;
@@ -78,6 +78,19 @@ export function wetFinish(g,a,room,model,detail) {
     g.cone("metal",0,2.185,.21,.013,.013,.401,Math.PI/2);
     g.cone("metal",0,2.155,.41,.013,.013,.068);
     g.soft("metal",0,2.122,.41,.278,.026,.25,.008);
+    if(detail){
+      for(let i=-4;i<=4;i++)for(let j=-3;j<=3;j++)
+        g.cone("dark",i*.028,2.106,.41+j*.03,.003,.003,.006);
+      // The flexible hose follows a hanging U between the hand piece and mixer.
+      const hx=-w*.32;
+      g.cone("metal",hx,1.228,.134,.015,.015,.274);
+      g.cone("metal",hx,1.12,.08,.019,.019,.108,Math.PI/2);
+      g.surface("dark",8,32,(u,v)=>{
+        const t=u*2*Math.PI;
+        return [hx+.10*v-.006*Math.cos(t),1.105-.52*Math.sin(v*Math.PI)-.11*v,
+          .133+.021*Math.sin(v*Math.PI)+.006*Math.sin(t)];
+      });
+    }
     g.soft("metal",-w*.22,1.04,.05,.118,.217,.071,.02);
     g.cone("metal",-w*.22,1.045,.098,.016,.016,.065,Math.PI/2);
     g.cone("metal",-w*.22,1.006,.12,.016,.016,.076);
@@ -85,6 +98,7 @@ export function wetFinish(g,a,room,model,detail) {
     for(const level of [1.131,1.462])g.box("vein",sx,level,.098,sw,.026,.148);
     for(const sign of [-1,1])g.box("metal",sx+sign*(sw*.5-.005),1.296,.098,.01,.319,.143);
     g.box("bulb",sx,1.445,.128,sw-.028,.008,.012);
+    illuminate?.(x+sx*nz+.197*nx,room.alt+1.36,z-sx*nx+.197*nz,.15);
     if(sw>.28)for(let j=-1;j<=1;j++)dispenser(g,sx+j*sw*.208,1.144,.086,(1.13+j*.16)*Math.min(1,sw/.43));
     const edge=Math.abs(a.r-room.r)<.03?1:Math.abs(a.l-room.l)<.03?-1:0;
     if(edge&&horizontal)g.box("vein",edge*nz*(w/2-.012),h/2,d/2,.02,h,d);
@@ -93,7 +107,17 @@ export function wetFinish(g,a,room,model,detail) {
   g.box("wood",0,.46,d/2,w-.012,.45,d-.018);
   g.box("vein",0,.742,d/2,w,.112,d);
   g.box("vein",0,.935,.039,w,.3,.045);
-  g.turn("travertine",0,.797,d*.586,[[0,0],[.103,.002],[.158,.032],[.161,.11],[.152,.125],[.137,.12],[.123,.081],[.056,.045],[0,.042]],40);
+  if(detail){
+    // Vary the outside of the stone without displacing the water line inside.
+    g.surface("travertine",86,17,(u,t)=>{
+      const theta=u*Math.PI*2;
+      const grain=.0036*Math.sin(13*theta+3*t)+.0023*Math.cos(21*theta-13*t)+.0018*Math.sin(57*theta+21*t);
+      const r=.108+.05*Math.sin(t*Math.PI*.72)**.44+(.68+.32*t)*grain;
+      return [r*Math.cos(theta),.797+.125*t,d*.586-r*Math.sin(theta)];
+    });
+    g.turn("travertine",0,.797,d*.586,[[.146,.121],[.161,.124],[.154,.128],[.137,.124],[.122,.08],[.056,.045],[0,.042]],58);
+    g.cone("metal",0,.841,d*.586,.018,.018,.005);
+  }else g.turn("travertine",0,.797,d*.586,[[0,0],[.103,.002],[.158,.032],[.161,.11],[.152,.125],[.137,.12],[.123,.081],[.056,.045],[0,.042]],40);
   g.cone("metal",0,1.057,.128,.012,.012,.166,Math.PI/2);
   g.cone("metal",0,1.036,.205,.013,.012,.06);
   const free=span/2-Math.abs(mid),rx=Math.min(.327,free*.565);
@@ -104,11 +128,15 @@ export function wetFinish(g,a,room,model,detail) {
       g.box("wood",s*w*.242,.456,d-.004,.476*w,.426,.019);
       g.box("metal",s*.023,.534,d+.009,.006,.123,.019);
     }
-    if(free>=rx+.361)sconce(g,s*(rx+.234),detail);
+    if(free>=rx+.361){
+      const offset=s*(rx+.234);
+      sconce(g,offset,detail);
+      illuminate?.(x+offset*nz+.205*nx,room.alt+1.622,z-offset*nx+.205*nz,.46);
+    }
   }
   if(detail&&free>.83)handTowel(g);
   if(w>=.49)dispenser(g,w*.383,.798,.115,.807);
-  if(rx>.13)for(const [key,r,offset] of [["metal",1.022,.057],["mirror",1,.058]]){
+  if(rx>.13)for(const [key,r,offset] of [["metal",1.022,.057],["silver",1,.058]]){
     g.surface(key,64,2,(t,f)=>{
       const theta=t*Math.PI*2;
       return [r*f*(rx*Math.cos(theta)*(1-.097*Math.sin(3*theta))+.047*Math.sin(theta)),

@@ -1,3 +1,4 @@
+import {profiles,seriesPackage,seriesViews} from "./series";
 import StudioStyles from "./StudioStyles";
 import {poolFits,gardenEntrance} from "./garden";
 import ReviewPair from "./ReviewPair";
@@ -36,6 +37,8 @@ function Frame({model,fr,canExport,active}){
   const [notice,report]=useState(""),[task,block]=useState(""),[percent,tick]=useState(0);
   const views=useMemo(()=>viewpoints(model),[model]);
   const view=views.find(v=>v.id===settings.view)||views[0],label=fr?view.fr:view.en;
+  const [profile,quality]=useState("proof");
+  const queue=useMemo(()=>seriesViews(model,views,shots),[model,views,shots]);
   const words=direction(text),locked=task!==""||!ready;
   const unavailable=locked||!canExport;
   const redraw=useCallback((fast=false)=>{
@@ -162,10 +165,16 @@ function Frame({model,fr,canExport,active}){
     try{
       await new Promise(resolve=>requestAnimationFrame(resolve));
       if(!ok())return;
-      if(type==="cycles"){
+      if(type==="series"){
+        const pack=await seriesPackage(studio.current,model,views,shots,profile,fr,job.signal,tick);
+        if(ok()){
+          downloadLocal(pack,"SMK-P75-"+profile+".zip");
+          report(tr("Série prête. Décompressez le dossier et suivez LISEZ-MOI.txt sur votre ordinateur.","Series ready. Extract and follow LISEZ-MOI.txt on your computer."));
+        }
+      }else if(type==="cycles"){
         const kit=view.eye?await cyclesArchive(model,view,settings,fr,job.signal):await exteriorArchive(studio.current,model,view,settings,fr,job.signal);
         if(ok()){
-          downloadLocal(kit,"SMK-P65-"+view.id+".zip");
+          downloadLocal(kit,"SMK-P75-"+view.id+".zip");
           report(tr("Dossier Blender préparé. Décompressez le ZIP sur un ordinateur et ouvrez LISEZ-MOI.txt.","Blender files ready. Extract the ZIP on a computer and open LISEZ-MOI.txt."));
         }
       }else if(type==="glb"){
@@ -187,7 +196,7 @@ function Frame({model,fr,canExport,active}){
         }
       }
     }catch(error){
-      if(ok())report(type==="cycles"?tr("La préparation du dossier Blender a échoué. Vérifiez la connexion et la géométrie de la pièce.","Could not prepare the Blender package. Check your connection and room geometry."):error.message==="codec"?tr("L’encodeur WebP est indisponible. Essayez Chrome ou exportez une planche.","WebP encoding unavailable. Try Chrome or export stills."):
+      if(ok())report(error.message==="memory"?tr("Trop de données. Retirez une vue extérieure.","Reduce the number of exterior views."):(type==="cycles"||type==="series")?tr("La préparation du dossier Blender a échoué. Vérifiez la connexion et la géométrie de la pièce.","Could not prepare the Blender package. Check your connection and room geometry."):error.message==="codec"?tr("L’encodeur WebP est indisponible. Essayez Chrome ou exportez une planche.","WebP encoding unavailable. Try Chrome or export stills."):
         tr("Export impossible. Essayez le mode léger.","Export failed. Try the lightweight mode."));
     }finally{
       if(movie.current===job){movie.current=null;block("");}
@@ -297,14 +306,14 @@ function Frame({model,fr,canExport,active}){
           <section className="rounded-xl border p-3 space-y-2" style={edge}>
             <div className="flex gap-2 items-center justify-between flex-wrap">
               <h5 className="font-semibold text-sm">{tr("Matières et perspectives","Materials and views")}</h5>
-              <a className="underline py-2" href="/smk65/index.html" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P65","Townhouse · P65 studies")} ↗</a>
+              <a className="underline py-2" href="/smk75/index.html" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P75","Townhouse · P75 studies")} ↗</a>
               <Button id="demo" aria-expanded={demo} onClick={()=>showDemo(!demo)}>
                 {demo?tr("Fermer le comparatif","Close comparison"):tr("Exemple avant / après","Before / after example")}
               </Button>
             </div>
             {demo&&<div>
-              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk65/index.html?embed=1"+(fr?"":"&en=1")}/>
-              <a className="inline-block underline py-2" href={"/smk65/index.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
+              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk75/index.html?embed=1"+(fr?"":"&en=1")}/>
+              <a className="inline-block underline py-2" href={"/smk75/index.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
             </div>}
             {view.eye&&<div className="flex flex-wrap gap-2">
               <Button id="angle-1" disabled={locked} onClick={()=>change(resetLens)}>{tr("Vue principale","Primary view")}</Button>
@@ -333,7 +342,7 @@ function Frame({model,fr,canExport,active}){
             </>:<p style={quiet}>{tr("Sélectionnez un séjour, une salle d’eau ou une chambre pour préparer un rendu haute définition avec Blender sur ordinateur.","Select a living room, bathroom or bedroom to prepare a high-resolution render with Blender on a computer.")}</p>}
           </section>
           {task&&<div role="status" className="flex flex-wrap items-center gap-2">
-            {task==="film"?<><progress max="100" value={percent}/> {percent} % <Button id="stop" onClick={()=>movie.current?.abort()}>{tr("Interrompre","Stop")}</Button></>:task==="cycles"?tr("Préparation du ZIP…","Preparing ZIP…"):tr("Calcul de l’image…","Rendering still…")}</div>}
+            {(task==="film"||task==="series")?<><progress max="100" value={percent}/> {percent} % <Button id="stop" onClick={()=>movie.current?.abort()}>{tr("Interrompre","Stop")}</Button></>:task==="cycles"?tr("Préparation du ZIP…","Preparing ZIP…"):tr("Calcul de l’image…","Rendering still…")}</div>}
           {notice&&<p role="status">{notice}</p>}
           {!canExport&&<p style={quiet}>{tr("Confirmer le plan pour exporter.","Confirm the plan to export.")}</p>}
         </div>
@@ -388,6 +397,19 @@ function Frame({model,fr,canExport,active}){
       </details>
       {shots.length>0&&<div className="space-y-3 rounded-xl border p-3" style={edge}>
         <h4 className="font-semibold">{tr("Présentation client","Client presentation")}</h4>
+        <details className="space-y-2 rounded-lg border p-3" style={edge}>
+          <summary className="cursor-pointer font-semibold" data-testid="render-queue">{tr("Calculer une série dans Blender","Render a series in Blender")} · {queue.length}/{shots.length}</summary>
+          <p>{tr("Seules les vues 3D retenues et compatibles sont recalculées. Les images importées et les pièces sans mobilier sont exclues.",
+            "Only compatible saved 3D views are rendered. Imported images and unfurnished interiors are excluded.")}</p>
+          <ol className="list-decimal pl-5">{queue.map(({view,style},i)=><li key={i}>{fr?view.fr:view.en} · {describe({time:style.time,bath:view.eye?style.bath:undefined,pool:style.pool},fr)}</li>)}</ol>
+          <label className="block">{tr("Qualité du calcul","Render quality")}
+            <select className={input} style={paper} value={profile} data-testid="render-quality" disabled={locked} onChange={e=>quality(e.target.value)}>
+              {profiles.map(row=><option key={row[0]} value={row[0]}>{row[fr?1:2]}</option>)}
+            </select></label>
+          <Button id="series" active disabled={unavailable||!queue.length} onClick={()=>output("series")}><Download size={14}/>{tr("Série privée · ZIP","Private series · ZIP")}</Button>
+          <p style={quiet}>{tr("Le ZIP contient la géométrie du projet. Sur PC, Blender 4.3 calcule chaque vue à la suite sur deux fils d’exécution. Relancer la commande reprend les vues manquantes. Commencez par une épreuve.",
+            "This archive includes project geometry. On a PC, Blender 4.3 renders each view in turn with two threads. Run the command again to resume. Start with a proof.")}</p>
+        </details>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shots.map((s,i)=><div key={i} className="min-w-0 space-y-1">
             <button type="button" disabled={locked} className="w-full text-left" data-testid={"render-restore-"+i} onClick={()=>{change(s.style);overlay(s.external?s:null);if(s.external)slide(100);}}>

@@ -1,3 +1,4 @@
+import {reflectionPass} from "./reflection";
 import {contactPass} from "./contact";
 import * as T from "three";
 import {buildShell} from "./shell";
@@ -81,7 +82,7 @@ export function createStudio(canvas,model){
   const small=window.innerWidth<740;
   const views=viewpoints(model);
   const groups={}, signatures={};
-  let done=false,contact=null;
+  let done=false,contact=null,reflection=null;
   function set(key,signature,builder){
     const value=JSON.stringify(signature);
     if(signatures[key]===value)return;
@@ -110,7 +111,17 @@ export function createStudio(canvas,model){
     if(canvas.width!==w)renderer.setSize(w,w*.625,false);
     if(final&&o.detail&&(!small||w<=1280)){
       contact=contact||contactPass(renderer,camera);
-      if(contact){contact.render(scene,o.interior);return;}
+      if(contact){
+        const surface=o.interior?groups.inside.getObjectByName("SMK / interior / silver"):
+          o.pool&&groups.garden.getObjectByName("SMK Basin");
+        let reset;
+        if(surface){
+          reflection=reflection||reflectionPass(renderer,small);
+          reset=reflection.prepare(scene,camera,surface,!o.interior,w,o.night);
+        }
+        try{contact.render(scene,o.interior);}finally{reset?.();}
+        return;
+      }
     }
     renderer.render(scene,camera);
   }
@@ -119,6 +130,7 @@ export function createStudio(canvas,model){
     done=true;
     clear(scene);
     scene.environment?.dispose();
+    reflection?.dispose();
     contact?.dispose();
     renderer.dispose();
   }

@@ -118,6 +118,48 @@ def read_pdf(page, plan, lang, style):
             require(((x, (y+t)//2), (r, (y+t)//2)) in lines, "PDF glazing")
 
 
+def read_interiors(book, plans, records, row):
+    """Check projected dimensions against the source rather than the drawing helper."""
+    import fitz
+    from bim_geometry import SLAB
+    pairs = [(p, c) for p in plans for c in p["cells"] if c["role"] == "bath"]
+    require(len(book) == len(pairs), "interior page count")
+    row.update(interior_pages=len(book), elevations=0, measured_gaps=0)
+    for page, (p, cell) in zip(book, pairs):
+        require(abs(page.rect.width*25.4/72-420)<.01 and abs(page.rect.height*25.4/72-297)<.01, "interior A3")
+        text = page.get_text()
+        height = str(p["level"]["stairs"]["floor_height_mm"]-SLAB)
+        require(text.count(height) >= 2, "wall height")
+        left, bottom, right, top = Polygon(cell["polygon"]).bounds
+        for distance in (right-left, top-bottom):
+            require(str(round(distance)) in text, "room dimension")
+        for r in records:
+            if r["level"] == p["level"]["index"] and cell["number"] in (r["a"], r["b"]):
+                require(r["tag"] in text, "bathroom door tag")
+        fixtures = {o["kind"]:Polygon(o["polygon"]) for o in p["objects"] if o["cell"] == cell["number"]}
+        for kind in ("basin","shower"):
+            x, y, u, v = fixtures[kind].bounds
+            w, d = sorted((round(u-x), round(v-y)), reverse=True)
+            require(f"{w} × {d} mm" in text, "fixture footprint")
+            row["elevations"] += 1
+        if "toilet" in fixtures:
+            a, b = fixtures["basin"], fixtures["toilet"]
+            if max(a.bounds[1],b.bounds[1]) < min(a.bounds[3],b.bounds[3]):
+                require(str(round(a.distance(b))) in text, "fixture interval")
+                row["measured_gaps"] += 1
+        require(not page.get_images(), "vector-only bathroom plate")
+        # Reject clipped or overlapping words. A point of font leading may
+        # overlap even where the printed glyphs do not.
+        boxes = []
+        for *coords, word, _, _, _ in page.get_text("words"):
+            current = fitz.Rect(*coords)
+            require(page.rect.contains(current), "interior text outside page")
+            for other in boxes:
+                overlap = other & current
+                require(min(overlap.width, overlap.height) < 1.5, "interior text overlap "+word)
+            boxes.append(current)
+
+
 def run_case(item):
     import fitz
     start = perf_counter()
@@ -154,11 +196,26 @@ def run_case(item):
                 require(len(roof) == 1 and len(roof[0].get_drawings()) >= 10, "roof sheet")
             with fitz.open(stream=z.read("Coordination.pdf"), filetype="pdf") as coordination:
                 require(len(coordination) == 1 and len(coordination[0].get_drawings()) >= 10, "services sheet")
+            row.update(branches=len(meta["services"]["branches"]), screens=int(meta["services"]["divider"] is not None),
+                       tagged=0, opening_rows=0, usages=len(plans))
+            with fitz.open(stream=z.read("Usages.pdf"), filetype="pdf") as study:
+                require(len(study)==len(plans), "study page count")
+                for i,page in enumerate(study):
+                    require(abs(page.rect.width*25.4/72-420)<.01 and abs(page.rect.height*25.4/72-297)<.01, "study A3")
+                    text=page.get_text()
+                    for obj in access["openings"]:
+                        if obj["level"]==i:
+                            require(text.count(obj["tag"])==1,"missing tag "+obj["tag"])
+                            row["opening_rows"]+=1
+            with fitz.open(stream=z.read("Interieurs.pdf"), filetype="pdf") as interior:
+                read_interiors(interior, plans, access["openings"], row)
             with fitz.open(stream=z.read("Planches.pdf"), filetype="pdf") as pdf:
                 require(len(pdf) == 2*len(plans), "page count")
                 for i, plan in enumerate(plans):
                     for j, style in enumerate(("presentation","technique")):
                         read_pdf(pdf[i+j*len(plans)],plan,lang,style)
+                        text=pdf[i+j*len(plans)].get_text()
+                        row["tagged"]+=sum(o["tag"].split("-")[-1] in text for o in access["openings"] if o["level"]==i)
                         path = ("Presentation/" if not j else "")+meta["levels"][i]["file"]
                         doc = ezdxf.read(StringIO(z.read(path).decode("utf-8-sig")))
                         audit_openings.mark_dxf(plan,doc,verify=True)
@@ -190,7 +247,7 @@ def main():
     for group in ("regression","reserved"):
         rows = [r for r in results if r["group"]==group]
         summary[group] = dict(total=len(rows),passed=sum(r["ok"] for r in rows))
-        for key in ("levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
+        for key in ("interior_pages","elevations","measured_gaps","branches","screens","tagged","opening_rows","usages","levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
             summary[group][key] = sum(r[key] for r in rows if r["ok"])
     ok = all(r["ok"] for r in results) and all(refusals.values())
     print(json.dumps(dict(ok=ok, synthetic=True, seconds=round(perf_counter()-start,1),

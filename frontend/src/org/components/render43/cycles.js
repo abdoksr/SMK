@@ -51,7 +51,7 @@ export async function cyclesArchive(model,view,style,fr,signal){
   }));
   const cmd="blender --background --factory-startup --python-exit-code 1 --python studio.py";
   const guide=fr?
-    `SMK   /   Intérieurs P65
+    `SMK   /   Intérieurs P75
 
 Décompressez le dossier sur un ordinateur équipé de Blender 4.3. Ouvrez un terminal dans ce dossier et exécutez
 ${cmd}
@@ -63,7 +63,7 @@ Le calcul local crée SMK.blend et SMK.png. Pour une épreuve rapide, ajoutez «
 
 La maquette reprend l’étage et la caméra de l'étude. Habillage, rideaux, objets et paysage sont indicatifs. Vérifiez chaque dégagement avant présentation. Le fichier contient le plan. Conservez-le en privé. N’exécutez que les scripts de votre propre export SMK.
 `:
-    `SMK   /   Interiors P65
+    `SMK   /   Interiors P75
 
 Extract to a PC with Blender 4.3. Open a terminal there and run
 ${cmd}

@@ -23,6 +23,16 @@ Pour un WC séparé sans baie ni gaine verticale, le schéma peut proposer une b
 
 Dans le ZIP, **Usages.pdf** rassemble une planche vectorielle A3 par niveau avec les options disponibles et le carnet des baies. L’écran apparaît sur la planche d’étude dès qu’il est proposé, indépendamment de la case de prévisualisation. Les options restent hors IFC et métrés. Les plans de **Planches.pdf** portent aussi les repères F en vert près des fenêtres quand la place le permet. Le carnet donne tous les identifiants complets, la largeur brute de la baie, le passage de la porte, son sens IFC et l’allège de la fenêtre en millimètres depuis le sol du niveau.
 
+### Pièces d’eau en plan et en élévation · P74
+
+Dans le ZIP d’une étude à plusieurs niveaux, ouvrir **Interieurs.pdf**. Chaque pièce d’eau dispose d’une feuille A3 vectorielle. Sur la maison de référence, le plan est au 1/25 et les deux élévations partielles au 1/20. Les échelles sont ajustées à la place disponible et indiquées sur la feuille. Pour les conserver, imprimer à 100 % sur du papier A3.
+
+Dans le plan, le nord est en haut. La flèche A indique le mur de la vasque, la flèche B celui de la douche. La distance d’axe indiquée au-dessus de chaque vue se mesure depuis l’angle gauche du mur complet, en regardant le mur depuis la pièce. Les axes et les emprises reprennent la géométrie de l’étude. Le contour suit les décrochements de la pièce, notamment si les WC sont séparés. Si une baie coupe l’appui du meuble, la vue est remplacée par une mention de contrôle.
+
+L’intervalle entre les emprises de la vasque et des WC est dessiné quand elles se font face dans le sens est-ouest et que ni un objet dessiné ni un battant ne traversent la bande commune. Sur le R+2 témoin, il mesure 1 234 mm avant finitions. Cette mesure ponctuelle ne certifie pas l’accessibilité de la pièce.
+
+Les finitions forêt et grenat permettent de comparer deux intentions. Les hauteurs des équipements reprennent les hypothèses graphiques de la scène, depuis le sol du niveau. Le dessin des joints est illustratif. Vérifier les supports, le calepinage, les réseaux et l’étanchéité avant toute exécution. Le mobilier et ces finitions restent hors IFC et quantités.
+
 ### Toiture et escalier
 
 Depuis P50, le ZIP des études rectangulaires R+1 et R+2 comprend **Toiture.pdf**. L’IFC et la vue en volume utilisent la même dalle de toiture et quatre acrotères de 150 × 450 mm. Deux sorties de 220 × 150 mm sont réservées à l’ouest. Sur la maison de référence, l’arase du dernier mur est à +8,80 m, le dessus de la dalle à +9,00 m et le haut de l’acrotère à +9,45 m. Les 93,28 m² de toiture sont comptés séparément des dalles de plancher. Une vue historique sans ces objets conserve son ancienne géométrie.

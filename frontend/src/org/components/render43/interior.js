@@ -1,3 +1,4 @@
+import {diningDetail} from "./dining";
 import {wetFinish} from "./wet";
 import {alcove,branches,ceiling,dressing,duvet,pendant,readingChair,suite,throwOverArm} from "./signature";
 import {PointLight} from "three";
@@ -226,6 +227,13 @@ function furniture(g,room,a,detail){
           floor("shadow",w*.271*side,.019,0,.64,.59);
           soft("travertine",w*.271*side,(h-.055)/2,0,.173,h-.067,d*.72,.019);
         }
+      }else if(detail&&kind==="dining_table"){
+        for(const sign of [-1,1]){
+          const cx=sign*w*.258;
+          g.turn("brass",cx,.014,0,[[.141,0],[.141,.017],[.133,.02]]);
+          g.turn("wood",cx,0,0,[[.138,.024],[.148,.038],[.147,.065],[.107,.32],[.098,.49],[.121,.64],[.154,.686],[.151,.702]]);
+        }
+        box("wood",0,.68,0,w-.126,.034,d-.126);
       }else{
         for(const x of [-1,1])for(const z of [-1,1])box("wood",x*(w/2-.055),h/2,z*(d/2-.06),.066,h-.06,.066);
       }
@@ -253,6 +261,12 @@ function furniture(g,room,a,detail){
     case "chair":
     case "dining_chair":{
       for(const x of [-1,1])for(const z of [-1,1])box("wood",x*w*.385,.21,z*d*.375,.044,.413,.044);
+      if(kind==="dining_chair"&&detail){
+        soft("cloth",0,.434,0,w,.089,d,.039);
+        for(const sign of [-1,1])box("wood",sign*w*.406,.571,d*.412,.036,.342,.037);
+        soft("cloth",0,.726,d*.42,w,.243,.072,.032);
+        break;
+      }
       soft("jade",0,.434,0,w,.087,d,.035);
       soft("wood",0,.633,d/2-.031,w,.406,.062,.03);
       break;
@@ -286,7 +300,7 @@ function furniture(g,room,a,detail){
       }
       break;
     }
-    case "shower":box("marble",0,.047,0,w,.08,d);box("mirror",0,.09,0,.078,.01,.078);break;
+    case "shower":box("marble",0,.047,0,w,.08,d);box("metal",0,.09,0,.078,.01,.078);break;
     case "toilet":sphere("milk",0,.259,0,w*.47,.209,d*.48);break;
     case "basin":
       box("wood",0,.464,0,w,.672,d);
@@ -369,10 +383,14 @@ export function buildInterior(group,model,options={}) {
       // The exterior shell has curtains. Skip furniture on hidden storeys.
       if(!options.interior||(focus&&room.index!==focus.index))continue;
       const detailed=room===focus||room.cell.role==="kitchen"||room.cell.role==="living";
+      const localLamp=room===focus&&options.detail?(x,y,z,watts)=>{
+        const lamp=new PointLight(0xffcb8c,watts*(options.night?1.35:1),1.22,2);
+        lamp.position.set(x,y,z);group.add(lamp);
+      }:null;
       for(const obj of room.items){
-        if(detailed&&obj.kind==="basin"&&wetFinish(g,obj,room,model,options.detail))continue;
+        if(detailed&&obj.kind==="basin"&&wetFinish(g,obj,room,model,options.detail,localLamp))continue;
         furniture(g,room,obj,detailed);
-        if(detailed&&obj.kind==="shower")wetFinish(g,obj,room,model,options.detail);
+        if(detailed&&obj.kind==="shower")wetFinish(g,obj,room,model,options.detail,localLamp);
       }
       if(detailed){
         backdrop(g,model,room,height,options.detail!==false);
@@ -383,6 +401,8 @@ export function buildInterior(group,model,options={}) {
           readingChair(g,model,room,interiorViews(model).find(v=>v.id===room.id)?.eye);
         }
         drapes(g,model,room,height);
+        const meal=room.items.find(obj=>obj.kind==="dining_table");
+        if(meal&&options.detail)diningDetail(g,room,model,meal,height,localLamp);
         lighting(g,room,height,options.detail!==false);
       }
     }
@@ -406,7 +426,7 @@ export function buildInterior(group,model,options={}) {
           &&p.u-p.x>p.v-p.y&&p.x*mm>=focus.l&&p.u*mm<=focus.r
           &&Math.min(Math.abs(focus.f+p.y*mm),Math.abs(focus.b+p.y*mm))<model.T*mm);
         for(const p of openings.slice(0,2)){
-          const wall=p.y>model.D*.5?focus.f-.25:focus.b+.25;
+          const wall=p.y>model.D*.5?focus.f+.25:focus.b-.25;
           const bounce=new PointLight(noon?0xe1eeff:morning?0xffedd7:0xffd5ab,
             noon?8.6:morning?6.1:5.6,5.4);
           bounce.position.set((p.x+p.u)*mm/2,(p.z+p.w)*mm/2,wall);

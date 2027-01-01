@@ -4,7 +4,7 @@ import * as T from "three";
 const skies={
   dawn:  ["#fbe1bf","#8eb1cd","#527497","#ffd09a",2.55,1.66,23,66,1.00],
   noon:  ["#e2eced","#7db3dc","#396aab","#fff1d2",3.05,1.83,55,147,.95],
-  honey: ["#ffe4bf","#93b6cf","#4a72a6","#ffe0b0",3.06,1.55,28,305,1.00],
+  honey: ["#faeee0","#a3c4d6","#537294","#ffd6a9",3.94,1.08,28,305,.96],
   dusk:  ["#ffcea8","#6b80a8","#374464","#ffb371",1.25,1.10,10,277,.98],
   night: ["#6b80a5","#253960","#101634","#a7c7ff",.52,.62,41,302,.92]
 };
@@ -76,8 +76,8 @@ export function illuminate(group,model,o,scene,renderer,small) {
   const vec=[low,mid,high,beam].map(x=>new T.Color(x));
   const daylight=o.night?.04:1;
   scene.environment=makeEnvironment(...vec.slice(0,3),sun,vec[3],daylight);
-  scene.environmentIntensity=exterior?.69:.34;
-  scene.fog=new T.FogExp2(low,o.garden==="none"?.002:.011);
+  scene.environmentIntensity=exterior?.58:.305;
+  scene.fog=new T.FogExp2(low,o.garden==="none"?.002:.0073);
   const dome=new T.Mesh(new T.SphereGeometry(1,32,16),new T.ShaderMaterial({
     uniforms:{horizon:{value:vec[0]},middle:{value:vec[1]},high:{value:vec[2]},
       beam:{value:vec[3]},sun:{value:sun},daylight:{value:daylight}},

@@ -13,7 +13,22 @@ function makePixels(type,size) {
   for(let j=0;j<size;j++)for(let i=0;i<size;i++){
     const u=i/size,v=j/size,x=u*tau,y=v*tau;
     let [r,g,b]=[255,255,255],n=0,a=1;
-    if(type==="oxblood"){
+    if(type==="landscape"){
+      // Three layered ochre contours, on a linen ground.
+      const ax=(u-.5)*1.526,ay=(v-.5)*1.184+1.475,p=(ax+.665)/1.33;
+      [r,g,b]=Math.hypot(ax-.323,ay-1.799)<.156?[189,144,82]:[221,202,176];
+      if(p>=0&&p<=1&&ay>.983){
+        for(let k=0;k<3;k++){
+          const level=[1.467,1.352,1.169][k]+.109*Math.sin(5.34*p+k*1.53)+.061*Math.sin(7.21*p+1.57*k)+.018*Math.sin(19*p+.84*k);
+          if(ay<level)[r,g,b]=[[157,72,48],[76,88,68],[54,41,38]][k];
+        }
+      }
+      if(ay>=1.263){
+        const radius=Math.hypot(ax+.353,Math.max(0,ay-1.644));
+        if(radius<.187&&radius>.127&&Math.abs(Math.sin(radius*195))<.67)[r,g,b]=[242,211,149];
+      }
+      n=rand()*22;
+    }else if(type==="oxblood"){
       // Rotated brickwork. Darker returns and individual glaze shifts remain
       // legible from across the room without tessellating hundreds of tiles.
       const a=(u+v)*4,row=(v-u)*8;
@@ -105,7 +120,7 @@ function makePixels(type,size) {
 }
 
 function tile(type) {
-  const size=type==="shadow"?48:type==="cloth"?128:type==="oxblood"||type==="rug"?512:256;
+  const size=type==="shadow"?48:type==="cloth"?128:["oxblood","rug","landscape"].includes(type)?512:256;
   if(!swatchPixels.has(type))swatchPixels.set(type,makePixels(type,size));
   const tex=new T.DataTexture(swatchPixels.get(type),size,size);
   tex.colorSpace=T.SRGBColorSpace;
@@ -123,7 +138,7 @@ export function interiorMaterials(o) {
   const wood=o.wood==="walnut"?0x865739:0xc38a61;
   const wine=o.bath==="wine";
   const swatches={
-    metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[wine?0x9d816d:0x827561,.8],
+    landscape:[0xffffff,.86,"landscape"],metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[wine?0x9d816d:0x827561,.8],
     vein:[0xffffff,.225,wine?"calacatta":"breccia"],
     wood:[wood,.49,"grain"],oak:[0xffe6c6,.49,"oak"],marble:[0xffffff,.34,"marble"],
     zellige:[0xffffff,.33,"zellige"],cloth:[linen,.91,"cloth"],pillow:[0xf8efd9,.96,"cloth"],
@@ -138,6 +153,7 @@ export function interiorMaterials(o) {
   (wine?[0x521b22,0x651e29,0x5b2126,0x541a24,0x451217]:[0x1d4026,0x234a30,0x16371e,0x254828,0x1f3925])
     .forEach((col,i)=>{swatches["glaze"+i]=[col,.135+i*.018,"enamel"];});
   return key=>{
+    if(key==="silver")key="mirror";
     if(!mats[key]){
       if(key==="shadow"){
         mats[key]=new T.MeshBasicMaterial({map:tile(key),transparent:true,opacity:.61,depthWrite:false,toneMapped:false});
