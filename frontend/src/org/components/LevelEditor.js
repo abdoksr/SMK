@@ -32,7 +32,11 @@ export function LayoutOptions({fr,choices,selected,choose,busy}) {
                [tr("Palier","Landing"),m.landing_mm+" mm"],
                [tr("Écart maximal","Max. deviation"),number(m.max_error_pct,fr)+" %"],
                [tr("Portes en vis-à-vis²","Opposite doors²"),m.opposed_mm+" mm"],
-               [tr("Distance moyenne¹","Mean offset¹"),number(m.mean_path_m,fr,3)+" m"] ].map(([label,value])=>
+               [tr("Distance moyenne¹","Mean offset¹"),number(m.mean_path_m,fr,3)+" m"],
+               ...(m.guest_offset_m!=null?[[tr("Entrée–séjour¹","Entry–living¹"),number(m.guest_offset_m,fr,3)+" m"]]:[]),
+               ...(m.bed_side_mm!=null?[[tr("Côté de lit min.","Min. bed side"),m.bed_side_mm+" mm"]]:[]),
+               ...(m.closet_gap_mm!=null?[[tr("Lit–placard min.","Min. bed–wardrobe"),m.closet_gap_mm+" mm"]]:[]),
+               ...(m.swing_conflicts!=null?[[tr("Conflits de portes","Swing conflicts"),m.swing_conflicts]]:[]) ].map(([label,value])=>
                 <span key={label} className="flex flex-wrap justify-between gap-1 border-t pt-1.5" style={border}>
                   <span>{label}</span><b className="tabular-nums">{value}</b></span>)}</>:
             <span className="block">{tr("Aucune solution vérifiable","No verified option")}</span>}
@@ -40,8 +44,8 @@ export function LayoutOptions({fr,choices,selected,choose,busy}) {
       })}
     </div>
     <p className="text-xs leading-relaxed" style={muted}>{tr(
-      "Le mode équilibré privilégie les surfaces demandées et rapproche les portes de l’accès au palier quand c’est possible. L’écart maximal porte sur les surfaces demandées. ¹ Distance horizontale le long du dégagement, de l’accès aux portes. Le trajet réel peut varier. ² Largeur cumulée des ouvertures qui se font face de part et d’autre du dégagement.",
-      "Balanced mode prioritises requested areas and moves doors towards the landing access where possible. Maximum deviation refers to target areas. ¹ Horizontal distance along the corridor from its access to each door. Actual walking distances vary. ² Total overlap of door openings on opposite sides of the hall.")}</p>
+      "Le mode équilibré réduit les trajets et recentre les lits lorsque la géométrie le permet. Les distances aux lits mesurent les espaces entre mobilier et parois sur les grands côtés. L’écart maximal porte sur les surfaces demandées. ¹ Distance horizontale le long du dégagement, de l’accès aux portes. Le trajet réel peut varier. ² Largeur cumulée des ouvertures qui se font face de part et d’autre du dégagement.",
+      "Balanced mode aims to shorten trips and centre beds where possible. Bed gaps are measured along the long sides between furniture and walls. Maximum deviation refers to target areas. ¹ Horizontal distance along the corridor from its access to each door. Actual walking distances vary. ² Total overlap of door openings on opposite sides of the hall.")}</p>
   </section>;
 }
 

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Box, Download, Move, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { downloadLocal } from "./studyFiles";
+import {reliefLimits} from "./roseArch";
 import { displayBoxes, volumeModel } from "./levelVolume";
 import { paintModel } from "./levelViewport";
 import RenderAtelier from "./RenderAtelier";
@@ -150,13 +151,13 @@ function Viewer({model,mode,axis,offset,storey,tr,canExport}) {
 
 // Build the multipage print file on demand, without a second live copy
 // of the drawings in the app. No scripts, project history or remote URLs.
-export function elevationBook(model,fr,offsets) {
+export function elevationBook(model,fr,offsets,rose=true) {
   const host=document.createElement("div");
   const root=createRoot(host);
   let pages;
   try {
     flushSync(()=>root.render(<>
-      {["north","south","east","west"].map(side=><LevelElevation key={side}
+      {["north","south","east","west"].map(side=><LevelElevation rose={rose} key={side}
         {...{model,fr,side}} axis="x" offset={offsets.x}/>)}
       {["x","y"].map(axis=><LevelElevation key={axis}
         {...{model,fr,axis}} side="section" offset={offsets[axis]}/>)}
@@ -181,6 +182,7 @@ function Studio({model,fr,canExport}) {
   const [offsets,setOffsets]=useState({x:model.firstFlight,y:Math.round(model.D/2)});
   const [mode,show]=useState("all");
   const [storey,level]=useState(-1);
+  const [rose,setRose]=useState(true);
   const [zoomed,zoom]=useState(false);
   const sheet=useRef(null);
   const viewport=useRef(null);
@@ -202,7 +204,7 @@ function Studio({model,fr,canExport}) {
   }
   function booklet() {
     if(!canExport)return;
-    const content=elevationBook(model,fr,offsets);
+    const content=elevationBook(model,fr,offsets,rose);
     downloadLocal(new Blob([content],{type:"text/html;charset=utf-8"}),"SMK-A3-6.html");
   }
   function save() {
@@ -254,10 +256,12 @@ function Studio({model,fr,canExport}) {
     {in3d?<Viewer key={[mode,storey,axis].join("-")} {...{model,mode,axis,offset,storey,tr,canExport}}/>:<>
       <div ref={viewport} className="min-w-0 overflow-auto rounded-lg border bg-white" style={{...border,maxHeight:zoomed?"73vh":undefined}}>
         <div className="[&>svg]:h-auto [&>svg]:w-full" style={{width:zoomed?"1400px":"100%"}}>
-          <LevelElevation ref={sheet} {...{model,fr,axis,offset,side}}/>
+          <LevelElevation rose={rose} ref={sheet} {...{model,fr,axis,offset,side}}/>
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
+        {side!=="section"&&<Tool id="rose" active={rose} onClick={()=>setRose(!rose)}>
+          {tr("Décor rose","Rose surrounds")}</Tool>}
         <Tool id="zoom" active={zoomed} onClick={()=>zoom(!zoomed)}>{zoomed?tr("Vue entière","Fit sheet"):tr("Agrandir la planche","Enlarge sheet")}</Tool>
         <Tool id="svg" disabled={!canExport} onClick={save}><Download size={15}/>SVG · A3</Tool>
         <Tool id="book" disabled={!canExport} onClick={booklet}><Download size={15}/>
@@ -266,14 +270,17 @@ function Studio({model,fr,canExport}) {
       <p style={muted}>{tr("Ouvrir le fichier HTML pour imprimer les quatre façades et les deux coupes en A3 paysage à 100 % sans marges.",
         "Open the HTML file to print all four elevations and both sections in A3 landscape at 100% without margins.")}</p>
     </>}
-    <p style={muted}>{tr("Esquisse issue des volumes IFC. Dalles de 200 mm, portes de 2 100 mm, baies de 1 200 mm sur allège de 900 mm. Menuiseries et mobilier indicatifs. Toiture, structure, réseaux et garde-corps à étudier.",
+    <p style={muted}>{tr("Esquisse issue des volumes IFC. Dalles de 200 mm, portes de 2 100 mm, baies de 1 200 mm sur allège de 900 mm. Décor et mobilier indicatifs. Vérifier la toiture, la structure, les réseaux et les protections.",
       "Concept derived from IFC solids. Assumed 200 mm slabs, 2,100 mm doors, 1,200 mm windows on 900 mm sills. Joinery and furniture are indicative. Roof, structure, services and guards require further study.")}</p>
   </div>;
 }
 
-export default function LevelViews({floors,scene,fr,canExport=false}) {
+export default function LevelViews({floors,scene,site,fr,canExport=false}) {
   const [open,toggle]=useState(false);
-  const model=useMemo(()=>volumeModel(floors,scene),[floors,scene]);
+  const model=useMemo(()=>{
+    const study=volumeModel(floors,scene);
+    return study&&{...study,allowance:reliefLimits(site,study.W,study.D)};
+  },[floors,scene,site]);
   if(!model)return null;
   return <><details onToggle={e=>toggle(e.currentTarget.open)} className="min-w-0 rounded-lg border p-3" style={border}>
     <summary className="cursor-pointer font-semibold" data-testid="levels-views">

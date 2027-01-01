@@ -98,7 +98,10 @@ export function interiorMaterials(o) {
   const mats={},maps={};
   const linen={ivoire:0xe4ceae,olive:0x788365,rust:0xbe6842,linen:0xe9dcc9}[o.textile]||0xe9dcc9;
   const wood=o.wood==="walnut"?0x865739:0xc38a61;
+  const wine=o.bath==="wine";
   const swatches={
+    metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[0x91867b,.8],
+    vein:[wine?0xffeed9:0x42604c,.22,"marble"],
     wood:[wood,.49,"grain"],oak:[0xffe6c6,.49,"oak"],marble:[0xffffff,.34,"marble"],
     zellige:[0xffffff,.33,"zellige"],cloth:[linen,.91,"cloth"],pillow:[0xf8efd9,.96,"cloth"],
     carpet:[0xffffff,.96,"carpet"],rug:[0xffffff,.95,"rug"], rust:[0x752028,.83,"cloth"],jade:[0x926b4e,.78,"cloth"],
@@ -109,6 +112,8 @@ export function interiorMaterials(o) {
     milk:[0xf7eedb,.41],ceramic:[0x732b23,.23],leaf:[0x57713e,.7],ivory:[0xfff8ea,.93],
     bulb:[0xfff3d9,.61],mirror:[0xced5d1,.26,null,.62]
   };
+  (wine?[0x521b22,0x651e29,0x5b2126,0x541a24,0x451217]:[0x1d4026,0x234a30,0x16371e,0x254828,0x1f3925])
+    .forEach((col,i)=>{swatches["glaze"+i]=[col,.11+i*.024,"stucco"];});
   return key=>{
     if(!mats[key]){
       if(key==="shadow"){
@@ -122,6 +127,7 @@ export function interiorMaterials(o) {
           mats[key].bumpScale=kind==="oxblood"?.025:.004;
         }
         if(["voile","alabaster","stucco","bulb","oxblood","leaf","rust","cloth","wood"].includes(key))mats[key].side=T.DoubleSide;
+        if(key==="metal"||key==="mirror")mats[key].side=T.DoubleSide;
         if(key==="sheer"){
           mats[key].transparent=true;
           mats[key].opacity=.41;

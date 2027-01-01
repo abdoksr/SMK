@@ -78,7 +78,7 @@ export function finishes({facade,wood,trim,night,interior,detail}) {
     color,roughness,vertexColors:true,...props
   });
   const relief=(map,scale)=>detail?{map,bumpMap:map,bumpScale:scale}:{map};
-  const lime=facade==="ivory"?0xfff9e9:facade==="clay"?0xd48661:0xffdbb4;
+  const lime=facade==="rose"?0xce7864:facade==="ivory"?0xfff9e9:facade==="clay"?0xd48661:0xffdbb4;
   const dark=trim==="black"?0x2a2a27:0x664630;
   return {
     render:make(lime,.91,relief(plaster,.013)),

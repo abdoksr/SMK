@@ -11,6 +11,7 @@ export function restore(raw,views){
   if(!views.some(v=>v.id===o?.view))throw Error("view");
   const style={view:o.view};
   for(const [key,allowed] of Object.entries(palette)){
+    if(key==="bath"&&o[key]===undefined){style.bath="jade";continue;}
     if(!allowed.some(a=>a[0]===o[key]))throw Error("option");
     style[key]=o[key];
   }

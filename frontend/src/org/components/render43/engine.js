@@ -8,8 +8,8 @@ import {illuminate} from "./light";
 export const clamp=(n,l,h)=>Math.max(l,Math.min(n,h));
 const rad=Math.PI/180;
 export const resetLens={turn:0,tilt:0,zoom:1};
-export const initialStyle={facade:"sand",trim:"bronze",wood:"walnut",textile:"ivoire",floor:"marble",garden:"riad",
-  furnished:true,detail:true,time:"honey",azimuth:222,exposure:1,view:"entry",...resetLens};
+export const initialStyle={bath:"jade",facade:"rose",trim:"bronze",wood:"walnut",textile:"ivoire",floor:"marble",garden:"riad",
+  furnished:true,detail:true,time:"honey",azimuth:55,exposure:1,view:"entry",...resetLens};
 
 export function viewpoints(model){
   return [
@@ -95,10 +95,10 @@ export function createStudio(canvas,model){
   function draw(state,width,delta=0,final=true){
     if(done||context.isContextLost())throw Error("context");
     const view=views.find(v=>v.id===state.view)||views[0];
-    const o={...state,room:view.eye?view.id:null,interior:!!view.eye,night:state.time==="night"||state.time==="dusk"};
+    const o={...state,room:view.eye?(view.room||view.id):null,interior:!!view.eye,night:state.time==="night"||state.time==="dusk"};
     set("garden",[o.garden,o.night,o.detail,o.interior],g=>buildGarden(g,model,o));
     set("house",[o.facade,o.wood,o.trim,o.detail,o.night,o.interior],g=>buildShell(g,model,o));
-    set("inside",[o.room,o.floor,o.furnished,o.textile,o.wood,o.night,o.detail],g=>buildInterior(g,model,o));
+    set("inside",[o.room,o.bath,o.floor,o.furnished,o.textile,o.wood,o.night,o.detail],g=>buildInterior(g,model,o));
     set("light",[o.time,o.azimuth,o.interior,o.garden],g=>{
       scene.environment?.dispose();
       illuminate(g,model,{...o,exposure:1},scene,renderer,small);

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import LevelViews, { elevationBook } from "./LevelViews";
 import { displayBoxes, projection, volumeModel } from "./levelVolume";
+import { blindArcades } from "./roseArch";
 import { paintModel } from "./levelViewport";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -109,4 +110,57 @@ test("saved studies allow preview while keeping exports gated",async()=>{
   await act(async()=>key("section").click());
   expect(key("drawing").getAttribute("aria-label")).toBe("Coupe A–A");
   await act(async()=>root.unmount());
+});
+
+test("the roof comes from actual solids and the optional arch preserves the IFC bay",()=>{
+  const shell=scene.elements.map(p=>p.kind==="door"?{...p,tag:"N0-P01"}:p);
+  const elements=[...shell,piece("roof",0,0,10600,8800,8800,200,2),
+    piece("parapet",0,0,10600,150,9000,450,2)];
+  const current=volumeModel(floors,{...scene,elements});
+  expect(current.top).toBe(8800);
+  expect(current.crown).toBe(9450);
+  expect(model.crown).toBe(8800);
+  expect(volumeModel(floors,{...scene,elements:elements.filter(p=>p.kind!=="roof")})).toBeNull();
+  const original=JSON.stringify(current);
+  for (const rose of [true,false]){
+    let html;
+    act(()=>{html=elevationBook(current,true,{x:700,y:4400},rose);});
+    const pages=new DOMParser().parseFromString(html,"text/html").querySelectorAll("svg");
+    expect(pages).toHaveLength(6);
+    expect(pages[0].querySelectorAll('[data-smk="rose"]')).toHaveLength(rose?1:0);
+    expect(pages[0].textContent).toContain("N0-P01");
+    expect(pages[0].querySelectorAll('[data-smk="blind"]').length>0).toBe(rose);
+    expect(pages[0].textContent.includes("Arcades pleines · sans baie")).toBe(rose);
+    for(const i of [1,4,5])expect(pages[i].querySelector('[data-smk="blind"]')).toBeNull();
+    for(const page of pages)expect(page.textContent).toContain("Acrotère +9,45 m");
+    expect(pages[5].textContent).toContain("1,5 %");
+  }
+  expect(JSON.stringify(current)).toBe(original);
+});
+
+test("blind arcades fit only uninterrupted piers and stay below the roof outlets",()=>{
+  const north=[
+    {kind:"door",start:7100,span:1000},
+    {kind:"window",start:3738,span:1450},
+    {kind:"window",start:5386,span:1450},
+    {kind:"window",start:5386,span:1450},
+  ];
+  for (const [windows,width,n] of [[north,10600,2],[[],8800,3]]) {
+    const arcs=blindArcades(windows,width,9450);
+    expect(arcs).toHaveLength(n);
+    let cursor=0;
+    for(const a of arcs) {
+      const left=a.start-a.pad, right=a.start+a.pad+a.span;
+      expect(left).toBeGreaterThanOrEqual(cursor);
+      expect(right).toBeLessThanOrEqual(width);
+      expect(a.cap).toBeLessThanOrEqual(9450-650);
+      expect(a.spring+a.rise).toBeLessThan(a.cap);
+      expect(a.spring).toBeGreaterThan(a.base);
+      expect(a.base).toBeGreaterThan(0);
+      expect(windows.every(o=>o.start>=right+220||o.start+o.span+220<=left)).toBe(true);
+      cursor=right;
+    }
+  }
+  expect(blindArcades([{start:500,span:2000}],3800,9450)).toEqual([]);
+  expect(blindArcades([{start:NaN,span:2000}],10600,9450)).toEqual([]);
 });

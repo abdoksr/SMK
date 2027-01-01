@@ -33,14 +33,23 @@ export function volumeModel(floors,scene) {
     const r=rectangle(e.polygon);
     if(!r || r.x<0 || r.u>W || r.y<0 || r.v>D || !Number.isInteger(e.index) ||
        !floors[e.index] || !Number.isFinite(e.z) || !Number.isFinite(e.height) || e.height<=0 ||
-       !["wall","partition","window","door","slab","stair"].includes(e.kind)) return null;
-    parts.push({...r,index:e.index,kind:e.kind,z:e.z,w:e.z+e.height});
+       !["wall","partition","window","door","slab","stair","roof","parapet"].includes(e.kind)) return null;
+    parts.push({...r,index:e.index,kind:e.kind,z:e.z,w:e.z+e.height,tag:e.tag});
   }
   if (floors.some((_,i)=>!parts.some(p=>p.index===i&&p.kind==="slab"&&p.w===i*H) ||
       !parts.some(p=>p.index===i&&p.kind==="wall"&&p.w===(i+1)*H-200))) return null;
   const top=floors.length*H-200;
   const firstFlight=Math.round(stair.box[0]+stair.flight_width_mm/2);
-  return {W,D,T,H,top,firstFlight,floors,parts};
+  // Historical studies have no roof. Never fabricate it on an old section.
+  const roofs=parts.filter(p=>p.kind==="roof");
+  const parapets=parts.filter(p=>p.kind==="parapet");
+  const roof=roofs[0];
+  if (roofs.length>1 || (parapets.length && !roof) ||
+      (roof && (roof.index!==floors.length-1 || roof.z!==top || roof.w!==top+200 ||
+       roof.x!==0 || roof.y!==0 || roof.u!==W || roof.v!==D ||
+       parapets.some(p=>p.index!==roof.index || p.z<roof.w)))) return null;
+  const crown=Math.max(top,roof?.w||0,...parapets.map(p=>p.w));
+  return {W,D,T,H,top,crown,firstFlight,floors,parts};
 }
 
 // View from outside. Looking at the north face, east is on the left.
@@ -66,7 +75,7 @@ export function projection(model,side,axis,offset) {
       if ((p.kind!=="door" && p.kind!=="window") || gap>=model.T ||
           (forward?b:(alongY?model.W:model.D)-a)>model.T) continue;
     }
-    lines.push({kind:p.kind,index:p.index,start:reverse?horizon-end:start,
+    lines.push({kind:p.kind,index:p.index,tag:p.tag,start:reverse?horizon-end:start,
       span:end-start,z:p.z,height:p.w-p.z,depth:gap,cut:section&&a<offset});
   }
   lines.sort((a,b)=>b.depth-a.depth);
@@ -173,4 +182,34 @@ export function displayBoxes(model,{mode,axis,offset,storey,furnished}) {
     result.push({x,y,z,u,v,w,kind:p.kind,edge});
   }
   return result;
+}
+
+// Intersect each room polygon with the selected section. A label is placed
+// only inside the widest interval. This also handles a non-convex room.
+export function sectionSpaces(model,axis,offset) {
+  const alongY=axis==="x";
+  const labels=[];
+  for(const floor of model.floors){
+    for(const c of floor.cells||[]){
+      const points=c.polygon;
+      if(c.role==="stairs"||!points?.length||!c.name)continue;
+      const crossings=[];
+      for(let j=0;j<points.length;j++){
+        const a=points[j],b=points[(j+1)%points.length];
+        const i=alongY?0:1;
+        if((a[i]<=offset)===(b[i]<=offset))continue;
+        const t=(offset-a[i])/(b[i]-a[i]);
+        const pos=a[1-i]+t*(b[1-i]-a[1-i]);
+        crossings.push(alongY?model.D-pos:pos);
+      }
+      crossings.sort((a,b)=>a-b);
+      let best=0,x=0;
+      for(let j=0;j+1<crossings.length;j+=2){
+        const span=crossings[j+1]-crossings[j];
+        if(span>best){best=span;x=(crossings[j+1]+crossings[j])/2;}
+      }
+      if(best>0)labels.push({x,span:best,name:c.name,number:c.number,z:floor.level.elevation_mm});
+    }
+  }
+  return labels;
 }

@@ -10,9 +10,13 @@ export function portfolio(shots,title,fr) {
   const print=shots.map(({url,label,style,external},i)=>{
     if(!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(url))throw Error("image");
     const id=i+1;
+    const shot=shots[i],original=shots.indexOf(shot.source);
+    if(shot.ai&&(original<0||original>=i||!shot.review?.pass))throw Error("pair");
+    const link=shot.ai?tr("Finition IA · original p. ","AI finish · original p. ")+(original+1)+
+      tr(" · contours perdus / ajoutés "," · missing / added edges ")+shot.review.missing+" % / "+shot.review.added+" %":"";
     return '<section id="v'+id+'"><header><b>SMK</b><span>STUDIO MADAJI KHAOULA</span><em>'+
       name+'</em></header><main><img alt="'+escape(label)+'" src="'+url+'"></main><footer><div><h1>'+
-      escape(label)+'</h1><p>'+escape(external?tr("Image importée · Association manuelle","Imported image · Manually linked"):describe(style,fr))+'</p><small>'+
+      escape(label)+'</h1><p>'+escape(shot.ai?link:external?tr("Image importée · Association manuelle","Imported image · Manually linked"):describe(style,fr))+'</p><small>'+
       tr("Vue d’intention · Site illustratif · Hors exécution","Concept image · Illustrative setting · Not for construction")+
       '</small></div><nav><a href="#v'+(i||shots.length)+'" aria-label="'+tr("Précédente","Previous")+
       '">‹</a> 0'+id+' / 0'+shots.length+' <a href="#v'+(id%shots.length+1)+'" aria-label="'+tr("Suivante","Next")+'">›</a></nav></footer></section>';

@@ -1,3 +1,5 @@
+import ReviewPair from "./ReviewPair";
+import {sameCamera,inspectPair} from "./review";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Aperture,ArrowLeft,ArrowRight,Bookmark,Camera,Clapperboard,Download,Maximize2,Minimize2,RotateCcw,Undo2,X} from "lucide-react";
 import {downloadLocal} from "../studyFiles";
@@ -6,7 +8,7 @@ import {defaultAzimuth} from "./light";
 import {palette,describe,direction,styleChoices} from "./directions";
 import {frameBlob,orbit} from "./motion";
 import {cameraFile,restore} from "./memory";
-import {cyclesArchive,cyclesView} from "./cycles";
+import {cyclesArchive,cyclesView,exteriorArchive} from "./cycles";
 import {importPlate,finishBrief} from "./plate";
 import {portfolio} from "./portfolio";
 
@@ -28,6 +30,7 @@ function Frame({model,fr,canExport,active}){
   const [text,write]=useState(""), [title,name]=useState(""),[shots,save]=useState([]);
   const [compare,overlay]=useState(null), [split,slide]=useState(50),[wide,expand]=useState(false);
   const [demo,showDemo]=useState(false),[assisted,markAssisted]=useState(false);
+  const [pair,pending]=useState(null);
   const [notice,report]=useState(""),[task,block]=useState(""),[percent,tick]=useState(0);
   const views=useMemo(()=>viewpoints(model),[model]);
   const view=views.find(v=>v.id===settings.view)||views[0],label=fr?view.fr:view.en;
@@ -87,6 +90,7 @@ function Frame({model,fr,canExport,active}){
   },[wide]);
   function change(fields,saveUndo=true){
     if(locked)return;
+    pending(null);
     const old=current.current;
     if(saveUndo)remember(list=>list.slice(-19).concat(old));
     const next={...old,...fields};
@@ -134,7 +138,7 @@ function Frame({model,fr,canExport,active}){
     e.preventDefault();
   }
   function select(key){
-    const names={facade:tr("Enduit","Render"),floor:tr("Sol intérieur","Interior floor"),trim:tr("Menuiseries","Frames"),
+    const names={bath:tr("Salle d’eau","Bathroom"),facade:tr("Enduit","Render"),floor:tr("Sol intérieur","Interior floor"),trim:tr("Menuiseries","Frames"),
       wood:tr("Bois","Wood"),textile:tr("Tissu","Fabric"),time:tr("Lumière","Light"),garden:tr("Paysage","Landscape")};
     return <label key={key} className="min-w-0 space-y-1"><span className="block font-medium">{names[key]}</span>
       <select style={paper} className={input} value={settings[key]} data-testid={"render-"+key}
@@ -156,9 +160,9 @@ function Frame({model,fr,canExport,active}){
       await new Promise(resolve=>requestAnimationFrame(resolve));
       if(!ok())return;
       if(type==="cycles"){
-        const kit=await cyclesArchive(model,view,settings,fr,job.signal);
+        const kit=view.eye?await cyclesArchive(model,view,settings,fr,job.signal):await exteriorArchive(studio.current,model,view,settings,fr,job.signal);
         if(ok()){
-          downloadLocal(kit,"SMK-P44-"+view.id+".zip");
+          downloadLocal(kit,"SMK-P55-"+view.id+".zip");
           report(tr("Dossier Blender préparé. Décompressez le ZIP sur un ordinateur et ouvrez LISEZ-MOI.txt.","Blender files ready. Extract the ZIP on a computer and open LISEZ-MOI.txt."));
         }
       }else if(type==="glb"){
@@ -206,10 +210,23 @@ function Frame({model,fr,canExport,active}){
     const job=new AbortController();
     movie.current=job;block("import");report("");
     try{
+      const original=assisted&&shots.slice().reverse().find(s=>!s.ai&&sameCamera(s.style,settings));
+      if(assisted&&!original){
+        report(tr("Retenez la vue brute ou joignez le PNG d’origine avec ce cadrage avant d’importer sa finition.","Save an unedited view or attach its original PNG with this camera before importing a finish."));
+        return;
+      }
       const url=await importPlate(file);
       if(job.signal.aborted||!editable.current)return;
       const source=assisted?tr(" · Finition IA"," · AI finish"):tr(" · PNG importé"," · Imported PNG");
       const shot={url,label:label+source,style:settings,external:true};
+      if(assisted){
+        const result=await inspectPair(original.url,url);
+        if(!job.signal.aborted&&editable.current){
+          pending({shot:{...shot,ai:true,source:original,review:result},source:original,result});
+          markAssisted(false);
+        }
+        return;
+      }
       markAssisted(false);
       save([...shots,shot]);overlay(shot);slide(50);
       report(tr("Image ajoutée. Vérifiez la pièce et le cadrage avec le curseur avant de présenter.","Image added. Check that room and camera match with the slider before presenting."));
@@ -276,7 +293,8 @@ function Frame({model,fr,canExport,active}){
           </div>
           <section className="rounded-xl border p-3 space-y-2" style={edge}>
             <div className="flex gap-2 items-center justify-between flex-wrap">
-              <h5 className="font-semibold text-sm">{tr("Intérieurs · Studio SMK","Interiors · SMK Studio")}</h5>
+              <h5 className="font-semibold text-sm">{tr("Matières et perspectives","Materials and views")}</h5>
+              <a className="underline py-2" href="/smk55/" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P55","Townhouse · P55 studies")} ↗</a>
               <Button id="demo" aria-expanded={demo} onClick={()=>showDemo(!demo)}>
                 {demo?tr("Fermer le comparatif","Close comparison"):tr("Exemple avant / après","Before / after example")}
               </Button>
@@ -285,24 +303,31 @@ function Frame({model,fr,canExport,active}){
               <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk44/comparatif.html?embed=1"+(fr?"":"&en=1")}/>
               <a className="inline-block underline py-2" href={"/smk44/comparatif.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
             </div>}
-            {cyclesView(view,model)?<>
-              <p style={quiet}>{tr("Calcul haute définition sur ordinateur avec Blender 4.3. Le ZIP contient la géométrie privée de l’étage, le cadrage, les finitions et les instructions. L’habillage est adapté pour Cycles.","High-resolution rendering on a computer using Blender 4.3. The ZIP includes private storey geometry, camera, finishes and instructions. Styling is adapted to Cycles.")}</p>
+            {view.eye&&<div className="flex flex-wrap gap-2">
+              <Button id="angle-1" disabled={locked} onClick={()=>change(resetLens)}>{tr("Vue principale","Primary view")}</Button>
+              <Button id="angle-2" disabled={locked} onClick={()=>change({turn:25,tilt:0,zoom:.8})}>{tr("Champ élargi","Wider field")}</Button>
+            </div>}
+            {(!view.eye||cyclesView(view,model))?<>
+              <p style={quiet}>{tr("Calcul haute définition sur ordinateur avec Blender 4.3. Le ZIP contient la géométrie privée du projet, le cadrage, les finitions et les instructions. L’habillage est adapté pour Cycles.","High-resolution rendering on a computer using Blender 4.3. The ZIP includes private project geometry, camera, finishes and instructions. Styling is adapted to Cycles.")}</p>
               <div className="flex flex-wrap gap-2">
               <Button id="cycles" active disabled={unavailable} onClick={()=>output("cycles")}><Download size={14}/>{tr("Scène Blender · ZIP","Blender scene · ZIP")}</Button>
-              <Button id="plate" disabled={unavailable||shots.length>=6} onClick={()=>plate.current?.click()}>{tr("Joindre le rendu PNG","Attach rendered PNG")}</Button>
+              <Button id="plate" disabled={unavailable||!!pair||shots.length>=6} onClick={()=>plate.current?.click()}>{tr("Joindre le rendu PNG","Attach rendered PNG")}</Button>
               <input ref={plate} type="file" hidden accept=".png,image/png" data-testid="render-plate-file" onChange={attach}/>
               </div>
               <label className="flex gap-2 items-center py-1">
                 <input data-testid="render-assisted" type="checkbox" checked={assisted} onChange={e=>markAssisted(e.target.checked)} disabled={locked}/>
                 {tr("Identifier le prochain PNG comme finition IA","Label the next PNG as AI finished")}
               </label>
+              {pair&&<ReviewPair pair={pair} fr={fr} disabled={unavailable||shots.length>=6||!shots.includes(pair.source)}
+                reject={()=>pending(null)}
+                accept={()=>{save([...shots,pair.shot]);overlay(pair.shot);slide(50);pending(null);}}/>}
               <details>
                 <summary className="cursor-pointer py-1 font-medium" data-testid="render-finishing">{tr("Finition photo facultative","Optional photographic finish")}</summary>
                 <p style={quiet} className="py-2">{tr("Téléchargez une consigne de retouche à utiliser séparément avec le PNG. SMK ne lance aucun service d’IA. Vérifiez les droits de partage et les ouvertures avant toute présentation.","Download an editing brief to use separately with the PNG. SMK does not contact an AI service. Verify sharing rights and openings before presenting.")}</p>
                 <Button id="brief" disabled={unavailable} onClick={()=>downloadLocal(finishBrief(fr,settings),"SMK-Finition.txt")}>{tr("Consigne de finition · TXT","Finishing brief · TXT")}</Button>
               </details>
-              <p className="leading-relaxed" style={quiet}>{tr("Après le calcul, joignez le PNG 16:10 à cette pièce pour le comparer et l’inclure dans la présentation. Cette association est manuelle.","After rendering, attach a 16:10 PNG to this room to compare and include in your presentation. Linking is manual.")}</p>
-            </>:<p style={quiet}>{tr("Sélectionnez un séjour ou une chambre pour préparer un rendu haute définition avec Blender sur ordinateur.","Select a living room or bedroom to prepare a high-resolution render with Blender on a computer.")}</p>}
+              <p className="leading-relaxed" style={quiet}>{tr("Après le calcul, joignez le PNG 16:10 à cette vue pour le comparer et l’inclure dans la présentation. Cette association est manuelle.","After rendering, attach a 16:10 PNG to this view to compare and include in your presentation. Linking is manual.")}</p>
+            </>:<p style={quiet}>{tr("Sélectionnez un séjour, une salle d’eau ou une chambre pour préparer un rendu haute définition avec Blender sur ordinateur.","Select a living room, bathroom or bedroom to prepare a high-resolution render with Blender on a computer.")}</p>}
           </section>
           {task&&<div role="status" className="flex flex-wrap items-center gap-2">
             {task==="film"?<><progress max="100" value={percent}/> {percent} % <Button id="stop" onClick={()=>movie.current?.abort()}>{tr("Interrompre","Stop")}</Button></>:task==="cycles"?tr("Préparation du ZIP…","Preparing ZIP…"):tr("Calcul de l’image…","Rendering still…")}</div>}
@@ -313,7 +338,8 @@ function Frame({model,fr,canExport,active}){
           <div className="flex flex-wrap gap-1">{styleChoices.map(({fr:f,en:e,...values},i)=><button type="button" key={f} data-testid={"render-style-"+i}
             className="min-h-10 rounded-full border px-2 font-medium" style={edge} onClick={()=>change({...values,furnished:true,exposure:1})}>{fr?f:e}</button>)}</div>
           <div className="grid min-w-0 grid-cols-2 gap-2">{["facade","wood","floor","trim"].map(select)}</div>
-          <div className="grid grid-cols-1 gap-2">{["textile","garden"].map(select)}</div>
+          <div className="grid grid-cols-1 gap-2">{["textile","garden","bath"].map(select)}</div>
+          {settings.facade==="rose"&&<p style={quiet}>{tr("Arcades pleines et encadrements en option, hors IFC. Saillies de 38 à 86 cm à vérifier sur place. Les faces mitoyennes déclarées restent planes.","Optional blind arches and surrounds outside IFC. Check projections of 38–86 cm on site. Declared party walls stay flat.")}</p>}
           {select("time")}
           <label className="block">{settings.time==="night"?tr("Direction de la lune","Moon direction"):tr("Azimut du soleil","Sun azimuth")} · {settings.azimuth}°
             <input type="range" className="mt-1 block w-full accent-[#986c42]" data-testid="render-azimuth" min="0" max="359" value={settings.azimuth} onChange={e=>change({azimuth:+e.target.value})}/></label>
@@ -356,7 +382,7 @@ function Frame({model,fr,canExport,active}){
             </button>
             <div className="flex flex-wrap gap-1">
               <Button id={"compare-"+i} disabled={locked} onClick={()=>{overlay(s);slide(50);}}>{tr("Comparer","Compare")}</Button>
-              <Button id={"remove-"+i} disabled={locked} label={tr("Retirer la vue","Remove view")} onClick={()=>{save(shots.filter(x=>x!==s));overlay(null);}}><X size={14}/></Button>
+              <Button id={"remove-"+i} disabled={locked} label={tr("Retirer la vue et ses finitions liées","Remove view and linked finishes")} onClick={()=>{save(shots.filter(x=>x!==s&&x.source!==s));overlay(null);pending(null);}}><X size={14}/></Button>
             </div>
           </div>)}
         </div>

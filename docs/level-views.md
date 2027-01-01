@@ -9,6 +9,24 @@ Dans **Organisation → Projets → Assistant plans → Plusieurs niveaux**, ouv
 - La vignette du RDC repère la façade ou la position de la coupe. Les niveaux sont relatifs au sol du RDC. L’arase correspond au haut du dernier mur modélisé. La hauteur réglementaire, les volumes en toiture et le terrain réel sont à vérifier séparément.
 - Depuis **Coupe**, sélectionner **3D** pour retrouver la même section dans l’espace. Le curseur déplace simultanément le plan de section des deux représentations. Le changement de vue conserve les positions A–A et B–B pendant la consultation du panneau.
 
+### Repères pour la revue des plans
+
+Depuis P46, le plan coté A3 affiche les longueurs brutes en mètres avec trois décimales. Les quantités de surface sont calculées sur les polygones d’origine avant arrondi à deux décimales. Les axes A et B indiquent les positions initiales des coupes. Le curseur de la vue interactive peut ensuite s’en écarter. Le cartouche indique la date d’export à Casablanca et un indice calculé à partir de la géométrie du niveau. Cet indice sert au rapprochement de deux planches. La révision complète du bâtiment figure dans le manifeste du ZIP.
+
+Pour contrôler une porte, lire son numéro dans l’arc de débattement et lui ajouter le préfixe indiqué au cartouche. Par exemple, P01 au deuxième étage donne `N2-P01`. Chercher le même repère dans l’IFC et dans les données étendues SMK du DXF de cette révision. Aux très petites échelles, certains numéros sont omis pour préserver la lisibilité du dessin.
+
+### Toiture et escalier
+
+Depuis P50, le ZIP des études rectangulaires R+1 et R+2 comprend **Toiture.pdf**. L’IFC et la vue en volume utilisent la même dalle de toiture et quatre acrotères de 150 × 450 mm. Deux sorties de 220 × 150 mm sont réservées à l’ouest. Sur la maison de référence, l’arase du dernier mur est à +8,80 m, le dessus de la dalle à +9,00 m et le haut de l’acrotère à +9,45 m. Les 93,28 m² de toiture sont comptés séparément des dalles de plancher. Une vue historique sans ces objets conserve son ancienne géométrie.
+
+Le plan propose une pente de 1,5 % vers l’ouest, également visible en pointillé en coupe B–B. La forme de pente, l’étanchéité, les descentes, les protections et les finitions restent à concevoir. Les points de collecte proposés doivent être compatibles avec la parcelle, la mitoyenneté et le dimensionnement hydraulique. L’acrotère est prévu pour une toiture non accessible.
+
+La planche mesure le jeu vertical brut au-dessus des surfaces des marches et paliers, jusqu’à la première dalle ou marche modélisée en surplomb. Pour la maison R+2 témoin, la valeur minimale est de 2,80 m sur 34 surfaces. La rampe pointillée de 1 m est une hypothèse graphique. La structure, les poutres, les finitions, l’échappée définitive et les garde-corps demandent une vérification professionnelle.
+
+### Façades
+
+Le bouton **Décor rose** applique ou retire un parement de façade sur les vues et les exports A3. Les arcs des baies avancent de 380 mm. Sur les trumeaux libres au nord et les murs latéraux, les arcades pleines proposées avancent de 620 à 860 mm. Elles conservent le mur opaque et laissent les sorties de toiture dégagées. Ces éléments de présentation hors IFC exigent une vérification des retraits, de la mitoyenneté et du mode de fixation. La largeur des tableaux tient compte des trumeaux voisins. La mesure des ouvertures reste celle des baies rectangulaires. La maison témoin comporte quatre baies au nord, sept au sud et aucune à l’est ni à l’ouest. Les deux sorties de toiture à l’ouest sont comptées séparément. Le terrain à −0,20 m est une hypothèse de dessin.
+
 ## Parcourir la maquette
 
 Glisser pour pivoter. Sur écran tactile, utiliser deux doigts pour zoomer et déplacer la vue. À la souris, activer **Déplacer** ou maintenir Maj. Au clavier, donner le focus au dessin puis utiliser les flèches, Maj + flèches, +, − ou Début. Le bouton de recentrage retrouve la caméra initiale.
@@ -29,4 +47,4 @@ Ces réglages locaux ne modifient ni les plans approuvés ni le contenu de l’I
 
 ## Recette reproductible
 
-Dans `frontend`, exécuter `CI=true npm test -- --watchAll=false --runInBand LevelViews.test.js`. Vérifier ensuite l’exemple R+2 en navigateur. Au nord, la porte de 1 m du RDC doit apparaître à droite de la fenêtre. La coupe A–A initiale passe à 700 mm du nu ouest. Les dalles supérieures conservent leur trémie. Sur les six vues, l’arase est à +8,80 m et l’échelle vaut 1/50. Le fichier imprimable doit fournir six pages. Refaire la visite sur écran tactile, déplacer la coupe et contrôler les vues exportées avant tout partage.
+Dans `backend`, exécuter `python -m unittest discover -s tests -p test_roof50.py`. Dans `frontend`, exécuter `CI=true npm test -- --watchAll=false --runInBand LevelViews.test.js`. Vérifier ensuite l’exemple R+2 en navigateur. Au nord, la porte de 1 m du RDC doit apparaître à droite de la fenêtre. La coupe A–A initiale passe à 700 mm du nu ouest. Les dalles supérieures conservent leur trémie. Sur les six vues, l’arase est à +8,80 m et l’échelle vaut 1/50. Le fichier imprimable doit fournir six pages. Refaire la visite sur écran tactile, déplacer la coupe et contrôler les vues exportées avant tout partage.

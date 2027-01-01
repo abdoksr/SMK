@@ -1,7 +1,8 @@
 // Deliberately finite local vocabulary. A command only changes presentation;
 // no free-form input is ever executed, sent to a service or applied to plan coordinates.
 export const palette={
-  facade:[["sand","Sable","Sand"],["ivory","Ivoire","Ivory"],["clay","Terre cuite","Terracotta"]],
+  bath:[["jade","Zellige forêt","Forest tile"],["wine","Zellige grenat","Garnet tile"]],
+  facade:[["sand","Sable","Sand"],["ivory","Ivoire","Ivory"],["clay","Terre cuite","Terracotta"],["rose","Rose à arcades","Rose arches"]],
   floor:[["marble","Marbre","Marble"],["oak","Parquet","Oak"],["zellige","Zellige","Zellige"]],
   trim:[["bronze","Bronze","Bronze"],["black","Noir mat","Matte black"]],
   wood:[["cedar","Cèdre","Cedar"],["walnut","Noyer","Walnut"]],
@@ -11,7 +12,8 @@ export const palette={
   garden:[["riad","Riad","Riad"],["dry","Sec","Dry"],["none","Aucun","None"]]
 };
 const rules={
-  facade:[/\b(sable|sand|beige)\b/,/\b(ivoire|ivory|blanche?|white|creme)\b/,/\b(terre cuite|terra ?cotta|argile|clay|ocre)\b/],
+  bath:[/\b(foret|jade|forest)\b/,/\b(grenat|garnet)\b/],
+  facade:[/\b(sable|sand|beige)\b/,/\b(ivoire|ivory|blanche?|white|creme)\b/,/\b(terre cuite|terra ?cotta|argile|clay|ocre)\b/,/\b(rose|arcades?)\b/],
   floor:[/\b(marbre|marble)\b/,/\b(parquet|chene|oak)\b/,/\bzellige\b/],
   wood:[/\b(cedre|cedar)\b/,/\b(noyer|walnut)\b/],
   textile:[/\bolive\b/,/\b(lin|linen)\b/,/\b(rouille|rust)\b/,/\b(bordeaux|burgundy)\b/],
@@ -24,7 +26,9 @@ export const styleChoices=[
   {fr:"Marrakech",en:"Marrakech",facade:"sand",wood:"cedar",floor:"marble",textile:"olive",garden:"riad",time:"honey",trim:"bronze"},
   {fr:"Atlas",en:"Atlas",facade:"clay",wood:"walnut",floor:"zellige",textile:"linen",garden:"dry",time:"dawn",trim:"black"},
   {fr:"Médina",en:"Medina",facade:"ivory",wood:"cedar",floor:"oak",textile:"rust",garden:"riad",time:"dusk",trim:"bronze"},
-  {fr:"Studio SMK",en:"SMK Studio",facade:"sand",wood:"walnut",floor:"marble",textile:"ivoire",garden:"riad",time:"honey",trim:"bronze",azimuth:222}
+  {fr:"Studio SMK",en:"SMK Studio",facade:"sand",wood:"walnut",floor:"marble",textile:"ivoire",garden:"riad",time:"honey",trim:"bronze",azimuth:222},
+  {fr:"Palmeraie",en:"Palm grove",facade:"rose",wood:"walnut",floor:"marble",textile:"ivoire",garden:"riad",time:"honey",trim:"bronze",azimuth:55,bath:"jade"},
+  {fr:"Grenat",en:"Garnet",facade:"rose",wood:"walnut",floor:"marble",textile:"rust",garden:"dry",time:"dawn",trim:"black",azimuth:304,bath:"wine"}
 ];
 export function direction(input){
   if(typeof input!=="string"||input.length>240)return null;

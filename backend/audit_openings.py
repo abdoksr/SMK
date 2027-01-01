@@ -171,7 +171,9 @@ def compare_scene(report, elements, tolerance_mm=10):
 
 def mark_dxf(plan, doc, *, verify=False):
     """One indexed line per hinged leaf and window centre on each DXF layer."""
-    if "landing_depth_mm" not in (plan.get("level") or {}) or plan.get("_guide"):
+    # Guided and stepped studies can also have a landing. Their sliding or
+    # folding leaves use another DXF symbol family, outside rectangular exchange.
+    if plan.get("extended") != "levels":
         return
     by_layer = doc.modelspace().groupby("layer")
     for kind, suffix in (("door","PORTES"), ("window","FENETRES")):

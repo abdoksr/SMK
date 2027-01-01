@@ -1,4 +1,5 @@
 import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Mesh, PointLight } from "three";
+import {roseReveal,blindReliefs} from "./rose";
 import { finishes } from "./materials";
 
 // Use the original plan convention (+X east, +Y north, +Z up, mm) throughout.
@@ -90,6 +91,7 @@ function windowBay(draw,{a,b,z,w,inset:q,left,right},options,T){
       draw("voile",a+i*step,a+(i+1)*step,z,w,-T-98,-T-86+6*(i%2),tone);
     }
   }
+  if(options.facade==="rose")return;
   const x=a-Math.min(left,125),u=b+Math.min(right,125);
   draw("limestone",x,u,z-90,z,0,180);
   draw("limestone",x,u,w,w+150,0,365);
@@ -127,6 +129,7 @@ function door(draw,{a,b,z,w,inset:q,outer,left,right},options,sconce){
   draw("rim",b-37,b,z,w,q-40,q+40);
   draw("rim",a+37,b-37,w-34,w,q-40,q+40);
   const x=a+140;
+  if(outer&&options.facade==="rose")return;
   if(!outer){
     // Minimal inner timber casing and a return lever on both sides.
     for(const k of [-1,1]){
@@ -195,7 +198,7 @@ function verticalScreen(draw,start,end,high,detail){
   draw("limestone",start-46,end+46,high-10,high+64,0,225);
 }
 
-function elevation({along,origin,sign,width,panels},model,box,options,group){
+function elevation({along,origin,sign,width,panels},model,box,options,group,material){
   const draw=plane(box,along,origin,sign);
   const sconce=(offset,altitude)=>{
     const glow=new PointLight(0xffa65b,2.25,3.8,2);
@@ -203,18 +206,28 @@ function elevation({along,origin,sign,width,panels},model,box,options,group){
     glow.position.set((along?offset:depth)/1000,altitude/1000,-(along?depth:offset)/1000);
     group.add(glow);
   };
+  const face=along?(sign>0?"north":"south"):(sign>0?"east":"west");
+  const limit=model.allowance?.[face]??Infinity;
+  const plain=limit<380;
+  const finish=plain?{...options,facade:"rose"}:options;
   const height=model.top+200;
   for(const p of panels){
     // Limit trim width to half of each unused pier on the current floor.
     const nearest=panels.filter(s=>s.index===p.index&&s!==p);
     p.left=Math.min(p.a,...nearest.filter(s=>s.b<=p.a).map(s=>(p.a-s.b)/2));
     p.right=Math.min(width-p.b,...nearest.filter(s=>s.a>=p.b).map(s=>(s.a-p.b)/2));
-    if(p.kind==="window")windowBay(draw,p,options,model.T);
-    else door(draw,p,options,sconce);
+    if(!plain&&options.facade==="rose")roseReveal(group,material,draw,p,panels,width,model.H);
+    if(p.kind==="window")windowBay(draw,p,finish,model.T);
+    else door(draw,p,finish,sconce);
   }
+  if(plain)return;
   const entry=panels.find(p=>p.kind==="door");
   for(const [a,b] of entry?[[0,entry.a],[entry.b,width]]:[[0,width]]){
     draw("base",a,b,-28,140,0,36);
+  }
+  if(options.facade==="rose"){
+    blindReliefs(group,material,draw,{along,origin,sign,width,panels},model);
+    return;
   }
   for(let j=1;j<=model.floors.length;j++){
     const elevation=j*model.H;
@@ -282,7 +295,8 @@ function roof(box,{W,D,top}) {
 
 export function buildShell(group,model,options={}) {
   const {W,D,T}=model;
-  const {box,finish}=writer(group,finishes(options));
+  const paints=finishes(options);
+  const {box,finish}=writer(group,paints);
   const sides={
     north:{along:true,origin:D,sign:1,width:W,panels:[]},
     south:{along:true,origin:0,sign:-1,width:W,panels:[]},
@@ -300,13 +314,15 @@ export function buildShell(group,model,options={}) {
       box((nx,ny)=>((nx>0&&u===T)||(nx<0&&x===W-T)||(ny>0&&v===T)||(ny<0&&y===D-T))?
         "inside":"render",x,y,z,u,v,w);
     }else if(kind==="partition")box("inside",x,y,z,u,v,w);
+    else if(kind==="parapet")box("render",x,y,z,u,v,w);
+    else if(kind==="roof")box((a,b,c)=>c<0?"ceiling":"render",x,y,z,u,v,w);
     else if(kind==="slab")box((a,b,c)=>c<0?"ceiling":c>0?"limestone":"render",x,y,z,u,v,w);
     else if(kind==="stair"){
       box("limestone",x,y,z,u,v,w);
       if(options.detail)box("wood",x+2,y+2,w,u-2,v-2,w+13);
     }
   }
-  for(const side of Object.values(sides))elevation(side,model,box,options,group);
-  roof(box,model);
+  for(const side of Object.values(sides))elevation(side,model,box,options,group,paints.render);
+  if(!model.parts.some(p=>p.kind==="roof"))roof(box,model);
   finish();
 }

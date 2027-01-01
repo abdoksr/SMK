@@ -2,7 +2,7 @@
 // are millimetres. Scan conversion also handles concave outlines and avoids
 // drawing the back of a wall through a stair when there is no GPU available.
 const colours={
-  wall:[239,223,205],partition:[246,238,225],door:[172,114,76],slab:[222,207,187],
+  roof:[225,202,178],parapet:[192,120,93],wall:[239,223,205],partition:[246,238,225],door:[172,114,76],slab:[222,207,187],
   window:[101,165,175],stair:[199,145,85],
 };
 const rad=Math.PI/180;

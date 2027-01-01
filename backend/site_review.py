@@ -277,7 +277,7 @@ def coordination_pdf(floors, lang="fr"):
     scale=next(k for k in (75,100,125,150,200,250,500) if width/k<=col_w-4 and depth/k<=108)
     label(14,279,"SMK   /   STUDIO MADAJI KHAOULA",9.2,BOLD,TEAL)
     label(14,265,heading,24,TITLE)
-    label(406,279,f"C   /   01    ·    A3    ·    1/{scale}",10,BOLD,INK,"right")
+    label(406,279,f"CO   /   01    ·    A3    ·    1/{scale}",10,BOLD,INK,"right")
     label(406,265,tr("Coordination en esquisse   /   Hors exécution","Sketch review   /   Not for construction"),10,BOLD,TEAL,"right")
     rule(14,255,406)
     for i,p in enumerate(floors):

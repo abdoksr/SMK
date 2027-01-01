@@ -1,3 +1,4 @@
+import {wetFinish} from "./wet";
 import {alcove,branches,ceiling,dressing,duvet,pendant,readingChair,suite,throwOverArm} from "./signature";
 import {PointLight} from "three";
 import {fittings} from "./interiorGeometry";
@@ -37,6 +38,25 @@ export function interiorViews(model){
     if(!a||Math.min(room.w,room.d)<1.5)continue;
     const sin=Math.sin(a.angle),cos=Math.cos(a.angle),targetY=a.kind==="bed"?.89:a.kind==="sofa"?.925:1.04;
     const u=a.x+.16*sin,v=a.z+.16*cos;
+    if(a.kind==="basin"){
+      const test=(x,z)=>x>room.l+.05&&x<room.r-.05&&z>room.f+.05&&z<room.b-.05&&
+        !room.items.some(o=>x>o.l-.05&&x<o.r+.05&&z>o.f-.05&&z<o.b+.05);
+      const level=index?"R+"+index:"RDC";
+      const wallX=a.x-sin*a.D/2,wallZ=a.z-cos*a.D/2;
+      for(const depth of [1.35,1.23,1.1,.98]){
+        const x=wallX+depth*sin+.085*cos,z=wallZ+depth*cos+.085*sin;
+        if(!test(x,z))continue;
+        list.push({id:room.id,fr:"Vasque · "+level,en:"Vanity · "+level,eye:[x,alt+1.4,z],target:[wallX,alt+1.303,wallZ],fov:64,rank:4});
+        const shower=room.items.find(obj=>obj.kind==="shower");
+        if(shower){
+          const dx=room.x-.105,dz=room.z-.035;
+          if(test(dx,dz))list.push({id:room.id+"-shower",room:room.id,fr:"Douche · "+level,en:"Shower · "+level,
+            eye:[dx,alt+1.5,dz],target:[shower.x,alt+1.45,shower.z+(shower.z<room.z?-.33:.33)],fov:60,rank:5});
+        }
+        break;
+      }
+      if(list.some(o=>o.id===room.id))continue;
+    }
     let eye=null,best=Infinity,bestRange=0;
     // Search the free floor on the front side. A small oblique angle shows
     // both the furniture and its depth while keeping wall faces readable.
@@ -319,7 +339,11 @@ export function buildInterior(group,model,options={}) {
       // The exterior shell has curtains. Skip furniture on hidden storeys.
       if(!options.interior||(focus&&room.index!==focus.index))continue;
       const detailed=room===focus||room.cell.role==="kitchen"||room.cell.role==="living";
-      for(const obj of room.items)furniture(g,room,obj,detailed);
+      for(const obj of room.items){
+        if(detailed&&obj.kind==="basin"&&wetFinish(g,obj,room,model,options.detail))continue;
+        furniture(g,room,obj,detailed);
+        if(detailed&&obj.kind==="shower")wetFinish(g,obj,room,model,options.detail);
+      }
       if(detailed){
         backdrop(g,model,room,height,options.detail!==false);
         if(options.detail&&room===focus){

@@ -617,13 +617,156 @@ def furnish():
                     lathe(amber,u,-.22,[(z-.127,.067),(z-.122,.074),(z+.039,.074),(z+.057,.054),(z+.061,.005)])
                     lathe(bulb,u,-.22,[(z-.136,.001),(z-.131,.067)])
 
+# P53. Metric fittings. Every feature wall ends before a bay or return wall.
+def mineral(green):
+    m=mat('Brèche verte' if green else 'Calacatta',(.5,.4,.32),.225,noise=11,bump=.00024)
+    n,link=m.node_tree.nodes,m.node_tree.links.new
+    pal=[(.26,(.009,.022,.015)),(.398,(.065,.105,.069)),(.446,(.022,.038,.023)),(.476,(.46,.43,.305)),(.506,(.79,.766,.63)),(.53,(.23,.27,.15)),(.538,(.043,.08,.063)),(.58,(.012,.025,.02)),(.66,(.174,.21,.107)),(.75,(.56,.54,.42))] if green else [(.25,(.75,.71,.64)),(.43,(.68,.64,.59)),(.462,(.49,.42,.346)),(.469,(.21,.16,.12)),(.477,(.62,.533,.426)),(.521,(.758,.74,.651)),(.621,(.67,.62,.56)),(.632,(.39,.33,.31)),(.636,(.19,.166,.12)),(.656,(.74,.65,.56))]
+    ramp=n.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements.remove(ramp.color_ramp.elements[1])
+    for i,(p,c) in enumerate(pal):
+        e=ramp.color_ramp.elements.new(p) if i else ramp.color_ramp.elements[0]
+        e.position=p
+        e.color=(*c,1)
+    tex=n.new('ShaderNodeTexNoise')
+    tex.inputs['Scale'].default_value=2.3
+    tex.inputs['Detail'].default_value=6
+    tex.inputs['Distortion'].default_value=.38
+    scale=n.new('ShaderNodeVectorMath')
+    scale.operation='MULTIPLY'
+    scale.inputs[1].default_value=(.82,1.36,2.1)
+    link(n.new('ShaderNodeTexCoord').outputs['Object'],scale.inputs[0])
+    link(scale.outputs[0],tex.inputs[0])
+    link(tex.outputs[0],ramp.inputs[0])
+    link(ramp.outputs[0],n.get('Principled BSDF').inputs['Base Color'])
+    return m
+
+def wet_room():
+    l,b,r,t=R['bounds']
+    green=opts.get('bath','jade')!='wine'
+    accent=gold if green else dark
+    slab=mineral(green)
+    clay=mat('Mortier de pose',(.132,.107,.079),.82)
+    tile=[]
+    for i in range(7):
+        col=(.012,.049,.022) if green else (.107,.011,.024)
+        gl=mat('Bejmat • émail '+str(i),tuple(c*(.63+i*.14) for c in col),.131+i*.011,noise=4.4,bump=.00162,contrast=.34)
+        bs=gl.node_tree.nodes.get('Principled BSDF')
+        bs.inputs['Coat Weight'].default_value=.58
+        bs.inputs['Coat Roughness'].default_value=.11
+        tile.append(gl)
+    mirror=mat('Argenture',(.76,.81,.76),.044,.98)
+    basin=mat('Pierre bouchardée',(.767,.716,.602),.66,noise=55,bump=.0065,contrast=.66)
+    soap=mat('Verre ambré',(.042,.012,.004),.137)
+    def splash(cx,w):
+        box(clay,cx,-.004,H*.5,w,.008,H)
+        rows=ceil(H/.199)
+        cols=round(w/.065)
+        h=H/rows
+        step=w/cols
+        for i in range(cols):
+            for j in range(rows):
+                x=cx-w*.5+step*(i+.5)
+                ob=box(rng.choice(tile),x,-.012,h*(j+.5),step-.0025,.013,h-.0027,.0025)
+                slope=rand(-.034,.034)
+                for pt in ob.data.vertices:pt.co.y+=slope*(pt.co.z-h*(j+.5))
+    def bottle(x,y,z,k):
+        lathe(soap,x,y,[(z,0),(z,.032*k),(z+.008*k,.033*k),(z+.104*k,.033*k),(z+.115*k,.016*k),(z+.137*k,.016*k)])
+        lathe(dark,x,y,[(z+.131*k,.018*k),(z+.164*k,.018*k),(z+.164*k,0)])
+        lathe(ivory,x,y,[(z+.034*k,.0332*k),(z+.081*k,.0332*k)])
+    for item in R['items']:
+        kind=item[0]
+        x,y,w,d,yaw,_=place(R['bounds'],item)
+        if kind=='toilet':
+            at(x,y,0,yaw)
+            box(ceilmat,0,0,.27,w*.78,d*.94,.338,.138)
+            box(ceilmat,0,0,.447,w*.79,d*.91,.035,.017)
+            continue
+        if kind not in ('basin','shower'):
+            continue
+        if kind=='shower':
+            # Use a real adjacent wall only, never create a wall inside the room.
+            if min(abs(t-item[4]),abs(b-item[2]),abs(l-item[1]),abs(r-item[3]))>.04:continue
+            if min(t-item[4],item[2]-b)<.04:
+                yaw=0 if t-item[4]<.04 else pi
+                w,d=item[3]-item[1],item[4]-item[2]
+            else:
+                yaw=pi/2 if item[1]-l<.04 else -pi/2
+                w,d=item[4]-item[2],item[3]-item[1]
+        a=x-sin(yaw)*d/2
+        q=y+cos(yaw)*d/2
+        if min(abs(l-a),abs(r-a),abs(b-q),abs(t-q))>.042:continue
+        along=abs(cos(yaw))>.5
+        u=a if along else q
+        lo,hi=(l,r) if along else (b,t)
+        # Keep joints outside the projection of all openings.
+        for typ,X,Y,Z,U,V,T in S['parts']:
+            if typ not in ('window','door'):continue
+            if abs((Y+V)*.5-q if along else (X+U)*.5-a)>.22:continue
+            start,end=(X,U) if along else (Y,V)
+            if end<=u:lo=max(lo,end+.045)
+            elif start>=u:hi=min(hi,start-.045)
+            else:lo=hi
+        width=min(hi-lo,2.45 if kind=='basin' else w+.65)
+        if width<w-.01:continue
+        at(a,q,0,yaw)
+        offset=(min(hi-width/2,max(lo+width/2,u))-u)*(cos(yaw) if along else sin(yaw))
+        splash(offset,width)
+        if kind=='shower':
+            box(slab,0,-d/2,.029,w-.01,d-.009,.044,.004)
+            box(dark,0,-.076,.051,w*.57,.04,.004)
+            box(accent,-w*.22,-.048,1.04,.119,.069,.214,.035)
+            lines(accent,[[(-w*.22,-.058,1.044),(-w*.22,-.12,1.044),(-w*.22,-.12,.969)]],.016)
+            lines(accent,[[(0,-.03,2.185),(0,-.41,2.185),(0,-.41,2.134)]],.013)
+            box(accent,0,-.41,2.122,.278,.25,.026,.008)
+            lines(accent,[[(-.27,-.11,1.52),(-.27,-.102,1.209)], [(-.27,-.102,1.209),(-.26,-.168,.806),(-.243,-.195,.556),(-.22,-.206,.509),(-.186,-.211,.49),(-.141,-.228,.516),(-.106,-.204,.64),(-.084,-.139,1.006)]],.008)
+            lines(accent,[[(-.27,-.11,1.52),(-.27,-.102,1.272)]],.018)
+            box(accent,-.27,-.062,1.313,.055,.086,.041,.01)
+            box(slab,w*.203,-.097,1.302,w*.55,.16,.044,.005)
+            for i in range(3):bottle(w*.3-.085*i,-.083,1.324,.94-i*.12)
+            side=1 if (r-item[3]<.02 and yaw==0 or item[2]-b<.02 and yaw==pi/2) else -1
+            X,Y,_=frame @ Vector((side*w/2,-d/2,0))
+            if min(abs(l-X),abs(r-X),abs(t-Y),abs(b-Y))<.035:
+                box(slab,side*(w/2-.012),-d/2,H/2,.022,d,H,.002)
+            continue
+        # The vanity footprint and basin are taken from the room model.
+        box(wood,0,-d/2,.46,w-.012,d-.018,.45,.011)
+        box(slab,0,-d/2,.742,w,d,.112,.006)
+        box(slab,0,-.039,.935,w,.045,.30,.004)
+        bowl=lathe(basin,0,-d*.586,[(.798,0),(.799,.103),(.816,.154),(.853,.168),(.917,.16),(.921,.147),(.909,.137),(.873,.113),(.84,.058),(.837,.015),(.836,0)],96)
+        for v in bowl.data.vertices:
+            v.co.x*=min(w*2.35,1.29)
+            if v.co.z<.917 and abs(v.co.x)+abs(v.co.y+d*.586)>.13:v.co.z+=rand(-.002,.002)
+        lines(accent,[[(0,-.039,1.057),(0,-.198,1.057),(0,-.207,1.044),(0,-.207,1.013)]],.012)
+        for xx in (-.127,.127):
+            lines(accent,[[(xx,-.05,1.035),(xx,-.094,1.035)]],.023)
+        radius=min(.331,width*.29)
+        oval=[(radius*cos(j*pi/64)*(1+.11*sin(3*j*pi/64)),1.615+.48*sin(j*pi/64)+.052*cos(j*pi/32)) for j in range(128)]
+        relief(mirror,oval,-.056,.022,.006)
+        lines(accent,[[(xx,-.056,zz) for xx,zz in oval]],.008,True)
+        for sign in (-1,1):
+            xx=sign*min(width*.42,radius+.173)
+            box(accent,xx,-.043,1.60,.068,.054,.299,.023)
+            lathe(accent,xx,-.1,[(1.472,.016),(1.524,.027),(1.568,.061)])
+            lathe(bulb,xx,-.1,[(1.555,.021),(1.56,.044),(1.58,.051),(1.625,.05),(1.647,.035),(1.657,0)])
+            light('Applique','POINT',(xx,-.127,1.603),2.6,.072,(1,.655,.363))
+        vase(-w*.402,-.122,.8,.762)
+        bottle(w*.409,-.129,.80,.837)
+    at()
+    light('Liseré','AREA',((l+r)*.5,b+.27,H-.345),14,.33,(1,.82,.59),(0,.7,-.5),1.9)
+    light('Plafond diffus','AREA',((l+r)*.5,(b+t)*.5,H-.098),17 if night else 32,1.1,(1,.914,.834))
+
 shell()
 ceiling(*R['bounds'])
 if opts['furnished']:
-    furnish()
+    if any(it[0]=='basin' for it in R['items']):
+        wet_room()
+        scene.view_settings.exposure -= .83
+    else:
+        furnish()
 at()
 # Small soft bounce from behind the eye, particularly in rooms without exterior light.
-light('Réflecteur','AREA',S['eye'],31 if night else 12,1.85,(1,.888,.76),S['ray'])
+light('Réflecteur','AREA',S['eye'],(3 if night else 4) if any(o[0]=='basin' for o in R['items']) else 31 if night else 12,1.85,(1,.888,.76),S['ray'])
 scene.render.image_settings.file_format='PNG'
 scene.render.filepath=str(ROOT/'SMK.png')
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'SMK.blend'),compress=True)

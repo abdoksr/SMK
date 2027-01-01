@@ -1,12 +1,12 @@
 // Orthographic solid renderer. CPU scan conversion and a directional shadow map
 // keep linked sections usable on laptops and phones without requiring WebGL.
 const paints={
-  slab:[210,200,182],wall:[246,237,217],partition:[254,248,237],
+  roof:[225,202,178],parapet:[192,120,93],slab:[210,200,182],wall:[246,237,217],partition:[254,248,237],
   window:[122,174,184],frame:[66,84,86],door:[184,126,78],stair:[202,152,99],
   linen:[133,168,158],cushion:[205,218,206],wood:[201,158,112],ceramic:[240,246,247],cut:[62,81,83],
 };
 const rad=Math.PI/180;
-const canCut=new Set(["slab","wall","partition","stair"]);
+const canCut=new Set(["slab","wall","partition","stair","roof","parapet"]);
 const colour=(ink,f)=>ink.map(c=>Math.round(c*f));
 const centre=(a,b)=>(a+b)*.5;
 

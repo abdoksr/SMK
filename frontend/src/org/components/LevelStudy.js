@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import api from "@/org/lib/api";
 import { Issues } from "./ArchitectureStudy";
 import BuildingView from "./BuildingView";
 import {LayoutOptions, LevelEditor} from "./LevelEditor";
 import LevelExchange from "./LevelExchange";
+import {CoordinationReview, SiteReview, siteFields, sitePayload} from "./SiteReview";
 import LevelViews from "./LevelViews";
 import PermitReview from "./PermitReview";
 import StairSection from "./StairSection";
@@ -107,6 +108,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const fr = lang==="fr";
   const tr = (a,b)=>fr?a:b;
   const [values,change]=useState({});
+  const [site,changeSite]=useState({});
   const [key,restored]=useState(null);
   const [stored,note]=useState(false);
   const [compact,preferCompact]=useState(false);
@@ -131,7 +133,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     permitDirty.current=false;
     const {key,study,plan}=snapshot;
     compare(null); balance(!!study.optimize); revise(study.moves||[]); preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
-    change(study.section||{}); display(plan);
+    change(study.section||{});changeSite(siteFields(study.site)); display(plan);
   },[snapshot]);
   const floor = result?.floors?.[index];
   const sheet = useSheetStyle(floor,"levels",busy);
@@ -139,7 +141,8 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   useEffect(()=>onDisplay(floor || null),[onDisplay,floor]);
   const ready = approvedReport(report) && [2,3].includes(report.floors?.length) && report.floors.every(validFloor);
   const programme = {text:text.trim(),lang};
-  const payload = {...programme,...(compact?{compact:true}:{}),...(balanced?{optimize:true}:{}),
+  const criteria=useMemo(()=>sitePayload(site),[site]);
+  const payload = {...programme,...criteria,...(compact?{compact:true}:{}),...(balanced?{optimize:true}:{}),
     ...(moves.length?{moves}:{})};
   const mode=compact?"compact":balanced?"balanced":"standard";
   const confirmed = {...payload, confirmed:true, token:report?.token};
@@ -147,9 +150,19 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   function clear() {
     permitDirty.current=false; review(null); accept(false); display(null); select(0); warn(""); restored(null); note(false); change({});
   }
+  function updateSite(values) {
+    if (busy) return;
+    if (floor && !key && !stored && !window.confirm(tr(
+      "Modifier les critères efface l’aperçu en cours. Les déplacements seront revérifiés. Continuer ?",
+      "Changing criteria clears the current preview. Shifts will be rechecked. Continue?")))return;
+    if (permitDirty.current && !window.confirm(tr(
+      "Cette modification effacera la fiche de permis non enregistrée. Continuer ?",
+      "This change clears the unsaved permit review. Continue?")))return;
+    requestId.current+=1;clear();changeSite(values);
+  }
   function example(n) {
     if (text.trim() && !window.confirm(tr("Remplacer ce programme par l’exemple ?","Replace this brief with the example?"))) return;
-    clear(); revise([]); write(levelExample(n,fr));
+    clear(); changeSite({}); revise([]); write(levelExample(n,fr));
   }
   function compareModes(){
     if (busy||!programme.text) return;
@@ -161,7 +174,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   }
   function choose(modeName){
     if (busy||modeName===mode) return;
-    if ((moves.length||floor&&!key&&!stored)&&!window.confirm(tr(
+    if ((moves.length||(floor&&!key&&!stored))&&!window.confirm(tr(
       "Changer de variante efface le tracé en cours et ses déplacements non enregistrés. Continuer ?",
       "Changing the option clears the current drawing and any unsaved shifts. Continue?")))return;
     clear(); revise([]); balance(modeName==="balanced"); preferCompact(modeName==="compact");
@@ -183,7 +196,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     });
   }
   function submit(action) {
-    if (busy || !payload.text || (action==="preview" && (!ready || !approved))) return;
+    if (busy || !criteria || !payload.text || (action==="preview" && (!ready || !approved))) return;
     const generation=requestId.current;
     run(async()=>{
       if (action==="review") clear();
@@ -233,14 +246,15 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         data-testid="levels-text" disabled={busy} value={text} onChange={e=>{clear();write(e.target.value);}}
         placeholder={tr("Maison R+1…","House R+1…")}/>
     </label>
+    <SiteReview fr={fr} values={site} update={updateSite} busy={busy}/>
     <div className="flex flex-wrap items-center gap-2">
       <GhostBtn testId="levels-compare" disabled={busy||!programme.text} onClick={compareModes}>
         {tr("Comparer les distributions","Compare layouts")}</GhostBtn>
-      <span className="text-xs" style={muted}>{tr("Programme initial, avant déplacements","Original brief, before shifts")}</span>
+      <span className="text-xs" style={muted}>{tr("Programme initial, avant déplacements et contrôle du terrain","Original brief, before shifts and site checks")}</span>
     </div>
     {choices&&<LayoutOptions {...{fr,choices,choose,busy}} selected={mode}/>}
     {balanced&&<p className="text-xs font-semibold">{tr("Mode équilibré","Balanced mode")}</p>}
-    <PrimaryBtn testId="levels-review" disabled={busy || !payload.text} onClick={()=>submit("review")}>
+    <PrimaryBtn testId="levels-review" disabled={busy || !payload.text || !criteria} onClick={()=>submit("review")}>
       {tr("Vérifier tous les niveaux","Check all levels")}</PrimaryBtn>
     {error && <p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
     {report && <div data-testid="levels-report" className="space-y-3">
@@ -292,8 +306,9 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         </GhostBtn>)}
       </div>
       {result.metrics&&<div className="space-y-2" key={"atelier-"+(key||result.token)} data-testid="levels-atelier">
+        <CoordinationReview key={"check-"+index} {...{fr,index,result}} canExport={approved&&!busy}/>
         <LevelEditor key={index} {...{index,result,moves,payload,path,fr,run,busy,apply}}/>
-        {result.scene&&<LevelViews floors={result.floors} scene={result.scene} fr={fr} canExport={approved&&!busy}/>}
+        {result.scene&&<LevelViews site={criteria?.site} floors={result.floors} scene={result.scene} fr={fr} canExport={approved&&!busy}/>}
         <LevelExchange {...{fr,run,busy,approved}} floors={result.floors}
           endpoint={path+"/levels/"+(key?"history/"+key+"/":"")}
           body={key?{lang,confirmed:true,index:0}:{...confirmed,index:0}}/>
