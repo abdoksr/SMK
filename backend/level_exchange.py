@@ -80,6 +80,8 @@ def _make(floors,lang):
         interiors = interior_pdf(floors, lang, access)
         if interiors:
             z.writestr("Interieurs.pdf", interiors)
+        from profiles84 import pdf as profiles_pdf
+        z.writestr("Profils.pdf", profiles_pdf(floors, lang, scene))
         for name,f in zip(names,floors,strict=True):
             info=f["level"]
             reference=None
@@ -118,6 +120,8 @@ def _make(floors,lang):
         if interiors:
             notes+=("\nInterieurs.pdf présente les pièces d’eau en plan et en élévations partielles. Les finitions sont des variantes hors IFC." if fr else
                     "\nInterieurs.pdf shows bathroom plans and partial elevations. Alternative finishes are excluded from IFC.")
+        notes+=("\nProfils.pdf projette les coupes A–A et B–B et les façades nord et sud du modèle sans décor. Les axes des baies se lisent depuis la gauche de chaque vue." if fr else
+                "\nProfils.pdf projects sections A–A and B–B and north and south elevations without decorative overlays. Measure opening centres from the left of each view.")
         z.writestr("Controle.txt",(notes+"\n\n"+"\n".join(meta["assumptions"])).encode())
     if len(buf.getvalue())>LIMIT:
         raise ValueError("Archive exceeds roundtrip limit")
@@ -128,7 +132,7 @@ def _check(floors,lang,raw):
     names=_paths(floors)
     fr=lang=="fr"
     try:
-        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf"})
+        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf","profils.pdf"})
     except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
         raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
                             "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc

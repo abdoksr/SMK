@@ -14,7 +14,7 @@ export function seriesViews(model,views,shots){
   return shots.flatMap(shot=>{
     if(shot.external||shot.ai)return [];
     const view=views.find(v=>v.id===shot.style?.view);
-    if(!view|| (view.eye&&(!cyclesView(view,model)||!shot.style.furnished)))return [];
+    if(!view||view.study|| (view.eye&&(!cyclesView(view,model)||!shot.style.furnished)))return [];
     const style=restore(JSON.stringify({format:"SMK-CAMERA-43",style:shot.style}),[view]);
     if(style.pool&&!poolFits(model))return [];
     return [{view,style}];

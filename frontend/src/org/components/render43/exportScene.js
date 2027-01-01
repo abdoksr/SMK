@@ -45,6 +45,7 @@ function snapshot(scene,camera) {
   scene.updateMatrixWorld(true);
   let count=0;
   scene.traverseVisible(node=>{
+    if(node.name==="SMK / study / paper")return;
     if(node.isMesh&&(node.material?.isMeshStandardMaterial||node.material?.isMeshBasicMaterial)){
       if(!node.material.visible)return;
       const family=node.name.startsWith("SMK / shell /")?"Envelope":

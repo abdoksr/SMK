@@ -1,4 +1,4 @@
-"""SMK P69–P70. Import only the local GLB made by the studio, preserve projection."""
+"""SMK P79–P80. Import only the local GLB made by the studio, preserve projection."""
 from pathlib import Path
 import math
 import sys
@@ -20,10 +20,12 @@ bpy.ops.import_scene.gltf(filepath=str(root / "SMK.glb"))
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
 scene.cycles.samples = samples
-scene.cycles.max_bounces = 5
+scene.cycles.max_bounces = 4
+scene.cycles.glossy_bounces = 2
 scene.cycles.diffuse_bounces = 2
 scene.cycles.sample_clamp_indirect = 2.5
-scene.cycles.adaptive_threshold = .025
+scene.cycles.adaptive_threshold = .062
+scene.cycles.adaptive_min_samples = 5
 scene.cycles.use_denoising = False
 try:
     import _cycles
@@ -45,8 +47,8 @@ if not scene.cycles.use_denoising:
     tree.links.new(passes.outputs['Denoising Normal'],guide.inputs[2])
     denoise=tree.nodes.new('CompositorNodeBilateralblur')
     denoise.location=(340,20)
-    denoise.sigma_color=.115
-    denoise.sigma_space=1.1 if samples>=24 else 1.94
+    denoise.sigma_color=.125
+    denoise.sigma_space=1.38 if samples>=24 else 1.94
     denoise.iterations=2
     tree.links.new(guide.outputs[0],denoise.inputs[1])
     tree.links.new(passes.outputs[0],denoise.inputs[0])
@@ -180,23 +182,28 @@ def palm(profile,near=True):
     # Date palms with long pinnate fronds and leaf scars laid in staggered whorls.
     b=Batch()
     r=Random(123+profile)
-    bend=Vector((.21,-.37,.0))*r.uniform(-1,1)
+    variation=Random(85+profile)
+    bend=Vector((variation.uniform(-.56,.76),variation.uniform(-.65,.78),0.))
+    r.random()
     def core(t):return Vector((0,0,8*t))+bend*(t*t)
-    N=64 if near else 26
+    N=95 if near else 32
     for j in range(N):
         t=j/N
         start,end=core(t),core((j+1)/N)
         a=.153+.105*(1-t)**14+.073*t**7
-        b.tube(1 if j%3 else 0,start,end,a*1.08,a*.97,11)
+        b.tube(1 if variation.random()<.47 else 0,start,end,a*variation.uniform(1.0,1.08),a*.985,14)
         if near:
             for k in range(8):
-                alpha=k*pi/4+j*.34
+                alpha=k*pi/4+j*.39+variation.uniform(-.21,.21)
                 e=Vector((cos(alpha),sin(alpha),0))
                 v=Vector((-sin(alpha),cos(alpha),0))
                 c=start+e*a
-                b.face(k%2,c-v*.061,c+e*.046+Vector((0,0,.065)),c+v*.061,c+Vector((0,0,-.093)))
+                span=variation.uniform(.034,.063)
+                tip=c+e*variation.uniform(.012,.036)+Vector((0,0,variation.uniform(.03,.094)))
+                b.face(variation.randint(0,1),c-v*span,tip,c+v*span,c+Vector((0,0,-.057)))
     crown=core(1)
-    count=48 if near else 26
+    count=variation.randint(43,54) if near else 26
+    skirt=variation.uniform(.91,1.32)
     for j in range(count):
         q=(j+.45)/count
         alpha=2.39996*j+r.uniform(-.17,.17)
@@ -206,7 +213,7 @@ def palm(profile,near=True):
         root=crown-up*(q*.81)
         length=(1.03+2.18*sin(pi*(.01+.9*q)))*r.uniform(.88,1.12)
         lift=2.99-2.95*q
-        fall=1.05+q*1.47
+        fall=1.05+q*1.47*skirt
         def arc(t):
             return root+u*(length*t)+up*(lift*t-fall*t*t)+v*(.18*t*t)
         p=root
@@ -218,7 +225,7 @@ def palm(profile,near=True):
         mat=2+int(r.random()*4) if q<.88 else 6
         for k in range(leaf_count):
             t=(k+.5)*.8/leaf_count+.19
-            size=(.26+.54*sin(t*pi))*r.uniform(.89,1.11)
+            size=(.22+.56*sin(t*pi))*r.uniform(.83,1.15)
             for sg in (-1,1):
                 a=t+r.uniform(-.008,.008)
                 direction=(u*r.uniform(.29,.64)+v*sg*r.uniform(.44,.77)-
@@ -240,6 +247,30 @@ def shrub(k):
         if n%6==0:
             b.tube(0,Vector((0,0,.09)),p,.011,.003,3)
     return b.mesh("Myrte · "+str(k),leaves)
+
+def hedge_module(k):
+    # Clipped myrtle is modelled by a leafy skin over the opaque heart.
+    # Shared half-metre modules keep the foreground inexpensive in Cycles.
+    b=Batch()
+    r=Random(8915+k)
+    b.box(3,0,0,.43,.455,.46,.74)
+    for i in range(665):
+        a,bend=r.uniform(-.26,.26),r.uniform(-.26,.26)
+        kf=i%5
+        if kf==4:
+            p=Vector((a,bend,.79+r.uniform(-.015,.034)))
+            out=Vector((0,0,1))
+        else:
+            sign=-1 if kf<2 else 1
+            q=sign*r.uniform(.233,.265)
+            h=r.uniform(.035,.81)
+            p=Vector((q,a,h)) if kf%2 else Vector((a,q,h))
+            out=Vector((sign,0,0)) if kf%2 else Vector((0,sign,0))
+        v=Vector((r.uniform(-.6,.6),r.uniform(-.6,.6),r.uniform(-.1,.8)))
+        u=(out+v).normalized()*r.uniform(.038,.088)
+        tangent=u.orthogonal().normalized()
+        blade(b,r.choice((2,2,3,4,4,5)),p,u,tangent,r.uniform(.011,.026))
+    return b.mesh("Haie taillée "+str(k),hedge_leaves)
 
 def grass(k):
     b=Batch()
@@ -343,16 +374,16 @@ for o in scene.objects:
     if o.type=="LIGHT" and o.data.type=="SUN":
         o.rotation_mode = "QUATERNION"
         o.rotation_quaternion = (-Vector(s["sun"])).to_track_quat("-Z","Y")
-        o.data.angle=.016 if lit else .011
-        o.data.energy=.92 if dusk else .67 if night else 8.1 if lit else 9.1
-        o.data.color=(1,.46,.25) if dusk else (.36,.58,1) if night else (1,.756,.533) if lit else (1,.935,.865)
+        o.data.angle=.042 if dusk else .013 if lit else .008
+        o.data.energy=1.05 if dusk else .69 if night else 8.65 if lit else 9.1
+        o.data.color=(1,.46,.25) if dusk else (.36,.58,1) if night else (1,.74,.545) if lit else (1,.935,.865)
 
 # Revisiting a saved study never turns its ivory or clay finish into rose.
 def lime_finish():
     # The trowel and aggregate use the same metre scale across all envelope
     # meshes. A second fine field varies the colour, not just the normals.
-    base=(.52,.159,.113)
-    m=pigment(solid("Enduit à la chaux · argile rose",base,.84),base,.69,.083,138,.0034)
+    base=(.509,.167,.139)
+    m=pigment(solid("Enduit à la chaux · argile rose",base,.84),base,.61,.094,109,.0037)
     t=m.node_tree
     add,link=t.nodes.new,t.links.new
     bs=t.nodes.get('Principled BSDF')
@@ -360,10 +391,15 @@ def lime_finish():
     coord=next(n for n in t.nodes if n.type=='TEX_COORD')
     fine=add('ShaderNodeTexNoise')
     fine.location=(-780,670)
-    fine.inputs['Scale'].default_value=46.
+    fine.inputs['Scale'].default_value=31.
     fine.inputs['Roughness'].default_value=.67
     fine.inputs['Detail'].default_value=3.0
-    link(coord.outputs['Object'],fine.inputs['Vector'])
+    # Directional strokes on a mineral render, in metres across every pier.
+    brush=add('ShaderNodeVectorMath')
+    brush.operation='MULTIPLY'
+    brush.inputs[1].default_value=(1.63,1.63,.37)
+    link(coord.outputs['Object'],brush.inputs[0])
+    link(brush.outputs[0],fine.inputs['Vector'])
     tint=add('ShaderNodeValToRGB')
     tint.location=(-500,680)
     lo,hi=tint.color_ramp.elements
@@ -375,22 +411,68 @@ def lime_finish():
     combine=add('ShaderNodeMixRGB')
     combine.location=(-111,365)
     combine.blend_type='MULTIPLY'
-    combine.inputs[0].default_value=.74
+    combine.inputs[0].default_value=.89
     link(coarse,combine.inputs[1])
     link(tint.outputs[0],combine.inputs[2])
     link(combine.outputs[0],bs.inputs['Base Color'])
     return m
 
+def eased_edges(mat,radius):
+    # A Cycles shading bevel changes normals locally. The CAD source,
+    # silhouette, UVs and vertex/index buffers remain exactly as imported.
+    t=mat.node_tree
+    bs=t.nodes.get('Principled BSDF')
+    bevel=t.nodes.new('ShaderNodeBevel')
+    bevel.location=(-130,-310)
+    bevel.samples=3
+    bevel.inputs['Radius'].default_value=radius
+    normal=bs.inputs['Normal']
+    if normal.is_linked:
+        t.links.new(normal.links[0].from_socket,bevel.inputs['Normal'])
+    t.links.new(bevel.outputs[0],normal)
+    if mat==stucco and not night:
+        # Sunlight makes even the shared slab/wall edges visible to the
+        # bevel shader. Exclude these internal joints from the daylight
+        # highlight using slab elevations in the file, in metres.
+        slab={round(v.co.z,3) for o in envelope if bsdf(o) and
+              abs(bsdf(o).inputs['Roughness'].default_value-.91)<.005 and
+              not any(n.type=='TEX_IMAGE' for n in o.active_material.node_tree.nodes)
+              for v in o.data.vertices if v.co.z>0}
+        wall={round(v.co.z,3) for o in envelope if bsdf(o) and
+              abs(bsdf(o).inputs['Roughness'].default_value-.88)<.005
+              for v in o.data.vertices}
+        levels=sorted(z for z in wall if any(.09<z-h<.44 for h in slab))
+        if not levels:return
+        coords=t.nodes.new('ShaderNodeNewGeometry')
+        z=t.nodes.new('ShaderNodeSeparateXYZ')
+        t.links.new(coords.outputs['Position'],z.inputs[0])
+        distance=None
+        def value(operation,a,b):
+            node=t.nodes.new('ShaderNodeMath')
+            node.operation=operation
+            t.links.new(a,node.inputs[0])
+            if isinstance(b,float):node.inputs[1].default_value=b
+            else:t.links.new(b,node.inputs[1])
+            return node.outputs[0]
+        for height in levels:
+            d=value('COMPARE',z.outputs[2],height)
+            d.node.inputs[2].default_value=radius*1.6
+            distance=d if distance is None else value('MAXIMUM',d,distance)
+        mask=value('MULTIPLY_ADD',distance,-radius)
+        mask.node.inputs[2].default_value=radius
+        t.links.new(mask,bevel.inputs['Radius'])
+
 stucco=lime_finish()
+eased_edges(stucco,.016)
 # Glass relies on the real garden reflection and existing window geometry.
-glass=solid("Verre · reflet du jardin",(.058,.079,.087),.019,.36)
+glass=solid("Verre · reflet du jardin",(.055,.078,.099),.024,.28)
 glass_bs=glass.node_tree.nodes.get('Principled BSDF')
 if night:
     glass_bs.inputs['Metallic'].default_value=0.
     glass_bs.inputs['Base Color'].default_value=(.85,.866,.895,1)
 glass_bs.inputs['Transmission Weight'].default_value=.95 if night else .43
 glass_bs.inputs['IOR'].default_value=1.49
-glass_bs.inputs['Coat Weight'].default_value=.28 if night else .57
+glass_bs.inputs['Coat Weight'].default_value=.28 if night else .74
 glass_bs.inputs['Coat Roughness'].default_value=.026
 for ob in envelope:
     p=bsdf(ob)
@@ -416,10 +498,22 @@ for ob in envelope:
         weave.inputs['Distortion'].default_value=.65
         weave.inputs['Detail Scale'].default_value=.22
         tree.links.new(mapping.outputs['Object'],weave.inputs[0])
+        # Broad falloff across and between rooms, a much lower contrast
+        # on the fold scale. Only the original sheer emits light.
+        ambient=tree.nodes.new('ShaderNodeTexNoise')
+        ambient.inputs['Scale'].default_value=.61
+        ambient.inputs['Detail'].default_value=1.34
+        tree.links.new(mapping.outputs['Object'],ambient.inputs['Vector'])
+        combine=tree.nodes.new('ShaderNodeMixRGB')
+        combine.inputs[0].default_value=.077
+        tree.links.new(ambient.outputs[0],combine.inputs[1])
+        tree.links.new(weave.outputs[0],combine.inputs[2])
         light=tree.nodes.new('ShaderNodeMapRange')
-        light.inputs['To Min'].default_value=.39 if dusk else .29
-        light.inputs['To Max'].default_value=1.44 if dusk else 1.06
-        tree.links.new(weave.outputs['Fac'],light.inputs['Value'])
+        light.inputs['From Min'].default_value=.29
+        light.inputs['From Max'].default_value=.77
+        light.inputs['To Min'].default_value=.065 if dusk else .056
+        light.inputs['To Max'].default_value=1.05 if dusk else .89
+        tree.links.new(combine.outputs[0],light.inputs['Value'])
         tree.links.new(light.outputs['Result'],p.inputs['Emission Strength'])
     elif p.inputs["Metallic"].default_value>.4:
         p.inputs['Roughness'].default_value=.27
@@ -433,6 +527,7 @@ for ob in envelope:
         bump.inputs['Distance'].default_value=.002
         tree.links.new(n.outputs['Fac'],bump.inputs['Height'])
         tree.links.new(bump.outputs[0],p.inputs['Normal'])
+        if abs(rough-.73)<.01:eased_edges(ob.active_material,.005)
 
 # Procedural planting stays off the architecture and clear of the entrance.
 def landscape():
@@ -445,7 +540,7 @@ def landscape():
             ob.hide_set(True)
     for ob in site:
         if ob==apron:
-            lawn=(.34,.235,.137) if dry else (.071,.107,.026)
+            lawn=(.34,.235,.137) if dry else (.053,.081,.027)
             ob.active_material=pigment(solid("Sol du jardin",lawn,.95),lawn,3,.43,113,.0078)
         elif ob.dimensions.z>1.8 and len(ob.data.vertices)>15000:
             # Browser vegetation is replaced locally by Cycles planting.
@@ -459,11 +554,17 @@ def landscape():
             ob.hide_render=True
             ob.hide_set(True)
     massif()
-    palms=[palm(1),palm(2),palm(3,False)]
+    palms=[palm(1),palm(2),palm(3,False),palm(8),palm(16),palm(20,False)]
     myrtles=[shrub(i) for i in range(3)]
+    clips=[hedge_module(i) for i in range(4)]
     herbs=[grass(i) for i in range(2)]
     def phoenix(k,x,y,h):
-        plant(palms[k],x,y,-.169,h/8,U(0,tau))
+        offset=Random(int((x+87)*971+y*79))
+        species=offset.choice(([0,3],[1,4],[2,5])[k])
+        ob=plant(palms[species],x,y,-.169,h/8,U(0,tau))
+        width=offset.uniform(.84,1.2)
+        ob.scale.x*=width
+        ob.scale.y*=width
     h=min(10,max(6.7,max(ob.dimensions.z for ob in envelope)*.89))
     phoenix(0,-3.86,front(-.72),h*.91)
     phoenix(1,W+(7.59 if pool else 3.9),front(-D-3.1 if pool else -1.5),h*1.1)
@@ -500,8 +601,8 @@ def landscape():
                       front(-D-rr.uniform(2.7,7.)), -.49,rr.uniform(2,5.1),rr.uniform(0,tau))
         # Taller crowns cast a late-afternoon shadow across the lime finish.
         # These two palms stand beyond the street, not on the paving.
-        phoenix(1,W+22.34,front(19.03),h*.77+9.36)
-        phoenix(0,W+17.85,front(18.96),h*.74+9.75)
+        phoenix(1,W+22.34,front(19.03),h*.77+10.14)
+        phoenix(0,W+17.85,front(18.96),h*.74+9.24)
         # Two palms across the street appear only as reflections at the
         # entrance angle. Their roots stay clear of the street and apron.
         phoenix(1,-6.41,front(20.3),h+7.64)
@@ -509,7 +610,15 @@ def landscape():
     for side in (-1,1):
         reach=(tx if side<0 else W-tx)
         start=tx+side*1.58
-        hedge(start,front(5.83),side,0,reach+2.7,.65 if dry else .79)
+        count=max(1,round((reach+2.7)/.455))
+        pitch=(reach+2.7)/count
+        order=Random(750+side)
+        for j in range(count):
+            x=start+side*(j+.5)*pitch
+            # A gradual step down at the gate leaves the threshold visible.
+            high=(.66 if dry else .89)*(.7+.30*min(1,j/6))
+            ob=plant(order.choice(clips),x,front(5.83),-.159,1,order.randrange(4)*pi/2)
+            ob.scale=(pitch/.458,pitch/.458,high*order.uniform(.98,1.015))
         for j in range(round(12*(reach+1.6))):
             plant(rng.choice(herbs),start+side*U(0,reach+2.7),front(U(6.11,6.45)),-.169,U(.17,.48),U(0,tau))
         hedge(-2.87 if side<0 else W+(6.85 if pool else 2.91),front(4.8),0,-sign,D+8,.68 if pool and side>0 else 1.19)
@@ -654,8 +763,24 @@ def landscape():
         for x in (W*.14,W*.78):
             if abs(tx-x)>1.1:
                 lantern(x,front(1.12),.218,16,.255)
-        # Wash the blind arches from a concealed light at the springing.
-        # Read the actual mouldings so plain façades get no phantom lights.
+        # Amber light catches the bark from below the two near crowns.
+        for x,y in ((-3.86,front(-.72)),(W+(7.59 if pool else 3.9),front(-D-3.1 if pool else -1.5))):
+            spot=bpy.data.lights.new("Palmeraie · contre-plongée","SPOT")
+            spot.color=(1.,.51,.213)
+            spot.energy=86 if dusk else 62
+            spot.shadow_soft_size=.19
+            spot.spot_size=1.02
+            spot.spot_blend=.88
+            fixture=bpy.data.objects.new(spot.name,spot)
+            fixture.location=(x+.46,y+.42*sign,.051)
+            fixture.rotation_euler=Vector((-.46,-sign*.42,3.3)).to_track_quat('-Z','Y').to_euler()
+            scene.collection.objects.link(fixture)
+        # Find the projecting limestone ledge underneath each blind arch.
+        # Its upper surface carries a recessed uplight. Never create light
+        # strips behind real glazing, on bare walls or in mid-air.
+        stone=[o.matrix_world@v.co for o in envelope if bsdf(o) and
+               abs(bsdf(o).inputs['Roughness'].default_value-.73)<.005
+               for v in o.data.vertices]
         for cap in envelope:
             if len(cap.data.vertices)!=432 or cap.active_material!=stucco:continue
             u,v,_=cap.dimensions
@@ -663,17 +788,45 @@ def landscape():
             points=[cap.matrix_world@Vector(pt) for pt in cap.bound_box]
             cx,cy,_=sum(points,Vector())/8.
             base=min(p.z for p in points)
+            shelf=[p.z for p in stone if p.z<base and abs(p.x-cx)<.48*u and abs(p.y-cy)<.48*v]
+            if not shelf:continue
             wash=bpy.data.lights.new("Éclairage indirect · arcade","AREA")
             wash.shape='RECTANGLE'
-            wash.size=min(1.,max(u,v)*.41)
-            wash.size_y=.18
-            wash.energy=20 if dusk else 14
-            wash.color=(1,.525,.232)
+            wash.size=max(u,v)*.41
+            wash.size_y=.11
+            wash.energy=wash.size*(12.8 if dusk else 8.9)
+            wash.color=(1,.583,.26)
             fixture=bpy.data.objects.new(wash.name,wash)
-            fixture.rotation_euler.z=0 if u>v else pi*.5
-            fixture.location=(cx,cy,base+.048)
+            fixture.rotation_euler=(pi,0,0 if u>v else pi*.5)
+            fixture.location=(cx,cy,max(shelf)+.023)
             scene.collection.objects.link(fixture)
     if pool:
+        if not dry:
+            # The oblique camera also looks down on the lawn and past the
+            # far corner. Keep the extra plants clear of the coping.
+            dx=1.28
+            depth=(D*.5+5.46-3.26)/5
+            for i in range(4):
+                for j in range(5):
+                    a=plant(turf,W+1.23+dx*i,front(-D*.5+3.26+j*depth),-.159)
+                    a.scale=(dx,sign*depth,rr.uniform(.73,1.08))
+            for side in (-1,1):
+                reach=tx if side<0 else W-tx
+                for j in range(max(0,int(reach-1.11))):
+                    patch=plant(turf,tx+side*(1.12+j),front(3.69),-.159)
+                    patch.scale=(side,1.76*sign,.81)
+            for k in range(52):
+                x=W+rr.uniform(1.43,5.92)
+                y=front(rr.uniform(2.49,4.52))
+                species=agaves if k%4==0 else herbs
+                plant(rr.choice(species),x,y,-.169,rr.uniform(.39,1.07),rr.uniform(0,tau))
+            for j in range(58):
+                x=W+rr.uniform(-3.1,10.36)
+                y=front(-D-rr.uniform(5.42,14.4))
+                plant(rr.choice(myrtles),x,y,-.38,rr.uniform(1.96,4.5),rr.uniform(0,tau))
+            for i,(dx,dist,alt) in enumerate(((1.53,7.99,7.5),(4.62,6.42,5.24),
+                      (5.8,11.38,6.38),(-8.14,10.02,7.64),(-12.38,4.07,5.79))):
+                phoenix(i%2,W+dx,front(-D-dist),alt)
         # Lower planting at the inlet keeps the water visible from the path.
         for k in range(15):
             x=W+rr.uniform(2.9,5.9)
@@ -684,11 +837,60 @@ def landscape():
                 obj.hide_render=True
                 obj.hide_set(True)
         coping=pigment(solid("Margelle · pierre",(.59,.48,.36)),(.59,.48,.36),4,.15)
-        water=solid("Bassin · reflet",(.012,.148,.154),.089,.12)
-        p=water.node_tree.nodes.get('Principled BSDF')
-        p.inputs['Coat Weight'].default_value=.59
-        p.inputs['Coat Roughness'].default_value=.036
-        pigment(water,(.016,.246,.253),3.29,.41,5,.048)
+        eased_edges(coping,.006)
+        # A shallow basin, not a caustic simulation. Project a distorted
+        # cell pattern through ripples and let the sky and planting reflect
+        # from their true positions via the water normal.
+        water=solid("Bassin · reflet",(.012,.148,.154),.075)
+        t=water.node_tree
+        add,link=t.nodes.new,t.links.new
+        p=t.nodes.get('Principled BSDF')
+        p.inputs['IOR'].default_value=1.333
+        p.inputs['Coat Weight'].default_value=.73
+        p.inputs['Coat Roughness'].default_value=.024
+        p.inputs['Coat IOR'].default_value=1.333
+        coords=add('ShaderNodeTexCoord')
+        coords.location=(-1310,0)
+        flow=add('ShaderNodeVectorMath')
+        flow.location=(-1120,0)
+        flow.operation='MULTIPLY'
+        flow.inputs[1].default_value=(1.34,.73,1)
+        link(coords.outputs['Object'],flow.inputs[0])
+        waves=add('ShaderNodeTexNoise')
+        waves.location=(-900,0)
+        waves.inputs['Scale'].default_value=3.31
+        waves.inputs['Roughness'].default_value=.5
+        waves.inputs['Detail'].default_value=2.3
+        link(flow.outputs[0],waves.inputs[0])
+        warp=add('ShaderNodeVectorMath')
+        warp.location=(-690,350)
+        warp.operation='MULTIPLY_ADD'
+        warp.inputs[1].default_value=(.51,.57,0)
+        link(waves.outputs['Color'],warp.inputs[0])
+        link(coords.outputs['Object'],warp.inputs[2])
+        cells=add('ShaderNodeTexVoronoi')
+        cells.location=(-470,380)
+        cells.voronoi_dimensions='2D'
+        cells.feature='DISTANCE_TO_EDGE'
+        cells.inputs['Scale'].default_value=2.15
+        link(warp.outputs[0],cells.inputs[0])
+        glaze=add('ShaderNodeValToRGB')
+        glaze.location=(-226,330)
+        edge,deep=glaze.color_ramp.elements
+        edge.color=(.091,.39,.441,1)
+        deep.position=.39
+        deep.color=(.003,.065,.095,1)
+        mid=glaze.color_ramp.elements.new(.052)
+        mid.color=(.007,.132,.153,1)
+        link(cells.outputs['Distance'],glaze.inputs[0])
+        link(glaze.outputs[0],p.inputs['Base Color'])
+        bump=add('ShaderNodeBump')
+        bump.location=(-347,-161)
+        bump.inputs['Strength'].default_value=.69
+        bump.inputs['Distance'].default_value=.026
+        link(waves.outputs[0],bump.inputs['Height'])
+        link(bump.outputs[0],p.inputs['Normal'])
+        link(bump.outputs[0],p.inputs['Coat Normal'])
         b=Batch()
         for i in (-1,1):
             for j in range(10):
@@ -704,8 +906,8 @@ def landscape():
         plant(b.mesh("Bassin latéral · hypothèse", [coping,water]),0,0,0)
 
 if garden!='none' and 4<W<50 and 4<D<50 and envelope and 'x' in entry:
-    leafcolors=[(.114,.064,.033),(.174,.106,.067),(.042,.083,.029),(.033,.062,.025),
-                (.102,.153,.045),(.138,.18,.057),(.193,.155,.066)]
+    leafcolors=[(.071,.047,.03),(.114,.083,.054),(.032,.077,.034),(.026,.05,.024),
+                (.077,.132,.049),(.107,.164,.063),(.193,.155,.066)]
     leaves=[solid("Palmeraie · teinte "+str(k),c,.79 if k<2 else .61) for k,c in enumerate(leafcolors)]
     for k,m in enumerate(leaves):
         t=m.node_tree
@@ -720,18 +922,26 @@ if garden!='none' and 4<W<50 and 4<D<50 and envelope and 'x' in entry:
         th.location=(190,-290)
         r,g,b=leafcolors[k]
         th.inputs['Color'].default_value=(1.42*r,1.52*g,b,1)
-        mix.inputs[0].default_value=.23
+        mix.inputs[0].default_value=.17
         t.links.new(bs.outputs[0],mix.inputs[1])
         t.links.new(th.outputs[0],mix.inputs[2])
         t.links.new(mix.outputs[0],t.nodes.get('Material Output').inputs[0])
+    hedge_leaves=leaves
+    if not night:
+        # Pale new myrtle leaves have a softer reflection than the mature palms.
+        hedge_leaves=leaves[:2]+[solid("Myrte · pousse "+str(i),c,.83)
+            for i,c in enumerate(((.079,.163,.046),(.047,.093,.027),
+                                   (.126,.221,.069),(.163,.259,.10)))]
     sage=[solid("Agave · ton "+str(k),c,.56) for k,c in enumerate([(.054,.139,.11),(.116,.238,.174),(.089,.146,.069)])]
     landscape()
 
 world=scene.world=bpy.data.worlds.new("Ciel de présentation")
 world.use_nodes=True
+world.cycles.sampling_method="MANUAL"
+world.cycles.sample_map_resolution=256
 nodes,link=world.node_tree.nodes,world.node_tree.links.new
 bg=nodes.get("Background")
-bg.inputs[1].default_value=.59 if dusk else .34 if night else .43
+bg.inputs[1].default_value=.66 if dusk else .34 if night else .43
 direction=nodes.new("ShaderNodeTexCoord")
 split=nodes.new("ShaderNodeSeparateXYZ")
 link(direction.outputs["Normal"],split.inputs[0])
@@ -740,19 +950,19 @@ angle.operation="MULTIPLY"
 angle.inputs[1].default_value=-1.36
 link(split.outputs[2],angle.inputs[0])
 sky=nodes.new("ShaderNodeValToRGB")
-sky.color_ramp.elements[0].color=(.972,.638,.522,1) if dusk else (.29,.48,.83,1) if night else (4.38,4.76,5.14,1)
-sky.color_ramp.elements[1].color=(.045,.157,.494,1) if dusk else (.045,.15,.4,1) if night else (.32,.93,1.94,1)
+sky.color_ramp.elements[0].color=(1.13,.669,.596,1) if dusk else (.29,.48,.83,1) if night else (4.38,4.76,5.14,1)
+sky.color_ramp.elements[1].color=(.137,.25,.49,1) if dusk else (.045,.15,.4,1) if night else (.32,.93,1.94,1)
 link(angle.outputs[0],sky.inputs[0])
 if night:
     if dusk:
         blue=sky.color_ramp.elements.new(.37)
-        blue.color=(.213,.398,.71,1)
+        blue.color=(.189,.334,.66,1)
     link(sky.outputs[0],bg.inputs[0])
 else:
     # A paler horizon over a blue sky. Soft cloud veils share the same
     # angular coordinates in the reflection, ambient light and camera.
     mid=sky.color_ramp.elements.new(.44)
-    mid.color=(1.39,3.35,5.59,1)
+    mid.color=(1.85,3.98,5.92,1)
     sky.color_ramp.interpolation='EASE'
     warp=nodes.new("ShaderNodeVectorMath")
     warp.operation='MULTIPLY'
@@ -773,10 +983,10 @@ else:
     link(coverage.outputs[0],sky_tone.inputs[0])
     link(sky.outputs[0],sky_tone.inputs[1])
     link(sky_tone.outputs[0],bg.inputs[0])
-    bg.inputs[1].default_value=.411
+    bg.inputs[1].default_value=.37
 scene.view_settings.view_transform="AgX"
 scene.view_settings.look="AgX - Medium High Contrast"
-scene.view_settings.exposure=(.76 if dusk else .46 if night else -.07)+math.log2(s["exposure"])
+scene.view_settings.exposure=(.79 if dusk else .49 if night else -.06)+math.log2(s["exposure"])
 scene.render.filepath=str(root/"Facade.png")
 bpy.ops.file.pack_all()
 bpy.ops.wm.save_as_mainfile(filepath=str(root/"Facade.blend"),compress=True)

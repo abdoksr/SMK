@@ -1,3 +1,4 @@
+import ModelTools from './ModelTools';
 import {profiles,seriesPackage,seriesViews} from "./series";
 import StudioStyles from "./StudioStyles";
 import {poolFits,gardenEntrance} from "./garden";
@@ -101,6 +102,9 @@ function Frame({model,fr,canExport,active}){
     const next={...old,...fields};
     if(fields.time&&fields.azimuth===undefined)next.azimuth=defaultAzimuth(fields.time);
     if(fields.view&&fields.turn===undefined)Object.assign(next,resetLens);
+    if(fields.view){
+      for(const field of ["probe","roomNo","cut"])if(!Object.hasOwn(fields,field))delete next[field];
+    }
     if(next.garden==="none"||!poolFits(model))next.pool=false;
     current.current=next;
     set(next);report("");
@@ -297,6 +301,7 @@ function Frame({model,fr,canExport,active}){
             <Button id="plus" label={tr("Rapprocher","Zoom in")} onClick={()=>lens(0,0,1.12)} disabled={locked}>+</Button>
             <span className="ml-1" style={quiet}>{label} · {tr("Glisser ou pincer","Drag or pinch")}</span>
           </div>
+          <ModelTools {...{model,view,settings,change,fr,locked,pick,views}}/>
           <div className="flex flex-wrap gap-1">
             <Button id="keep" active disabled={unavailable||shots.length>=6} onClick={()=>output("keep")}><Bookmark size={14}/>{tr("Retenir la vue","Keep view")} {shots.length}/6</Button>
             <Button id="png" disabled={unavailable} onClick={()=>output("png")}><Camera size={14}/> PNG</Button>
@@ -306,20 +311,20 @@ function Frame({model,fr,canExport,active}){
           <section className="rounded-xl border p-3 space-y-2" style={edge}>
             <div className="flex gap-2 items-center justify-between flex-wrap">
               <h5 className="font-semibold text-sm">{tr("Matières et perspectives","Materials and views")}</h5>
-              <a className="underline py-2" href="/smk75/index.html" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P75","Townhouse · P75 studies")} ↗</a>
+              <a className="underline py-2" href="/smk85/index.html" target="_blank" rel="noreferrer">{tr("Maison R+2 · Carnet P85","Townhouse · P85 studies")} ↗</a>
               <Button id="demo" aria-expanded={demo} onClick={()=>showDemo(!demo)}>
                 {demo?tr("Fermer le comparatif","Close comparison"):tr("Exemple avant / après","Before / after example")}
               </Button>
             </div>
             {demo&&<div>
-              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk75/index.html?embed=1"+(fr?"":"&en=1")}/>
-              <a className="inline-block underline py-2" href={"/smk75/index.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
+              <iframe title={tr("Comparatif · Maison de démonstration","Example house comparison")} className="w-full rounded-lg border-0" style={{height:"clamp(385px,65vh,725px)"}} src={"/smk85/index.html?embed=1"+(fr?"":"&en=1")}/>
+              <a className="inline-block underline py-2" href={"/smk85/index.html"+(fr?"":"?en=1")} target="_blank" rel="noreferrer">{tr("Voir la maison de démonstration en grand","Open demo in a new tab")} ↗</a>
             </div>}
             {view.eye&&<div className="flex flex-wrap gap-2">
               <Button id="angle-1" disabled={locked} onClick={()=>change(resetLens)}>{tr("Vue principale","Primary view")}</Button>
               <Button id="angle-2" disabled={locked} onClick={()=>change({turn:25,tilt:0,zoom:.8})}>{tr("Champ élargi","Wider field")}</Button>
             </div>}
-            {(!view.eye||cyclesView(view,model))?<>
+            {view.study?<p style={quiet}>{tr("Exportez cette maquette en PNG ou GLB. Les coupes et les parcours restent hors de la série Blender et des métrés.","Export this study as PNG or GLB. Sections and route studies are excluded from Blender series and quantities.")}</p>:(!view.eye||cyclesView(view,model))?<>
               <p style={quiet}>{tr("Calcul haute définition sur ordinateur avec Blender 4.3. Le ZIP contient la géométrie privée du projet, le cadrage, les finitions et les instructions. L’habillage est adapté pour Cycles.","High-resolution rendering on a computer using Blender 4.3. The ZIP includes private project geometry, camera, finishes and instructions. Styling is adapted to Cycles.")}</p>
               <div className="flex flex-wrap gap-2">
               <Button id="cycles" active disabled={unavailable} onClick={()=>output("cycles")}><Download size={14}/>{tr("Scène Blender · ZIP","Blender scene · ZIP")}</Button>
@@ -347,6 +352,8 @@ function Frame({model,fr,canExport,active}){
           {!canExport&&<p style={quiet}>{tr("Confirmer le plan pour exporter.","Confirm the plan to export.")}</p>}
         </div>
         <fieldset className="min-w-0 space-y-3" disabled={locked}>
+          {view.study?<div className="space-y-2"><p>{tr("Éclairage de maquette","Model lighting")}</p>{select("floor")}
+            {!view.axis&&<>{select("wood")}{select("textile")}</>}</div>:<>
           <div className="flex flex-wrap gap-1">{styleChoices.map(({fr:f,en:e,...values},i)=><button type="button" key={f} data-testid={"render-style-"+i}
             className="min-h-10 rounded-full border px-2 font-medium" style={edge} onClick={()=>change({...values,furnished:true,exposure:1})}>{fr?f:e}</button>)}</div>
           <div className="grid min-w-0 grid-cols-2 gap-2">{["facade","wood","floor","trim"].map(select)}</div>
@@ -361,8 +368,8 @@ function Frame({model,fr,canExport,active}){
             <p style={quiet}>{tr("Terrain à confirmer. Option paysagère indicative, hors plans et IFC.","Verify site dimensions. Landscape concept excluded from plans and IFC.")}</p>
             <Button id="pool-view" onClick={()=>{overlay(null);change({view:"entry",turn:gardenEntrance(model).sign<0?46:-134,tilt:16,zoom:.73});}}>
               {tr("Voir le bassin","View pool")}</Button></>}
-          {select("time")}
-          <label className="block">{settings.time==="night"?tr("Direction de la lune","Moon direction"):tr("Azimut du soleil","Sun azimuth")} · {settings.azimuth}°
+          {select("time")}</>}
+          <label className="block">{view.study?tr("Orientation de la lumière","Light direction"):settings.time==="night"?tr("Direction de la lune","Moon direction"):tr("Azimut du soleil","Sun azimuth")} · {settings.azimuth}°
             <input type="range" className="mt-1 block w-full accent-[#986c42]" data-testid="render-azimuth" min="0" max="359" value={settings.azimuth} onChange={e=>change({azimuth:+e.target.value})}/></label>
           <label className="block">{tr("Exposition","Exposure")} · {Math.round(settings.exposure*100)} %
             <input type="range" className="mt-1 block w-full accent-[#986c42]" data-testid="render-exposure" min="60" max="150" value={Math.round(settings.exposure*100)} onChange={e=>change({exposure:+e.target.value/100})}/></label>
@@ -372,6 +379,7 @@ function Frame({model,fr,canExport,active}){
           </div>
         </fieldset>
       </div>
+      {!view.study&&<>
       <StudioStyles {...{fr,settings,change,canExport}} disabled={locked}/>
       <div className="space-y-2 border-t pt-3" style={edge}>
         <label className="font-semibold" htmlFor="smk-directions">{tr("Changer l’ambiance par mots-clés","Set the mood with keywords")}</label>
@@ -385,6 +393,7 @@ function Frame({model,fr,canExport,active}){
         <p data-testid="render-words" style={quiet} aria-live="polite">{!text?tr("Utiliser les noms des finitions et des ambiances. Le plan reste inchangé.","Use finish and mood names. The plan stays unchanged."):
           words?tr("Changements reconnus · ","Recognized changes · ")+describe(words,fr):tr("Choisir un seul mot par finition, sans instruction géométrique.","Use one value per finish and omit geometry changes.")}</p>
       </div>
+      </>}
       <details className="rounded-lg border p-3" style={edge}>
         <summary className="cursor-pointer font-semibold" data-testid="render-portable">{tr("Réutiliser le cadrage et les matières","Reuse the camera and finishes")}</summary>
         <p style={quiet} className="my-2">{tr("Le fichier JSON conserve la caméra, l’éclairage et les matières. Après une révision, le point de vue est recalculé pour le même numéro de pièce. Le GLB reprend la scène affichée, sans le ciel. Choisir une pièce pour emporter le mobilier de son étage. Son éclairage dépend du logiciel de lecture.",
@@ -399,8 +408,8 @@ function Frame({model,fr,canExport,active}){
         <h4 className="font-semibold">{tr("Présentation client","Client presentation")}</h4>
         <details className="space-y-2 rounded-lg border p-3" style={edge}>
           <summary className="cursor-pointer font-semibold" data-testid="render-queue">{tr("Calculer une série dans Blender","Render a series in Blender")} · {queue.length}/{shots.length}</summary>
-          <p>{tr("Seules les vues 3D retenues et compatibles sont recalculées. Les images importées et les pièces sans mobilier sont exclues.",
-            "Only compatible saved 3D views are rendered. Imported images and unfurnished interiors are excluded.")}</p>
+          <p>{tr("Seules les vues 3D retenues et compatibles sont recalculées. Les maquettes en coupe, les études de passage, les images importées et les pièces sans mobilier sont exclues.",
+            "Only compatible saved 3D views are rendered. Section studies, route studies, imported images and unfurnished interiors are excluded.")}</p>
           <ol className="list-decimal pl-5">{queue.map(({view,style},i)=><li key={i}>{fr?view.fr:view.en} · {describe({time:style.time,bath:view.eye?style.bath:undefined,pool:style.pool},fr)}</li>)}</ol>
           <label className="block">{tr("Qualité du calcul","Render quality")}
             <select className={input} style={paper} value={profile} data-testid="render-quality" disabled={locked} onChange={e=>quality(e.target.value)}>

@@ -160,6 +160,63 @@ def read_interiors(book, plans, records, row):
             boxes.append(current)
 
 
+def read_profiles(pdf, plans, records, row):
+    """Read back printed geometry against the approved plan, independently of profiles84."""
+    import fitz
+    import re
+    require(len(pdf)==4, "profile count")
+    row.update(profile_pages=len(pdf), facade_panels=0)
+    width, depth = [round(plans[0]["envelope"][k]*1000) for k in ("width", "depth")]
+    stair = plans[0]["level"]["stairs"]
+    height = stair["floor_height_mm"]
+    for i, page in enumerate(pdf):
+        require(abs(page.rect.width*25.4/72-420)<.01 and abs(page.rect.height*25.4/72-297)<.01, "profile A3")
+        require(not page.get_images(), "raster profile")
+        text = page.get_text()
+        boxes = []
+        for *coords, word, _, _, _ in page.get_text("words"):
+            current = fitz.Rect(*coords)
+            require(page.rect.contains(current), "profile text outside page")
+            for other in boxes:
+                overlap = other & current
+                require(min(overlap.width, overlap.height)<1.5, "profile overlap "+word)
+            boxes.append(current)
+        crown = len(plans)*height+450
+        require(f"+{crown}" in text, "missing profile crown")
+        scale = int(re.findall(r"1/(\d+)",text)[-1])
+        def projected(bounds):
+            x0,y0,x1,y1 = bounds
+            def x(value):
+                return (value*25.4/72-148)*scale+(depth if i==0 else width)/2
+            def z(value):
+                return (152-value*25.4/72)*scale+crown/2
+            return tuple(round(t) for t in (x(x0),z(y1),x(x1),z(y0)))
+        drawn = {projected(d["rect"]) for d in page.get_drawings() if d["fill"]}
+        if i==0:
+            offset = round(stair["box"][0]+stair["flight_width_mm"]/2)
+            require(f"{offset} mm" in text, "A plane")
+            _,lo,_,hi = stair["box"]
+            length = stair["landing_mm"]
+            a,b = (depth-hi,depth-hi+length) if lo>round(plans[0]["envelope"]["wall"]*1000) else (depth-lo-length,depth-lo)
+            for j in range(len(plans)-1):
+                level = (j+.5)*height
+                require((a,level-200,b,level) in drawn, "landing position")
+        elif i==1:
+            require(f"{(depth+1)//2} mm" in text, "B plane")
+        else:
+            for rec in records:
+                x,y,r,t = rec["box"]
+                on_face = (t==depth) if i==2 else (y==0)
+                require(text.count(rec["tag"])==(2 if on_face else 0), "opening tag on wrong facade")
+                if not on_face:
+                    continue
+                l,u = (width-r,width-x) if i==2 else (x,r)
+                z = plans[rec["level"]]["level"]["elevation_mm"]
+                base = 900 if rec["kind"]=="window" else 0
+                require((l,z+base,u,z+2100) in drawn, "printed facade geometry")
+                row["facade_panels"] += 1
+
+
 def run_case(item):
     import fitz
     start = perf_counter()
@@ -209,6 +266,8 @@ def run_case(item):
                             row["opening_rows"]+=1
             with fitz.open(stream=z.read("Interieurs.pdf"), filetype="pdf") as interior:
                 read_interiors(interior, plans, access["openings"], row)
+            with fitz.open(stream=z.read("Profils.pdf"), filetype="pdf") as profiles:
+                read_profiles(profiles, plans, access["openings"], row)
             with fitz.open(stream=z.read("Planches.pdf"), filetype="pdf") as pdf:
                 require(len(pdf) == 2*len(plans), "page count")
                 for i, plan in enumerate(plans):
@@ -247,7 +306,7 @@ def main():
     for group in ("regression","reserved"):
         rows = [r for r in results if r["group"]==group]
         summary[group] = dict(total=len(rows),passed=sum(r["ok"] for r in rows))
-        for key in ("interior_pages","elevations","measured_gaps","branches","screens","tagged","opening_rows","usages","levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
+        for key in ("profile_pages","facade_panels","interior_pages","elevations","measured_gaps","branches","screens","tagged","opening_rows","usages","levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
             summary[group][key] = sum(r[key] for r in rows if r["ok"])
     ok = all(r["ok"] for r in results) and all(refusals.values())
     print(json.dumps(dict(ok=ok, synthetic=True, seconds=round(perf_counter()-start,1),

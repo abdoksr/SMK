@@ -437,3 +437,13 @@ export function buildInterior(group,model,options={}) {
   }
   g.finish();
 }
+
+// Use the same authored objects in the open floor model, without the
+// suspended lamps, backgrounds or ceiling that would obscure a high view.
+export function studyFurniture(g,model,index,detail){
+  for(const room of rooms(model)){
+    if(room.index!==index)continue;
+    for(const obj of room.items)furniture(g,room,obj,detail);
+  }
+  g.face();
+}

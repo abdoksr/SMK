@@ -33,11 +33,23 @@ L’intervalle entre les emprises de la vasque et des WC est dessiné quand elle
 
 Les finitions forêt et grenat permettent de comparer deux intentions. Les hauteurs des équipements reprennent les hypothèses graphiques de la scène, depuis le sol du niveau. Le dessin des joints est illustratif. Vérifier les supports, le calepinage, les réseaux et l’étanchéité avant toute exécution. Le mobilier et ces finitions restent hors IFC et quantités.
 
+### Coupes et façades dans le ZIP · P84
+
+Ouvrir **Profils.pdf** pour comparer les quatre planches A3 vectorielles à la maquette. La révision imprimée reprend les huit premiers caractères de la révision du manifeste. L’échelle de la vue principale figure près de la barre de 4 m. La vignette de repérage du RDC a sa propre échelle. Imprimer à 100 % et vérifier la barre avant toute mesure sur papier.
+
+- **A–A** regarde vers l’est, au milieu de la première volée. Sur le R+2 témoin, la coupe est à 700 mm du nu ouest. Les marches en coupe apparaissent en ocre foncé et la volée située derrière en ocre clair. Les paliers intermédiaires sont à +1 500 et +4 500 mm. Les 2 800 mm mesurés entre le sol et la sous-face de la dalle de la pièce principale ne mesurent pas l’échappée de l’escalier.
+- **B–B** regarde vers le nord à mi-profondeur, à 4 400 mm du nu sud sur le témoin. Les portes vues de face et entièrement visibles peuvent porter leur repère complet. Les numéros de pièces renvoient à **Planches.pdf**. Les deux positions du ZIP restent celles des flèches A et B des plans, même après déplacement des curseurs dans le navigateur. Si B–B longe une cloison sans traverser de pièce au RDC, la légende indique une position Y à essayer dans la vue 3D pour examiner le dégagement.
+- **Nord et Sud** présentent les baies du modèle. La cote inscrite dans le panneau indique la largeur brute de la baie. La chaîne inférieure rejoint les axes du RDC. Dans le tableau de chaque façade, les axes se mesurent depuis le bord gauche de la vue, donc depuis l’est au nord et l’ouest au sud. La dernière colonne indique la hauteur du seuil ou de l’allège depuis le sol du niveau concerné. Sur le témoin, la porte nord N0-P03 est à 7 600 mm du bord gauche, soit 3 000 mm du nu ouest. Vérifier la largeur de passage dans **Usages.pdf**.
+
+Les coupes utilisent les solides de la scène, y compris les trémies et les dalles. Les couleurs, les cadres de menuiserie et le schéma des marches sont indicatifs. Le décor de présentation, le mobilier et la pente proposée en toiture sont absents de ces profils. Les altitudes partent du sol du RDC. Structure, terrain, enveloppe, garde-corps et échappée définitive restent à étudier.
+
+Pour contrôler l’export dans `backend`, exécuter `python -m unittest discover -s tests -p test_profiles84.py`. Avec les lecteurs locaux décrits dans `verify_audit55.py`, la commande `python -B verify_audit55.py --jobs 2` vérifie également les contours imprimés des panneaux de façade et des paliers, les identifiants, les formats et les chevauchements de texte sur les jeux d’essai.
+
 ### Toiture et escalier
 
 Depuis P50, le ZIP des études rectangulaires R+1 et R+2 comprend **Toiture.pdf**. L’IFC et la vue en volume utilisent la même dalle de toiture et quatre acrotères de 150 × 450 mm. Deux sorties de 220 × 150 mm sont réservées à l’ouest. Sur la maison de référence, l’arase du dernier mur est à +8,80 m, le dessus de la dalle à +9,00 m et le haut de l’acrotère à +9,45 m. Les 93,28 m² de toiture sont comptés séparément des dalles de plancher. Une vue historique sans ces objets conserve son ancienne géométrie.
 
-Le plan propose une pente de 1,5 % vers l’ouest, également visible en pointillé en coupe B–B. La forme de pente, l’étanchéité, les descentes, les protections et les finitions restent à concevoir. Les points de collecte proposés doivent être compatibles avec la parcelle, la mitoyenneté et le dimensionnement hydraulique. L’acrotère est prévu pour une toiture non accessible.
+Le plan propose une pente de 1,5 % vers l’ouest, également visible en pointillé sur la coupe B–B de la visionneuse. La forme de pente, l’étanchéité, les descentes, les protections et les finitions restent à concevoir. Les points de collecte proposés doivent être compatibles avec la parcelle, la mitoyenneté et le dimensionnement hydraulique. L’acrotère est prévu pour une toiture non accessible.
 
 La planche mesure le jeu vertical brut au-dessus des surfaces des marches et paliers, jusqu’à la première dalle ou marche modélisée en surplomb. Pour la maison R+2 témoin, la valeur minimale est de 2,80 m sur 34 surfaces. La rampe pointillée de 1 m est une hypothèse graphique. La structure, les poutres, les finitions, l’échappée définitive et les garde-corps demandent une vérification professionnelle.
 

@@ -1,3 +1,4 @@
+import {modelViews,modelPose,buildModel} from "./maquette";
 import {reflectionPass} from "./reflection";
 import {contactPass} from "./contact";
 import * as T from "three";
@@ -18,11 +19,12 @@ export function viewpoints(model){
     {id:"street",fr:"Depuis la rue",en:"Street view"},
     {id:"back",fr:"Façade arrière",en:"Rear elevation"},
     {id:"sky",fr:"Vue aérienne",en:"Aerial view"},
-    ...interiorViews(model)
+    ...interiorViews(model), ...modelViews(model)
   ];
 }
 
 export function pose(camera,m,view,o,delta=0){
+  if(view.study)return modelPose(camera,m,view,o,delta);
   camera.aspect=1.6;
   let shift=0;
   if(view.eye){
@@ -82,6 +84,7 @@ export function createStudio(canvas,model){
   const small=window.innerWidth<740;
   const views=viewpoints(model);
   const groups={}, signatures={};
+  let study=null,stamp=null,visible=scene;
   let done=false,contact=null,reflection=null;
   function set(key,signature,builder){
     const value=JSON.stringify(signature);
@@ -96,6 +99,29 @@ export function createStudio(canvas,model){
   function draw(state,width,delta=0,final=true){
     if(done||context.isContextLost())throw Error("context");
     const view=views.find(v=>v.id===state.view)||views[0];
+    if(view.study){
+      const id=JSON.stringify([view.id,state.floor,state.wood,state.textile,state.bath,state.furnished,state.detail,
+        state.azimuth,state.cut,state.probe,state.roomNo]);
+      if(id!==stamp){
+        if(study)clear(study);
+        study=new T.Scene();
+        buildModel(study,model,view,state,small);
+        stamp=id;
+        renderer.shadowMap.needsUpdate=true;
+      }
+      visible=study;
+      pose(camera,model,view,state,delta);
+      renderer.toneMappingExposure=.97*state.exposure;
+      const w=Math.ceil(width/16)*16;
+      if(canvas.width!==w)renderer.setSize(w,w*.625,false);
+      if(final&&state.detail){
+        contact=contact||contactPass(renderer,camera);
+        if(contact)return contact.render(study,false);
+      }
+      renderer.render(study,camera);
+      return;
+    }
+    visible=scene;
     const o={...state,room:view.eye?(view.room||view.id):null,interior:!!view.eye,night:state.time==="night"||state.time==="dusk"};
     set("garden",[o.garden,o.pool,o.night,o.detail,o.interior],g=>buildGarden(g,model,o));
     set("house",[o.facade,o.wood,o.trim,o.detail,o.night,o.interior],g=>buildShell(g,model,o));
@@ -129,6 +155,7 @@ export function createStudio(canvas,model){
     if(done)return;
     done=true;
     clear(scene);
+    if(study)clear(study);
     scene.environment?.dispose();
     reflection?.dispose();
     contact?.dispose();
@@ -137,7 +164,7 @@ export function createStudio(canvas,model){
   async function exportScene(){
     const {glb}=await import(/* webpackChunkName: "smk-scene-glb" */ "./exportScene");
     if(done)throw Error("closed");
-    return glb(scene,camera);
+    return glb(visible,camera);
   }
   return {draw,views,destroy,exportScene};
 }

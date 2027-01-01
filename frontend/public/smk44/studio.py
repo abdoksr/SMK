@@ -1,4 +1,4 @@
-"""SMK / P75. Interior study, local Blender 4.3 Cycles, metres, Z up.
+"""SMK / P85. Interior study, local Blender 4.3 Cycles, metres, Z up.
 Run in a fresh background process. Input is numeric scene data from SMK.
 """
 import bpy
@@ -63,8 +63,8 @@ if not scene.cycles.use_denoising:
     tree.links.new(passes.outputs['Denoising Normal'],guide.inputs[2])
     denoise=tree.nodes.new('CompositorNodeBilateralblur')
     denoise.location=(340,20)
-    denoise.sigma_color=.164 if samples>=32 else .18
-    denoise.sigma_space=1.72 if samples>=32 else 2.45
+    denoise.sigma_color=.166 if samples>=24 else .18
+    denoise.sigma_space=1.88 if samples>=24 else 2.45
     denoise.iterations=2
     tree.links.new(guide.outputs[0],denoise.inputs[1])
     tree.links.new(passes.outputs[0],denoise.inputs[0])
@@ -331,17 +331,26 @@ def window(p):
         box(stone,xx,12.32,roof-.781,1.46,.73,.128,.018)
     if not night:
         warm=opts['time'] in ('dawn','honey')
-        light('Ciel diffus','AREA',(0,.33,(t+z)/2),(116 if warm else 141)*span,span,
-              (1,.81,.615) if warm else (.832,.903,1),(0,-1,-.38),t-z)
+        meal=here and any(item[0]=='dining_table' for item in R['items'])
+        sky_colour=(.754,.862,1) if meal else (1,.81,.615) if warm else (.832,.903,1)
+        light('Ciel diffus','AREA',(0,.33,(t+z)/2),(75 if meal else 116 if warm else 141)*span,
+              span,sky_colour,(0,-1,-.38),t-z)
         if here and warm:
             # Bounce from the reveal at grazing incidence towards the table.
             # No change to sun position or camera exposure.
-            if any(item[0]=='dining_table' for item in R['items']):
+            if meal:
                 light('Retour de pierre','AREA',(-span*.227,-.084,z+.15),
-                      24.7*span,.43,(1,.761,.472),(-.52,-1,-.068),.29)
+                      17.7*span,.43,(1,.885,.741),(-.52,-1,-.068),.29)
                 light('Jour indirect','AREA',(span*.331,-.101,t-.093),
-                      15.4*span,.27,(.737,.852,1),(.141,-1,-.377),.859)
-            light('Retour de baie','AREA',(span*.26,-.036,1.681),18.6*span,.137,
+                      19.4*span,.42,(.607,.779,1),(.341,-1,-.377),.859)
+                # Cool, shaped light from the real window, aimed at the table.
+                # This fill does not replace the sun direction from the project.
+                _,a,b,c,d=next(i for i in R['items'] if i[0]=='dining_table')
+                source=Vector((span*.183,-.068,t-.159))
+                aim=(frame.inverted() @ Vector(((a+c)/2,(b+d)/2,.776)))-source
+                fill=light('Clarté','AREA',source,21.18*span,.57,(.741,.847,1),aim,.343)
+                fill.data.spread=1.192
+            light('Retour de baie','AREA',(span*.26,-.036,1.681),(12.3 if meal else 18.6)*span,.137,
                   (1,.719,.426),(.7,-1,-.29),min(.958,t-z))
 
 def shell():
@@ -690,6 +699,65 @@ def joinery(p):
     at()
 
 
+def table_crystal():
+    # Optical thickness comes from the two walls of the turned cup or carafe.
+    # A transparent shadow path avoids opaque shadows on the stone table.
+    ma=mat('Cristal fumé',(.753,.846,.763),.052)
+    n,link=ma.node_tree.nodes,ma.node_tree.links.new
+    bs=n.get('Principled BSDF')
+    bs.inputs['Transmission Weight'].default_value=1
+    bs.inputs['IOR'].default_value=1.5
+    blend=n.new('ShaderNodeMixShader')
+    link(n.new('ShaderNodeLightPath').outputs['Is Shadow Ray'],blend.inputs[0])
+    link(bs.outputs[0],blend.inputs[1])
+    link(n.new('ShaderNodeBsdfTransparent').outputs[0],blend.inputs[2])
+    link(blend.outputs[0],n.get('Material Output').inputs[0])
+    return ma
+
+def tablescape(w,d,crystal,paint):
+    if w<1.46 or d<.749:
+        return
+    # Leave the two opposite place settings clear. The central strip is
+    # just over 140 mm wide on the 750 mm dining table.
+    cx=w*.18
+    lathe(crystal,-cx,0,[(.754,0),(.754,.048),(.761,.055),(.787,.056),
+                        (.899,.051),(.941,.032),(.967,.025),(.99,.026),
+                        (.999,.03),(1.003,.029),(1.003,.026),(.989,.023),
+                        (.966,.022),(.943,.029),(.9,.048),(.784,.053),(.766,.05),(.766,0)],64)
+    lathe(gold,-cx,0,[(.966,.0256),(.976,.0258)],64)
+    lathe(wood,-cx,0,[(.99,.021),(1.006,.023),(1.009,.029),(1.028,.028),(1.03,0)])
+    lathe(paint,cx,0,[(.754,0),(.754,.032),(.764,.036),(.77,.048),
+                     (.785,.062),(.792,.068),(.795,.068),(.795,.065),(.777,.048),(.769,0)])
+    lathe(gold,cx,0,[(.793,.0682),(.795,.0681),(.796,.064)])
+    peel=mat('Mandarine',(.846,.196,.012),.317,noise=108,bump=.00024,contrast=.227)
+    for k in range(4):
+        dx=.031*cos(k*2*pi/3) if k<3 else 0
+        dy=.031*sin(k*2*pi/3) if k<3 else 0
+        z=.797 if k<3 else .835
+        lathe(peel,cx+dx,dy,[(z-.022*cos(pi*i/24),.025*sin(pi*i/24)) for i in range(25)],36)
+        lathe(leaf,cx+dx,dy,[(z+.021,.004),(z+.026,.001)],16)
+
+def fluted_wall(width):
+    # Reversible panelling in front of one continuous solid face. A shallow
+    # ribbed profile keeps the passage and the skirting free.
+    wall=mat('Noyer cannelé',(.183,.091,.045) if opts['wood']=='walnut' else (.299,.119,.047),
+             .409,noise=6,bump=.00039,contrast=.544,anis=(19,1,.55))
+    bottom=.155
+    top=H-.072
+    box(dark,0,-.004,(bottom+top)/2,width,.008,top-bottom,.003)
+    ribs=round(width/.041)
+    step=width/ribs
+    for i in range(ribs):
+        u=(i+.5)*step-width*.5
+        box(wall,u,-.015,(bottom+top)*.5,step-.0028,.02,top-bottom-.014,.0086)
+    for edge in (-1,1):
+        u=edge*(width*.5-.006)
+        box(gold,u,-.021,(bottom+top)*.5,.008,.013,top-bottom,.002)
+    box(gold,0,-.021,bottom,width,.012,.007,.002)
+    light('Boiserie','AREA',(0,-.137,top-.097),7.6 if night else 4.12,width*.935,
+          (1,.769,.489),(0,.175,-1),.072)
+
+
 def meal_lights(w):
     if H<2.38:
         return
@@ -730,15 +798,24 @@ def dining_art(room,top):
     for gap,wall,yaw in sorted([(a-l,l,pi/2),(r-c,r,-pi/2)] if across else [(b-f,f,pi),(t-e,t,0)]):
         if not (.73<gap<2.41):
             continue
-        def support(seg):
+        def support(seg,extent=.92):
             k,x1,y1,z,x2,y2,top=seg
             if k not in ('wall','partition') or z>.19 or top<2.42:
                 return False
             edge,lo,hi=(x2 if yaw>0 else x1,y1,y2) if across else (y2 if yaw==pi else y1,x1,x2)
-            return abs(edge-wall)<.002 and lo<mid-.92 and hi>mid+.92
+            return abs(edge-wall)<.002 and lo<mid-extent and hi>mid+extent
         if not any(support(s) for s in S['parts']):
             continue
+        # Widen the panel only on a wall with a clear 2.40 m support.
+        panel=any(support(s,1.20) for s in S['parts'])
+        if panel:
+            at(wall if across else mid,mid if across else wall,-.067,yaw)
+            fluted_wall(2.333)
         at(wall if across else mid,mid if across else wall,-.067,yaw)
+        if panel:
+            # Advance the existing picture by the thickness of the panelling.
+            dx,dy,_=frame @ Vector((0,-.021,0))
+            at(dx,dy,-.067,yaw)
         box(wood,0,-.027,1.475,1.589,.046,1.246,.006)
         box(dark,0,-.051,1.475,1.554,.003,1.211)
         canvas=mat('Lin écru',(.597,.494,.366),.829,noise=134,bump=.00087)
@@ -831,8 +908,7 @@ def dining(items,room):
     cord=mat('Passepoil de siège',(.243,.144,.082),.789,noise=43,bump=.0004)
     paint=mat('Signature de Safi',(.03,.081,.072),.167,noise=73,bump=.00008)
     plate=mat('Grès émaillé',(.662,.586,.444),.239,noise=65,bump=.00014,contrast=.176)
-    cloth=mat('Lin lavé',(.354,.197,.125),.892,noise=233,bump=.00084)
-    lacquer=mat('Bordure de Taza',(.122,.042,.026),.216,.3)
+    crystal=table_crystal()
 
     for sign in (-1,1):
         cx=sign*w*.258
@@ -850,8 +926,9 @@ def dining(items,room):
     box(stone,0,0,.733,w,d,.042,.016)
     # Preserve the fabric and botanical variations in the rest of the room.
     state=rng.getstate()
-    vase(0,0,.754,.761)
-    plants(0,0,.924,.335,18)
+    tablescape(w,d,crystal,paint)
+    vase(0,0,.754,.723)
+    plants(0,0,.919,.268,23)
     rng.setstate(state)
     for kind,l,f,r,t in items:
         if kind!='dining_chair':
@@ -867,12 +944,13 @@ def dining(items,room):
                               (.774,.132),(.774,.123),(.762,.085),(.762,0)])
             lathe(gold,u,v,[(.774,.13),(.7744,.128)])
             lathe(paint,u,v,[(.774,.126),(.775,.123),(.774,.121)])
-            box(cloth,u,v,.783,.078,.166,.012,.005)
-            box(cloth,u-.031,v,.789,.019,.167,.006,.003)
-            box(cloth,u+.033,v,.789,.014,.167,.006,.003)
-            # A rolled edge, a band and a napkin ring follow every place.
-            lines(gold,[[(u+.042*cos(j*pi/18),v,.784+.014*sin(j*pi/18))
-                         for j in range(36)]],.003,True)
+            # Slightly different folds and orientation for each place.
+            angle=.116*sin(3*u+side)
+            for obj in fabric.napkin(u,v,angle,2*u-side*.417):
+                # These local transforms do not need a full scene update.
+                obj.matrix_world=frame @ Matrix.Translation(obj.location) @ obj.rotation_euler.to_matrix().to_4x4()
+            lines(gold,[[(u+.027*cos(j*pi/18)*cos(angle),v+.027*cos(j*pi/18)*sin(angle),
+                          .781+.014*sin(j*pi/18)) for j in range(36)]],.003,True)
             for sign in (-1,1):
                 xx=u+sign*side*.155
                 box(gold,xx,v+side*.032,.757,.016,.121,.005,.002)
@@ -882,11 +960,12 @@ def dining(items,room):
                         box(gold,xx+n*.006-.009,v-side*.071,.758,.003,.049,.003,.001)
                 else:
                     box(gold,xx,v-side*.053,.759,.019,.088,.004,.002)
-            lathe(amber,u+side*.20,v-side*.099,[(.754,0),(.754,.030),(.836,.04),
-                                                (.838,.04),(.838,.036),(.763,.027),(.763,0)],28)
-            lathe(lacquer,u+side*.20,v-side*.099,[(.778,.0335),(.782,.0343),(.806,.037),(.809,.0373)],32)
-            for hz,rad in ((.775,.0334),(.815,.0379),(.824,.0391)):
-                lathe(gold,u+side*.20,v-side*.099,[(hz,rad),(hz+.0018,rad+.00031)],32)
+            gx,gy=u+side*.20,v-side*.099
+            lathe(crystal,gx,gy,[(.754,0),(.754,.029),(.759,.032),(.774,.0335),
+                                 (.849,.037),(.854,.0369),(.854,.0347),(.849,.0347),
+                                 (.774,.0313),(.763,.03),(.763,0)],48)
+            for hz,rad in ((.773,.0333),(.777,.0337),(.85,.037)):
+                lathe(gold,gx,gy,[(hz,rad+.00031),(hz+.0018,rad+.00051)],48)
         # +Y of each seat is its back, pointing away from the table.
         at(sx,sy,0,yaw+(pi if side<0 else 0))
         sw,sd=(t-f,r-l) if yaw else (r-l,t-f)
@@ -992,7 +1071,7 @@ def mineral(green):
     coords=n.new('ShaderNodeTexCoord').outputs['Object']
     def fold(tilt,stretch,scale,distort):
         axes=n.new('ShaderNodeVectorRotate')
-        axes.inputs['Axis'].default_value=(.24,1,.35)
+        axes.inputs['Axis'].default_value=(.24,1,.35) if green else (1,.236,.192)
         axes.inputs['Angle'].default_value=tilt
         link(coords,axes.inputs['Vector'])
         elongate=n.new('ShaderNodeVectorMath')
@@ -1018,10 +1097,13 @@ def mineral(green):
     pal=[(.26,(.009,.022,.015)),(.398,(.065,.105,.069)),(.446,(.022,.038,.023)),
          (.471,(.46,.43,.305)),(.506,(.79,.766,.63)),(.53,(.23,.27,.15)),
          (.538,(.043,.08,.063)),(.58,(.012,.025,.02)),(.66,(.174,.21,.107)),(.75,(.56,.54,.42))] if green else [
-         (.25,(.75,.71,.64)),(.39,(.68,.64,.59)),(.422,(.55,.47,.385)),(.426,(.21,.16,.12)),
-         (.434,(.62,.533,.426)),(.521,(.758,.74,.651)),(.611,(.67,.62,.56)),
-         (.63,(.39,.33,.31)),(.636,(.19,.166,.12)),(.646,(.74,.65,.56))]
-    broad=dye(fold(-.64,(.58,1.09,2.24),3.12 if green else 1.52,1.02 if green else .88),pal)
+         (.25,(.78,.76,.699)),(.39,(.686,.622,.589)),(.412,(.291,.264,.216)),
+         (.426,(.493,.481,.467)),(.43,(.198,.161,.132)),(.434,(.56,.526,.49)),
+         (.461,(.791,.749,.686)),(.535,(.821,.788,.728)),(.586,(.694,.683,.655)),
+         (.606,(.533,.514,.49)),(.623,(.253,.212,.176)),(.628,(.612,.572,.536)),
+         (.636,(.354,.268,.181)),(.646,(.75,.703,.653))]
+    broad=dye(fold(-.64,(.58,1.09,2.24) if green else (.56,.884,3.8),
+                   3.12 if green else 1.17,1.02 if green else .65),pal)
     narrow=dye(fold(.97,(.81,2.4,1.87),3.7,.74),[
         (.255,(.74,.63,.54)),(.392,(.72,.64,.53)),(.44,(.18,.104,.05)),
         (.46,(.82,.81,.76)),(.52,(.94,.85,.67)),(.6,(.09,.06,.02)),(.61,(.78,.7,.62))])
@@ -1037,7 +1119,7 @@ def mineral(green):
     seam=n.new('ShaderNodeMixRGB')
     link(trace,seam.inputs[0])
     link(mix.outputs[0],seam.inputs[1])
-    seam.inputs[2].default_value=(.82,.75,.53,1) if green else (.467,.295,.144,1)
+    seam.inputs[2].default_value=(.82,.75,.53,1) if green else (.492,.299,.095,1)
     link(seam.outputs[0],bs.inputs['Base Color'])
     return m
 
@@ -1046,8 +1128,8 @@ def gilded_sconce(xx,metal):
     z=1.625
     sign=1 if xx>0 else -1
     # A shallow hammered shell and independently shaded rim and socket.
-    metal=mat('Laiton repoussé' if metal==gold else 'Bronze moulé',
-              (.648,.369,.115) if metal==gold else (.127,.069,.026),.319,.83,
+    metal=mat('Laiton repoussé' if opts.get("bath","jade")!="wine" else 'Bronze moulé',
+              (.648,.369,.115) if opts.get("bath","jade")!="wine" else (.127,.069,.026),.319,.83,
               noise=59,bump=.00014,contrast=.078)
     brass=metal.node_tree.nodes.get('Principled BSDF')
     brass.inputs['Coat Weight'].default_value=.24
@@ -1082,7 +1164,7 @@ def gilded_sconce(xx,metal):
     light('Couronne','POINT',(xx,-.13,z-.061),1.06,.064,(1,.655,.336))
 
 def bejmat(green,i):
-    col=(.024,.059,.022) if green else (.098,.0116,.024)
+    col=(.024,.059,.022) if green else (.063,.0092,.0175)
     m=mat('Bejmat • émail '+str(i),tuple(c*(.69+i*.109) for c in col),.162+i*.006,noise=8.5,bump=.00037,contrast=.36)
     n,link=m.node_tree.nodes,m.node_tree.links.new
     bs=n.get('Principled BSDF')
@@ -1115,7 +1197,7 @@ def quarried_bowl(w,d,rough):
     rim=.921
     weight=min(1.,w/.54,d/.42)
     y=-d*.589
-    N=181
+    N=236
     gen=random.Random(652)
     verts=[]; faces=[]
     profile=[(.798,0),(.799,.11),(.807,.14),(.825,.158)]
@@ -1124,12 +1206,12 @@ def quarried_bowl(w,d,rough):
     for j,(z,r) in enumerate(profile):
         for k in range(N):
             v=2*pi*k/N
-            jag=.006*sin(4*v)+.0023*cos(9*v)+.0032*cos(5*v)
+            jag=.0042*sin(4*v)+.0023*cos(9*v)+.0038*cos(5*v)
             p=(j>2 and j<38)
             # Chiselling follows diagonal seams. Avoid uniformly scattered
             # displacement, which reads as a single coarse render texture.
-            facet=.0029*sin(22*v+.31*j)+.0023*cos(32*v-.276*j)
-            nick=.0043*max(0,sin(42*v+.119*j))**2
+            facet=.0038*sin(16*v+.148*j)+.0036*cos(24*v-.118*j)
+            nick=.0051*max(0,sin(32*v+.219*j))**3
             a=r+(jag+facet-nick+gen.uniform(-.00195,.00195) if p else 0)
             verts.append((weight*1.206*a*cos(v),y+weight*a*sin(v),z+(gen.uniform(-.0014,.0014) if p else 0)))
             if j:
@@ -1145,16 +1227,86 @@ def quarried_bowl(w,d,rough):
     lathe(gold,0,y,[(.834,0),(.836,.018),(.84,.018),(.841,0)])
 
 
+def reflected_joinery(item,room):
+    # A *physical* display on the solid face above the WC, never an image
+    # mapped to a mirror. Keep every piece inside the fixture footprint.
+    l,b,r,t=room['bounds']
+    x,y,w,d,yaw,_=place(room['bounds'],item)
+    a=x-sin(yaw)*d*.5
+    q=y+cos(yaw)*d*.5
+    along=abs(cos(yaw))>.5
+    wall=q if along else a
+    center=a if along else q
+    radius=min(.312,w*.477)
+    zmin=1.181
+    zmax=min(H-.3,2.343)
+    if radius<.229 or zmax-zmin<.977 or d<.24:return
+    # Require uninterrupted physical support. Door and window limits apply
+    # even when a wall runs continuously beneath the sill of a window.
+    support=False
+    for kind,X,Y,Z,U,V,T in S['parts']:
+        lo,hi=(X,U) if along else (Y,V)
+        near,far=(Y,V) if along else (X,U)
+        if max(near-wall,wall-far,0)>.212:continue
+        if kind in ('door','window') and lo<center+radius+.032 and hi>center-radius-.032:
+            return
+        if (kind in ('wall','partition') and Z<=zmin and T>=zmax and
+                min(abs(near-wall),abs(far-wall))<.003 and lo<center-radius and hi>center+radius):
+            support=True
+    if not support:return
+    at(a,q,0,yaw)
+    recess=mat('Tambour de noyer',(.167,.074,.033),.403,noise=4.5,bump=.00031,
+               anis=(19,1,.71),contrast=.475)
+    lime=mat('Tadelakt perle',(.653,.558,.408),.43,noise=5,bump=.0014,contrast=.217)
+    clay=mat('Grès émaillé olive',(.042,.114,.048),.186,noise=11,bump=.00024)
+    crown=zmax-radius
+    def profile(k):
+        return [(-k,zmin),(k,zmin)]+[(k*cos(j*pi/64),crown+k*sin(j*pi/64)) for j in range(65)]
+    relief(recess,profile(radius),-.054,.031,.004)
+    relief(lime,profile(radius-.031),-.057,.006,.003)
+    lines(gold,[[(xx,-.059,zz) for xx,zz in profile(radius-.019)]],.0037,True)
+    base=zmin+.042
+    upper=base+.397
+    for height in (base,upper):
+        box(recess,0,-.106,height,2*radius,.152,.029,.005)
+        box(gold,0,-.18,height+.003,2*radius-.012,.009,.006,.002)
+    for sign in (-1,1):
+        for j in range(4):
+            xx=sign*(radius-.005-j*.006)
+            lines(recess,[[(xx,-.053,base),(xx,-.053,crown)]],.0032)
+    # Concealed under-shelf lighting and a real wall wash. Keep the emitter
+    # out of direct reflections while preserving the reflected illuminated scene.
+    light('Éclat','AREA',(0,-.134,upper-.028),.59,radius*1.72,(1,.781,.565),(0,.14,-1),.027)
+    light('Éclat','AREA',(.031,-.332,zmax+.071),4.06,radius*1.58,(1,.869,.674),(-.052,.45,-1),.108)
+    # Olive-green vessels and two rolled hand towels.
+    for j,k in enumerate((.87,.55)):
+        xx=(j*.49-.44)*radius
+        lathe(clay,xx,-.118,[(upper+.014+z*k,r*k) for z,r in
+            ((0,0),(.002,.038),(.066,.059),(.101,.054),(.133,.026),(.167,.015),(.171,.019),(.174,.018),(.171,.014),(.14,.014))])
+    state=rng.getstate()
+    plants(-.44*radius,-.118,upper+.154,.265,12)
+    rng.setstate(state)
+    for j in (0,1):
+        center=(.53-j*1.06)*radius
+        for i in range(3):
+            hh=base+.041+.052*i
+            box(lime,center,-.111,hh,radius*.817,.121,.052,.021)
+            box(recess,center-.061,-.171,hh,.003,.003,.032,.001)
+    at()
+
+
 def wet_room():
     l,b,r,t=R['bounds']
     green=opts.get('bath','jade')!='wine'
-    accent=gold if green else dark
+    accent=mat('Laiton champagne',(.714,.457,.167),.213,.775,noise=15,bump=.000109,contrast=.175,
+               anis=(1,1,6)) if green else mat('Graphite satiné',(.127,.105,.093),.206,.769,
+                                                 noise=11,bump=.000093,contrast=.139,anis=(1,1,7))
     slab=mineral(green)
-    clay=mat('Mortier de pose',(.216,.198,.145) if green else (.473,.326,.208),.82)
+    clay=mat('Mortier de pose',(.216,.198,.145) if green else (.389,.274,.197),.82)
     tile=[bejmat(green,i) for i in range(7)]
-    mirror=mat('Argenture',(.811,.853,.793),.022,.997)
-    basin=mat('Pierre bouchardée',(.767,.716,.602),.74,noise=88,bump=.0034,contrast=.42)
-    soap=mat('Verre ambré',(.062,.014,.004),.135,.24)
+    mirror=mat('Argenture',(.945,.956,.953),.008,1.)
+    basin=mat('Pierre bouchardée',(.716,.664,.549),.74,noise=64,bump=.0042,contrast=.53)
+    soap=mat('Verre ambré',(.062,.014,.004) if green else (.035,.008,.002),.135,.24)
     def splash(cx,w):
         # Merge tiles by glaze instead of placing one modifier stack per tile.
         box(clay,cx,-.00683,H*.5,w,.01366,H)
@@ -1199,6 +1351,7 @@ def wet_room():
             at(x,y,0,yaw)
             box(ceilmat,0,0,.27,w*.78,d*.94,.338,.138)
             box(ceilmat,0,0,.447,w*.79,d*.91,.035,.017)
+            if green:reflected_joinery(item,R)
             continue
         if kind not in ('basin','shower'):
             continue
@@ -1234,7 +1387,7 @@ def wet_room():
             splash(offset,width)
             tiled.add(side_key)
         if kind=='shower':
-            light('Douche','AREA',(-.195,-.642,min(2.311,H-.182)),8.02 if not green else 2.71,
+            light('Douche','AREA',(-.195,-.642,min(2.311,H-.182)),6.46 if not green else 2.71,
                   .139,(1,.835,.631),(.133,.65,-1),.64)
             box(slab,0,-d/2,.029,w-.01,d-.009,.044,.004)
             box(dark,0,-.076,.051,w*.57,.04,.004)
@@ -1242,12 +1395,17 @@ def wet_room():
             # temperature lever use the same plumbing centre as the plan.
             if not green:
                 light('Reflet céramique','AREA',(-min(width*.39,.923),-.716,1.626),
-                    2.84,.073,(1,.855,.769),(.52,1,-.02),1.153)
+                    2.31,.064,(1,.925,.821),(.52,1,-.02),1.153)
                 light('Reflet oblique','AREA',(.17,-.718,1.579),
-                    1.18,.098,(.874,.928,1),(-.19,1,-.075),.756)
+                    .84,.082,(.874,.928,1),(-.19,1,-.075),.756)
                 light('Éclat','AREA',(.031,-1.034,1.692),
-                    9.56,.538,(.861,.922,1),(-.36,.71,-.309),.922)
-            satin=mat('Bronze rainuré',(.133,.087,.047),.257,.861,noise=17,bump=.000119,
+                    8.76,.538,(.861,.922,1),(-.36,.71,-.309),.922)
+                # Narrow grazing source picks out the brushed edges of the arm,
+                # hand shower, joints and the knurling of both controls.
+                strip=light('Bronze','AREA',(-.628,-.741,1.411),.86,.064,(1,.902,.778),(.52,1,-.28),1.31)
+                strip.data.spread=1.48
+                light('Éclat','AREA',(.285,-.39,1.71),3.06,.144,(.831,.919,1),(-.49,.46,-.59),.542)
+            satin=mat('Bronze rainuré',(.257,.151,.078),.227,.861,noise=17,bump=.000119,
                       contrast=.27,anis=(.8,1,7))
             box(satin,-w*.22,-.042,1.04,.12,.043,.218,.019)
             box(accent,-w*.22,-.061,1.04,.114,.017,.212,.016)
@@ -1256,9 +1414,20 @@ def wet_room():
                 lines(accent,[[(-w*.22,-.075,cz),(-w*.22,-.106,cz)]],.032)
                 lines(satin,[[(-w*.22,-.106,cz),(-w*.22,-.11,cz)]],.032)
                 lines(accent,[[(-w*.22,-.11,cz),(-w*.22,-.118,cz)]],.031)
+                grooves=[]
+                for k in range(42):
+                    dx=.032*cos(k*pi/21)
+                    dz=.032*sin(k*pi/21)
+                    grooves.append([(-w*.22+dx,-.079,cz+dz),(-w*.22+dx,-.104,cz+dz)])
+                lines(satin,grooves,.001)
+                lines(gold,[[(-w*.22,-.074,cz),(-w*.22,-.076,cz)]],.033)
                 lines(satin,[[(-w*.22,-.119,cz),(-w*.22-.031,-.127,cz-.017)]],.0058)
             lines(satin,[[(0,-.013,2.185),(0,-.044,2.185)]],.036)
             lines(accent,[[(0,-.03,2.185),(0,-.41,2.185),(0,-.41,2.134)]],.013)
+            for h in (1.222,1.247,1.275,1.393,1.399):
+                yy=-.102-(h-1.251)*.008/.269
+                rr=.015 if h<1.251 else .0188
+                lathe(satin,-.27,yy,[(h,rr),(h+.003,rr)])
             box(accent,0,-.41,2.122,.278,.25,.026,.008)
             box(satin,0,-.41,2.109,.27,.241,.006,.003)
             box(accent,0,-.41,2.106,.266,.237,.005,.002)
@@ -1289,14 +1458,24 @@ def wet_room():
             # Shallow, demountable shelf with a bronze recess. No structural cuts.
             sx=w*.194
             sw=min(.485,w*.528)
-            for z in (1.131,1.462):
-                box(slab,sx,-.098,z,sw,.148,.026,.005)
+            # Folded bronze sides carry a stone sill and a deeply set back.
+            # The lip of the lintel conceals the LED from the normal eye level.
+            backing=mat('Laque aubergine',(.066,.017,.024),.239,.149,noise=17,bump=.00031)
+            box(satin,sx,-.029,1.296,sw,.015,.352,.002)
+            for k in range(7):
+                box(backing,sx+sw*(k-3)/7,-.039,1.296,sw/7-.0019,.011,.32,.0017)
+            box(slab,sx,-.099,1.131,sw,.15,.026,.003)
+            box(satin,sx,-.098,1.462,sw,.148,.026,.003)
+            box(accent,sx,-.167,1.452,sw,.014,.021,.002)
+            box(satin,sx,-.173,1.133,sw,.004,.004,.001)
             for sign in (-1,1):
-                box(accent,sx+sign*(sw*.5-.005),-.098,1.296,.01,.143,.319,.002)
-            box(led,sx,-.128,1.445,sw-.028,.012,.008)
-            light('Tablette','AREA',(sx,-.114,1.433),.947,sw-.055,(1,.738,.474),(0,.115,-1),.027)
+                face=sx+sign*(sw*.5-.006)
+                box(accent,face,-.098,1.296,.012,.148,.305,.002)
+                box(satin,face,-.171,1.296,.012,.004,.307,.0015)
+            box(led,sx,-.125,1.447,sw-.046,.013,.004)
+            light('Tablette','AREA',(sx,-.125,1.44),2.91,sw-.068,(1,.677,.413),(0,.48,-1),.031)
             for j in (-1,0,1):
-                bottle(sx+sw*.208*j,-.086,1.144,1.13+j*.16)
+                bottle(sx+sw*(.217*j-.031),-.099,1.144,1.14+j*.153)
             # Finish only the existing return with stone. Trim at any opening.
             for side in (1,-1):
                 X,Y,_=frame @ Vector((side*w/2,-d/2,0))
@@ -1341,12 +1520,22 @@ def wet_room():
             if abs(dx)<.045: continue
             box(wood,dx,-d-.008,.456,.013,.012,.417,.004)
         for xx in (0,-.127,.127):
-            lines(accent,[[(xx,-.061,1.057),(xx,-.074,1.057)]],.039)
-        lines(accent,[[(0,-.039,1.057),(0,-.198,1.057),(0,-.207,1.044),(0,-.207,1.013)]],.012)
+            lines(dark,[[(xx,-.061,1.057),(xx,-.065,1.057)]],.042)
+            for yy,rr in ((.065,.041),(.068,.040),(.071,.039),(.074,.037)):
+                lines(accent,[[(xx,-yy,1.057),(xx,-yy-.003,1.057)]],rr)
+        lines(accent,[[(0,-.039,1.057),(0,-.172,1.057)]+
+            [(0,-.172-.035*sin(i*pi/40),1.022+.035*cos(i*pi/40)) for i in range(1,21)]+
+            [(0,-.207,1.013)]],.012)
         for xx in (-.127,.127):
             lines(accent,[[(xx,-.05,1.057),(xx,-.105,1.057)]],.023)
             lines(accent,[[(xx,-.104,1.057),(xx,-.104,.982)]],.006)
             lines(accent,[[(xx,-.104,1.057),(xx,-.111,1.057)]],.024)
+            for i in range(40):
+                zz=1.057+.023*cos(pi*i/20)
+                px=xx+.023*sin(pi*i/20)
+                lines(accent,[[(px,-.08,zz),(px,-.101,zz)]],.0009)
+            lines(dark,[[(xx,-.111,1.057),(xx,-.1117,1.057)]],.017)
+            lines(accent,[[(xx,-.1117,1.057),(xx,-.113,1.057)]],.015)
         lathe(accent,0,-.207,[(1.008,.011),(1.009,.013),(1.022,.013),(1.024,.011)])
         lathe(dark,0,-.207,[(1.007,0),(1.007,.010)])
         free=width/2-abs(offset)
@@ -1391,18 +1580,22 @@ def wet_room():
             box(cloth,tx,-.089,1.008,.126,.069,.061,.023)
         if w>=.49:
             lathe(amber,-w*.407,-.118,[(.798,0),(.798,.037),(.882,.041),(.906,.023),(.954,.015)])
-            plants(-w*.407,-.118,.948,.354,11)
+            plants(-w*.407,-.118,.948,.373,13)
             bottle(w*.397,-.134,.798,.913)
         # Light is bounced towards the diaphanous ceramic glaze, not painted on it.
-        light('Éclat','AREA',(-.67,-min(1.21,d*2.7),1.435),8.7,.139,(1,.901,.784),(.2,1,-.28),1.25)
+        light('Éclat','AREA',(-.67,-min(1.21,d*2.7),1.435),7.3,.139,(1,.901,.784),(.2,1,-.28),1.25)
         # Tight, grazing vertical reflections, kept outside the mirror by the
         # physical sight lines. Narrow strips help reveal glaze undulations.
         if green:
-            light('Reflet latéral','AREA',(-min(width*.43,.844),-.409,1.434),1.64,
-                  .038,(1,.951,.879),(.021,1,-.02),1.275)
+            light('Reflet latéral','AREA',(-min(width*.43,.844),-.409,1.434),1.35,
+                  .053,(1,.951,.879),(.021,1,-.02),1.014)
             light('Reflet ambré','AREA',(min(width*.43,.917),-.501,1.428),.68,
                   .035,(1,.79,.51),(-.045,1,-.21),.776)
-            light('Éclat','AREA',(.48,-.693,1.317),3.05,.181,(1,.857,.708),(-.29,.21,-.415),.312)
+            light('Éclat','AREA',(.48,-.693,1.317),1.92,.181,(1,.857,.708),(-.29,.21,-.415),.312)
+            # A strip across the faucet catches its curved shoulder.
+            edge=light('Laiton','AREA',(-.24,-.574,1.103),.54,.053,(1,.92,.79),(.34,1,-.001),.19)
+            edge.data.spread=1.26
+            light('Éclat','AREA',(.209,-.474,1.052),.61,.12,(1,.901,.744),(-.217,.4,-.01),.05)
 
     at()
     light('Liseré','AREA',((l+r)*.5,b+.27,H-.345),14,.33,(1,.82,.59),(0,.7,-.5),1.9)

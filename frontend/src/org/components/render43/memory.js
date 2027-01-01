@@ -25,6 +25,17 @@ export function restore(raw,views){
   }
   if(o.pool!==undefined&&typeof o.pool!=="boolean")throw Error("pool");
   style.pool=o.pool===true&&style.garden!=="none";
+  const view=views.find(v=>v.id===style.view);
+  if(view.study){
+    if(view.axis&&o.cut!=null){
+      if(!Number.isInteger(o.cut)||o.cut<5||o.cut>995)throw Error("cut");
+      style.cut=o.cut;
+    }else if(!view.axis&&o.probe){
+      if(![600,750,900].includes(o.probe))throw Error("probe");
+      style.probe=o.probe;
+      if(Number.isInteger(o.roomNo)&&o.roomNo>0&&o.roomNo<1000)style.roomNo=o.roomNo;
+    }
+  }
   return style;
 }
 export function cameraFile(style){

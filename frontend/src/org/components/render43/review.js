@@ -46,7 +46,7 @@ export function compareEdges(reference,candidate){
     pass:enough&&!zones.length&&missing<=.20&&added<=.24};
 }
 export function sameCamera(a,b){
-  return !!a&&!!b&&["view","turn","tilt","zoom","furnished","facade","garden","detail","pool"].every(k=>a[k]===b[k]);
+  return !!a&&!!b&&["view","turn","tilt","zoom","furnished","facade","garden","detail","pool","cut","probe","roomNo"].every(k=>a[k]===b[k]);
 }
 async function pixels(url){
   if(!url.startsWith("data:image/jpeg;base64,"))throw Error("image");

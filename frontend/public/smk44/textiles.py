@@ -358,3 +358,28 @@ def seat_linen():
     oat = (.511, .423, .351)
     tint = tuple(.63 * v + .37 * t for v, t in zip(oat, TINT))
     return _cloth(tint, .00221, .563)
+
+
+def napkin(x, y, angle, phase):
+    """Gathered linen through a brass ring, stitched along the two short hems."""
+    body = _cloth((.324, .156, .091), .0015, .47)
+    seam = _cloth((.659, .507, .314), .0013, .31)
+    pos, rot = (x, y, .781), (0., 0., angle)
+    rows, hems = [], []
+    for j in range(35):
+        v = j/17 - 1
+        # The same fold is compressed in the ring and released at both ends.
+        pull = 1 - exp(-10*v*v)
+        row = []
+        for i in range(47):
+            u = i/23 - 1
+            r = (.024 + .033*pull) * u
+            s = v*(.094 + .003*cos(8*u+phase)) + .005*sin(2*u+phase)*pull
+            h = (.005 + .005*pull)*cos(u*3.1*pi + phase + v*v)
+            row.append((r, s, h - .006*pull))
+        rows.append(row)
+        if j in (1, 2, 32, 33):
+            hems.append(row)
+    cloth = _grid("serviette", body, pos, rows, closed=False, rot=rot)
+    cloth.modifiers.new("Double pli", "SOLIDIFY").thickness = .0028
+    return cloth, _threads(seam, pos, hems, .00084, rot=rot)
