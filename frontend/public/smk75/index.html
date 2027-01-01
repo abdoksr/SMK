@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>SMK — Maison R+2 · Carnet P75</title>
+<link rel="stylesheet" href="carnet.css">
+</head>
+<body><main>
+<header><div class="brand"><b>SMK</b><span>Studio Madaji Khaoula</span></div>
+<div class="stamp"><span id="series"></span><a id="language"></a></div></header>
+<nav id="menu"></nav>
+<section>
+  <div class="plate">
+    <div id="frame">
+      <img id="old" alt=""><img id="new" alt="">
+      <span class="tag" id="left">P75</span><span class="tag" id="right">P65</span>
+      <span id="divider"></span><input type="range" min="0" max="100" step="1" value="60" id="drag">
+      <span id="load" role="status"></span>
+    </div>
+    <div id="modes">
+      <div id="buttons"><button id="now">P75</button><button id="both"></button><button id="then">P65</button></div>
+      <input id="slide" type="range" min="0" max="100" step="1" value="60">
+      <a id="large" target="_blank" rel="noopener"></a>
+    </div>
+  </div>
+  <article aria-live="polite">
+    <div id="type"></div><h1 id="title"></h1><p id="caption"></p>
+    <div class="rule"></div><p id="detail"></p>
+    <div class="paging"><button id="prev">←</button><span id="counter"></span><button id="next">→</button></div>
+  </article>
+</section>
+<footer><span id="foot"></span><span>SMK &nbsp; / &nbsp; P75</span></footer>
+</main><script src="carnet.js"></script></body></html>
