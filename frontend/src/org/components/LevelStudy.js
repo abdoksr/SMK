@@ -117,6 +117,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const [studio,preferStudio]=useState(false);
   const [balanced,balance]=useState(false);
   const [moves,revise]=useState([]);
+  const [hinges,pivots]=useState({});
   const [report,review] = useState(null);
   const [approved,accept] = useState(false);
   const [result,display] = useState(null);
@@ -126,7 +127,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const currentLang = useRef(lang);
   const requestId = useRef(0);
   useEffect(()=>{
-    requestId.current+=1; compare(null); revise([]); balance(false);
+    requestId.current+=1; compare(null); revise([]); pivots({}); balance(false);
     currentLang.current=lang; review(null); accept(false); display(null); select(0); warn("");
     change({});restored(null);note(false);
   },[lang,text]);
@@ -134,7 +135,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     if (!snapshot) return;
     permitDirty.current=false;
     const {key,study,plan}=snapshot;
-    compare(null); preferStudio(!!study.studio); balance(!!study.optimize); revise(study.moves||[]); preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
+    compare(null); preferStudio(!!study.studio); pivots(study.hinges||{}); balance(!!study.optimize); revise(study.moves||[]); preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
     change(study.section||{});changeSite(siteFields(study.site)); display(plan);
   },[snapshot]);
   const floor = result?.floors?.[index];
@@ -145,7 +146,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const programme = {text:text.trim(),lang};
   const criteria=useMemo(()=>sitePayload(site),[site]);
   const payload = {...programme,...criteria,...(studio?{studio:true}:{}),...(compact?{compact:true}:{}),...(balanced?{optimize:true}:{}),
-    ...(moves.length?{moves}:{})};
+    ...(studio&&Object.keys(hinges).length?{hinges}:{}),...(moves.length?{moves}:{})};
   const mode=studio?"studio":compact?"compact":balanced?"balanced":"standard";
   const confirmed = {...payload, confirmed:true, token:report?.token};
   const stairs = floor?.level?.stairs;
@@ -164,7 +165,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   }
   function example(n) {
     if (text.trim() && !window.confirm(tr("Remplacer ce programme par l’exemple ?","Replace this brief with the example?"))) return;
-    clear(); changeSite({}); revise([]); write(levelExample(n,fr));
+    clear(); changeSite({}); revise([]); pivots({}); write(levelExample(n,fr));
   }
   function compareModes(){
     if (busy||!programme.text) return;
@@ -179,7 +180,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     if ((moves.length||(floor&&!key&&!stored))&&!window.confirm(tr(
       "Changer de variante efface le tracé en cours et ses déplacements non enregistrés. Continuer ?",
       "Changing the option clears the current drawing and any unsaved shifts. Continue?")))return;
-    clear(); revise([]); preferStudio(modeName==="studio");balance(modeName==="balanced"); preferCompact(modeName==="compact");
+    clear(); revise([]); pivots({}); preferStudio(modeName==="studio");balance(modeName==="balanced"); preferCompact(modeName==="compact");
   }
   function apply(next,checked){
     if(busy||!approvedReport(checked))return;
@@ -194,7 +195,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         warn(tr("Modification incohérente. Tracé précédent conservé.","Inconsistent revision. Previous drawing kept."));
         return;
       }
-      permitDirty.current=false;restored(null);note(false);warn("");review(checked);accept(true);display(data);revise(next.moves);
+      permitDirty.current=false;restored(null);note(false);warn("");review(checked);accept(true);display(data);revise(next.moves||[]);pivots(next.hinges||{});
     });
   }
   function submit(action) {
@@ -309,7 +310,8 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         </GhostBtn>)}
       </div>
       {result.metrics&&<div className="space-y-2" key={"atelier-"+(key||result.token)} data-testid="levels-atelier">
-        {result.studio&&<StudioChecks report={result.studio} index={index} fr={fr}/>}
+        {result.scene_issue&&<p role="alert" className="text-sm" style={{color:"var(--danger)"}}>{result.scene_issue}</p>}
+        {result.studio&&<StudioChecks report={result.studio} {...{index,fr,payload,path,run,busy,apply,approved}}/>}
         <CoordinationReview key={"check-"+index} {...{fr,index,result}} canExport={approved&&!busy}/>
         <LevelEditor key={index} {...{index,result,moves,payload,path,fr,run,busy,apply}}/>
         {result.scene&&<LevelViews site={criteria?.site} floors={result.floors} scene={result.scene} fr={fr} canExport={approved&&!busy}/>}

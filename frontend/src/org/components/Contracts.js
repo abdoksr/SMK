@@ -64,6 +64,8 @@ export default function Contracts({ id, project, onEdit }) {
   const [selected, select] = useState(false);
   const [attachment, attach] = useState(null);
   const [failure, setFailure] = useState("");
+  const [pendingCheck, setPendingCheck] = useState(null);
+  const check = pendingCheck?.project === id ? pendingCheck : null;
   const path = "/projects/" + id + "/contracts";
   const { data, error, refetch } = useQuery({ queryKey: ["contracts", id],
     queryFn: async () => (await api.get(path)).data, retry: false, gcTime: 0 });
@@ -111,18 +113,52 @@ export default function Contracts({ id, project, onEdit }) {
     });
   }
 
+  function saved(version, recovered = false) {
+    setReview(null);
+    if (file.current) file.current.value = "";
+    select(false);
+    const message = recovered
+      ? tr("Version retrouvée après interruption", "Saved version found after interruption")
+      : tr("Contrat généré", "Agreement generated");
+    toast.success(message + " · V" + version);
+  }
+
+  // Never resend an uncertain POST. A version number alone may refer to a
+  // competing confirmation. The signed preview's receipt identifies ours.
+  async function reconcile(attempt) {
+    const { data: latest } = await api.get(path, { timeout: 10000 });
+    qc.setQueryData(["contracts", id], latest);
+    qc.invalidateQueries({ queryKey: ["direction"] });
+    const row = latest.versions.find(v => v.version === attempt.version);
+    setPendingCheck(null);
+    if (row && attempt.receipt && row.receipt === attempt.receipt) {
+      saved(row.version, true);
+    } else {
+      setFailure(tr("Enregistrement non confirmé. Vérifiez les versions avant de préparer un nouvel aperçu.",
+        "Save not confirmed. Check the version history before preparing another preview."));
+    }
+  }
+
   function confirmVersion() {
-    if (!preview?.ready || preview.layout || busy) return;
+    if (!preview?.ready || preview.layout || busy || check) return;
     execute(async () => {
-      const { version, ticket, docx, pdf, upload } = preview;
+      const { version, ticket, docx, pdf, upload, receipt } = preview;
       const source = await encodedSource(upload);
-      const { data: record } = await api.post(path + "/confirm", {
-        confirmed: true, version, ticket, docx, pdf, source,
-      });
-      setReview(null);
-      if (file.current) file.current.value = "";
-      select(false);
-      toast.success(tr("Contrat généré", "Agreement generated") + " · V" + record.version);
+      let result;
+      try {
+        result = await api.post(path + "/confirm", {
+          confirmed: true, version, ticket, docx, pdf, source,
+        });
+      } catch (e) {
+        const status = e.response?.status;
+        if (status && status !== 408 && status < 500) throw e;
+        const attempt = { version, receipt, project: id };
+        setReview(null);
+        setPendingCheck(attempt);
+        await reconcile(attempt);
+        return;
+      }
+      saved(result.data.version);
       await refresh();
     });
   }
@@ -180,7 +216,7 @@ export default function Contracts({ id, project, onEdit }) {
           onChange={e => { setReview(null); select(!!e.target.files.length); setFailure(""); }} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <PrimaryBtn testId="generate-contract" disabled={busy || (!selected && !data.template)} onClick={() => prepare()}>
+        <PrimaryBtn testId="generate-contract" disabled={busy || !!check || (!selected && !data.template)} onClick={() => prepare()}>
           {tr("Analyser et prévisualiser", "Analyze and preview")} · Word &amp; PDF
         </PrimaryBtn>
         <GhostBtn testId="layout-test" disabled={busy} onClick={() => prepare(true)}>
@@ -194,7 +230,14 @@ export default function Contracts({ id, project, onEdit }) {
       {preview && <ContractReview key={preview.layout ? "test" : "version"} {...{ preview, tr, busy }} onConfirm={confirmVersion} onCancel={() => setReview(null)}>
         {!preview.layout && <MergeValues values={preview.values} tr={tr} />}
       </ContractReview>}
-      {failure && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
+      {check && !busy && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
+        <p>{tr("Connexion interrompue. Vérifiez la version avant tout nouvel envoi.",
+          "Connection interrupted. Check the version before submitting again.")}</p>
+        <GhostBtn testId="verify-contract" onClick={() => execute(() => reconcile(check))}>
+          {tr("Vérifier l’enregistrement", "Verify save")} · V{check.version}
+        </GhostBtn>
+      </div>}
+      {!check && failure && <div role="alert" className="space-y-2 break-words" style={{ color: "var(--danger)" }}>
         <p>{failure}</p>
         <GhostBtn onClick={() => refetch()}>{tr("Actualiser les versions", "Refresh versions")}</GhostBtn>
       </div>}

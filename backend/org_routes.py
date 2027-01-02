@@ -1173,11 +1173,18 @@ async def save_site(mid: str, request: Request, response: Response, background_t
 
 @org_router.get("/meetings/{mid}/site/pdf")
 async def site_pdf(mid: str, user: dict = Depends(get_current_user), revision: Optional[int] = None):
-    report = (await owned_meeting(mid, user)).get("site")
+    visit = await owned_meeting(mid, user)
+    report = visit.get("site")
     if not report:
         raise HTTPException(409, "Enregistrez la visite avant export")
     if revision is not None and revision != report["revision"]:
         raise HTTPException(409, "Cette version a changé. Rouvrez la visite pour consulter le PDF.")
+    if not report["final"]:
+        # Another visit may have closed a reserve without changing this
+        # draft’s own revision. Never print stale details or sign a live view.
+        current = await site_visits.snapshot(db, visit)
+        if any(current.get(k) != report.get(k) for k in ("header", "prior", "follow")):
+            raise HTTPException(409, "Rouvrez et enregistrez le brouillon actualisé avant export.")
     content = await run_in_threadpool(render_site_pdf, mid, report)
     return Response(content, media_type="application/pdf", headers={
         "Content-Disposition": f'attachment; filename="SMK-PV-{mid[:8]}-v{report["revision"]}.pdf"',
@@ -1608,10 +1615,12 @@ async def org_root():
 
 # Contract bytes never enter list responses.
 @org_router.get("/projects/{pid}/contracts")
-async def contract_list(pid: str, user: dict = Depends(get_current_user)):
+async def contract_list(pid: str, response: Response, user: dict = Depends(get_current_user)):
     q = contracts.scope(user, pid)
     await get_project(pid, user)
-    rows = db.contracts.find(q, {"_id": 0, "project_id": 1, "version": 1, "created": 1, "values": 1, "events.state": 1, "events.at": 1}).sort("version", -1)
+    response.headers["Cache-Control"] = "private, no-store"
+    rows = db.contracts.find(q, {"_id": 0, "project_id": 1, "version": 1, "created": 1,
+                                 "receipt": 1, "values": 1, "events.state": 1, "events.at": 1}).sort("version", -1)
     return {"versions": await rows.to_list(None), "fields": list(contracts.FIELDS),
             "template": bool(await db.contract_templates.find_one({"_id": user["id"]}, {"_id": 1}))}
 

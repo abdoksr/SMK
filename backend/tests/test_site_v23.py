@@ -81,6 +81,38 @@ class SiteV23(unittest.TestCase):
         self.save(path, dict(draft, finalize=False, revision=3), 409)
         self.assertEqual(self.c.get(path).json(), saved)
 
+    def test_draft_pdf_waits_for_review_after_parallel_closure(self):
+        path, first = self.visit("2026-05-01")
+        first["checks"]["finish"].update(result="issue", note="Plinthe", assignee="Entreprise", due="2026-05-07")
+        self.save(path, dict(first, finalize=True))
+        later, draft = self.visit("2026-05-09")
+        ref, = draft["follow"]
+        draft["follow"][ref].update(note="Photographie de la reprise")
+        draft["photos"] = [photo(ref)]
+        saved = self.save(later, draft)
+        middle, review = self.visit("2026-05-07")
+        review["follow"][ref].update(note="Correction constatée", closed=True)
+        self.save(middle, dict(review, finalize=True))
+        fresh = self.c.get(later).json()
+        self.assertTrue(fresh["prior"][ref]["closed_elsewhere"])
+        self.assertEqual(self.c.get(later + "/pdf?revision=1").status_code, 409)
+        self.assertEqual(self.c.get(later + "/pdf").status_code, 409)
+        self.assertEqual(self.c.get(later).json(), fresh)
+        updated = self.save(later, dict(draft, follow=fresh["follow"], revision=1,
+                                        photos=[dict(saved["photos"][0], image="")]))
+        self.assertEqual(updated["photos"], saved["photos"])
+        self.assertEqual(self.c.get(later + "/pdf?revision=2").status_code, 200)
+        self.assertEqual(self.c.get(path + "/pdf?revision=1").status_code, 200)
+
+    def test_draft_pdf_rechecks_header_but_final_stays_immutable(self):
+        path, body = self.visit("2026-05-01")
+        self.save(path, body)
+        self.assertEqual(self.c.put(path[:-5], json={"title": "Nouvel intitulé"}).status_code, 200)
+        self.assertEqual(self.c.get(path + "/pdf?revision=1").status_code, 409)
+        self.save(path, dict(body, revision=1, finalize=True))
+        with patch("site_visits.previous", side_effect=AssertionError("No live lookups after lock")):
+            self.assertEqual(self.c.get(path + "/pdf?revision=2").status_code, 200)
+
     def test_two_editors_cannot_overwrite_the_same_revision(self):
         path, body = self.visit("2026-05-01")
         def write(summary):

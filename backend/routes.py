@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime, date, timezone
 from decimal import Decimal
+import hashlib
 import re
 from typing import Optional, Dict, Literal
 
@@ -252,6 +253,8 @@ async def set_issuer(data: Issuer, user=protect):
 
 
 class Piece(Dated):
+    # The form's retry key never becomes an editable field or printable data.
+    request_id: Optional[UUID4] = Field(default=None, exclude=True)
     client_id: str
     project_id: Optional[str] = ""
     objet: Optional[str] = Field("", max_length=4000)
@@ -283,9 +286,22 @@ class Conversion(Dated):
     revision: int = Field(default=0, ge=0, strict=True)
 
 
-async def insert_piece(data, collection, prefix, source=None, phase_info=None, **opts):
-    snapshot = await billing.parties(db, data, **opts)
+async def insert_piece(data, collection, prefix, source=None, phase_info=None, actor=None, **opts):
     doc = data.model_dump()
+    if data.request_id is not None:
+        # Reuse the unique _id index, keeping a BSON ObjectId for existing links.
+        # Collection, workspace and authenticated author scope each submission.
+        if not actor:
+            raise HTTPException(403, "Utilisateur de facturation requis.")
+        key = f"smk:{db.name}:{prefix}:{actor}:{data.request_id}".encode()
+        oid_key = ObjectId(hashlib.sha256(key).digest()[:12])
+        saved = await collection.find_one({"_id": oid_key}, **opts)
+        if saved:
+            if any(saved.get(k) != value for k, value in doc.items()):
+                raise HTTPException(409, "Cette demande a déjà créé une autre version. Actualisez la liste.")
+            return serialize(saved)
+        doc["_id"] = oid_key
+    snapshot = await billing.parties(db, data, **opts)
     studio = await billing.issuer(db, **opts)
     if studio.get("adresse") and studio.get("ice"):
         doc["emetteur"] = studio
@@ -415,7 +431,7 @@ async def list_devis(user=protect):
 
 @router.post("/devis")
 async def create_devis(data: DevisIn, user=protect):
-    return await billing.write(db, lambda **opts: insert_piece(data, db.devis, "DEV", **opts))
+    return await billing.write(db, lambda **opts: insert_piece(data, db.devis, "DEV", actor=user.get("id"), **opts))
 
 
 @router.put("/devis/{did}")
@@ -517,7 +533,7 @@ async def list_factures(user=protect):
 
 @router.post("/factures")
 async def create_facture(data: FactureIn, user=protect):
-    return await billing.write(db, lambda **opts: insert_piece(data, db.factures, "FA", **opts))
+    return await billing.write(db, lambda **opts: insert_piece(data, db.factures, "FA", actor=user.get("id"), **opts))
 
 
 @router.put("/factures/{fid}")

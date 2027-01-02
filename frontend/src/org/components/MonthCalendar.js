@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import {
   startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval,
-  format, isSameMonth, isSameDay, addMonths, subMonths, addWeeks, subWeeks,
+  format, parseISO, isSameMonth, addMonths, subMonths, addWeeks, subWeeks,
   startOfWeek as sow, endOfWeek as eow,
 } from "date-fns";
 import { fr as frLocale, enUS } from "date-fns/locale";
@@ -10,11 +10,28 @@ import { useLang } from "@/org/context/LangContext";
 import { PriorityBadge } from "@/org/components/PriorityBadge";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+const moroccoDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Casablanca" });
+
+function byDay(entries, field) {
+  const index = new Map();
+  for (const entry of entries) {
+    const value = entry[field];
+    if (typeof value !== "string" || !value) continue;
+    const day = value.slice(0, 10);
+    if (!index.has(day)) index.set(day, []);
+    index.get(day).push(entry);
+  }
+  return index;
+}
+
 // tasks with due_date -> placed on day cells. Drag task to another day => onChangeDate(taskId, 'YYYY-MM-DD')
 export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTaskClick }) {
   const { t, lang } = useLang();
   const locale = lang === "fr" ? frLocale : enUS;
-  const [cursor, setCursor] = useState(new Date());
+  const today = moroccoDay.format(new Date());
+  const [cursor, setCursor] = useState(() => parseISO(today));
+  const dayTasksByDate = useMemo(() => byDay(tasks, "due_date"), [tasks]);
+  const eventsByDate = useMemo(() => byDay(events, "day"), [events]);
   const [mode, setMode] = useState("month");
 
   let start, end;
@@ -26,9 +43,6 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
     end = eow(cursor, { weekStartsOn: 1 });
   }
   const days = eachDayOfInterval({ start, end });
-
-  const tasksForDay = (day) =>
-    tasks.filter((tk) => tk.due_date && tk.due_date.slice(0, 10) === format(day, "yyyy-MM-dd"));
 
   const prev = () => setCursor(mode === "month" ? subMonths(cursor, 1) : subWeeks(cursor, 1));
   const next = () => setCursor(mode === "month" ? addMonths(cursor, 1) : addWeeks(cursor, 1));
@@ -74,8 +88,8 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
         <div className="grid grid-cols-7">
           {days.map((day) => {
             const key = format(day, "yyyy-MM-dd");
-            const dayTasks = tasksForDay(day);
-            const isToday = isSameDay(day, new Date());
+            const dayTasks = dayTasksByDate.get(key) || [];
+            const isToday = key === today;
             const inMonth = mode === "week" || isSameMonth(day, cursor);
             return (
               <Droppable droppableId={key} key={key}>
@@ -84,7 +98,7 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
                     ref={provided.innerRef}
                     {...provided.droppableProps}
                     data-testid={`cal-day-${key}`}
-                    className="min-h-[104px] border-b border-r p-1.5 transition-colors"
+                    className="min-w-0 min-h-[104px] border-b border-r p-1.5 transition-colors"
                     style={{
                       borderColor: "var(--org-border)",
                       backgroundColor: snapshot.isDraggingOver ? "var(--bg)" : "transparent",
@@ -92,13 +106,13 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
                     }}
                   >
                     <div className="mb-1 flex justify-end">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] tabular-nums font-medium"
+                      <span aria-current={isToday ? "date" : undefined} className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] tabular-nums font-medium"
                         style={{ backgroundColor: isToday ? "var(--org-accent)" : "transparent", color: isToday ? "#fff" : "var(--ink-muted)" }}>
                         {format(day, "d")}
                       </span>
                     </div>
                     <div className="flex flex-col gap-1">
-                      {events.filter(e => e.day === key).map(e =>
+                      {eventsByDate.get(key)?.map(e =>
                         <button key={e.key} title={e.label} className="truncate rounded px-1 text-left text-xs"
                           style={{ backgroundColor: "var(--bg)", color: "var(--org-accent)" }}
                           onClick={() => onEvent(e)}>{e.label}</button>)}
@@ -116,7 +130,7 @@ export function MonthCalendar({ events = [], onEvent, tasks, onChangeDate, onTas
                                 ...dp.draggableProps.style,
                               }}
                             >
-                              <span className="line-clamp-2">{tk.title}</span>
+                              <span className="line-clamp-2 break-words">{tk.title}</span>
                               <span className="block truncate font-normal">{tk.responsible_name || (lang === "fr" ? "Sans responsable" : "Unassigned")}</span>
                             </div>
                           )}

@@ -85,7 +85,9 @@ cam = bpy.data.cameras.new('SMK • 16/10')
 cam.sensor_fit = 'HORIZONTAL'
 cam.lens = cam.sensor_width/(3.2*tan(radians(S['fov'])/2))
 cam.shift_y = S.get('shift',0)/3.2
-cam.clip_start = .045
+# Perspective section only. The physical doorway view keeps the ordinary clip.
+cam.shift_x = S.get('pan',0)/2
+cam.clip_start = S.get('cutNear',.045)
 eye = scene.camera = bpy.data.objects.new('SMK • cadrage',cam)
 scene.collection.objects.link(eye)
 eye.location = S['eye']

@@ -587,10 +587,14 @@ class StackBrief(Brief):
     compact: bool = Field(default=False, strict=True)
     optimize: bool = Field(default=False, strict=True)
     studio: bool = Field(default=False, strict=True)
+    hinges: dict[Annotated[str, Field(pattern=r"^N[0-2]-P[0-9]{2}$")],
+                 Literal["left","right"]] = Field(default_factory=dict, max_length=48)
     moves: list[StackMove] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def check_options(self):
+        if self.hinges and not self.studio:
+            raise ValueError("Hinge overrides require Studio")
         if sum((self.compact, self.optimize, self.studio)) > 1:
             raise ValueError("Select one distribution")
         if (len({(m.index,m.id) for m in self.moves}) != len(self.moves)
@@ -613,7 +617,7 @@ async def stack(pid, user, body):
     kw = dict(token=body.token, confirmed=body.confirmed) if isinstance(body, StackChoice) else {}
     try:
         return await run_in_threadpool(level_review.review, scope, body.text, body.lang,
-                                       compact=body.compact, optimize=body.optimize, studio=body.studio,
+                                       compact=body.compact, optimize=body.optimize, studio=body.studio, hinges=body.hinges,
                                        moves=[m.model_dump() for m in body.moves],
                                        site=body.site.model_dump(exclude_none=True) if body.site else None, **kw)
     except ValueError as exc:
@@ -775,11 +779,22 @@ def display_plan(plan, lang):
 def display_stack(result, lang):
     from comfort import review
     from bim_geometry import scene
+    import audit_openings
     floors = result["floors"]
+    access = audit_openings.review(floors)
+    studio = floors[0]["level"].get("studio")==95
     try:
         building = scene(floors, lang)
+        if studio:
+            if not access["ok"]:
+                raise ValueError("Invalid 2D openings")
+            audit_openings.compare_scene(access,building["elements"])
     except ValueError:
         building = None
+        if studio:
+            result = dict(result, scene_issue=(
+                "Vue 3D suspendue. Vérifiez les ouvertures et les niveaux avant de reprendre la maquette."
+                if lang=="fr" else "3D preview withheld. Review openings and storeys before resuming the model."))
     if building is not None:
         # Mirror only the presentation overlay generated on the two A3 sheets.
         # Keep the approved geometry, revision token and persisted floors intact.
@@ -790,13 +805,12 @@ def display_stack(result, lang):
                             for obj in dressed["objects"][len(ground["objects"]):]
                             if obj["kind"] in ("dining_table", "dining_chair")]
     from level_edits import handles, metrics
-    import audit_openings
     import site_review
-    if floors[0]["level"].get("studio") == 95 and "studio" not in result:
+    if studio and "studio" not in result:
         import studio86
         result = dict(result, studio=studio86.assess(floors, lang))
     return dict(result, scene=building, metrics=metrics(floors),
-                access=audit_openings.review(floors), services=site_review.services(floors),
+                access=access, services=site_review.services(floors),
                 floors=[_with_sheets(f, lang, comfort=review(f, lang),
                                      handles=handles(f, lang, floors=floors)) for f in floors])
 
@@ -846,6 +860,8 @@ async def save_stack(pid: str, body: StackSave, user=Depends(director)):
         study["optimize"] = True
     if body.studio:
         study["studio"] = True
+    if body.hinges:
+        study["hinges"] = body.hinges
     if body.moves:
         study["moves"] = [m.model_dump() for m in body.moves]
     return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))

@@ -1,5 +1,5 @@
 import {diningDetail} from "./dining";
-import {wetFinish,thresholdView,showerScreens,porcelain} from "./wet";
+import {wetFinish,thresholdView,bathSection,wcDisplay,showerScreens,porcelain} from "./wet";
 import {alcove,branches,ceiling,dressing,duvet,pendant,readingChair,suite,throwOverArm} from "./signature";
 import {PointLight} from "three";
 import {fittings} from "./interiorGeometry";
@@ -83,7 +83,11 @@ export function interiorViews(model){
       const test=(x,z)=>x>room.l+.05&&x<room.r-.05&&z>room.f+.05&&z<room.b-.05&&
         !room.items.some(o=>x>o.l-.05&&x<o.r+.05&&z>o.f-.05&&z<o.b+.05);
       const threshold=thresholdView(room,model.floors[index],test);
-      if(threshold)list.push(threshold);
+      if(threshold){
+        list.push(threshold);
+        const section=bathSection(room,threshold);
+        if(section)list.push(section);
+      }
       const level=index?"R+"+index:"RDC";
       const wallX=a.x-sin*a.D/2,wallZ=a.z-cos*a.D/2;
       for(const depth of [1.35,1.23,1.1,.98]){
@@ -128,7 +132,7 @@ export function interiorViews(model){
 function lighting(g,room,height,detail) {
   const {x,z,alt,subject:a}=room;
   if(!a)return;
-  if(room.cell.role==="kitchen")return;
+  if(room.cell.role==="kitchen"||a.kind==="basin")return;
   if(["living","bedroom"].includes(room.cell.role)){
     pendant(g,room,height);
     return;
@@ -427,9 +431,11 @@ export function buildInterior(group,model,options={}) {
         lamp.position.set(x,y,z);group.add(lamp);
       }:null;
       for(const obj of room.items){
-        if(detailed&&obj.kind==="basin"&&wetFinish(g,obj,room,model,options.detail,localLamp))continue;
+        if(detailed&&obj.kind==="basin"&&wetFinish(g,obj,room,model,options.detail,localLamp,options.bath))continue;
         furniture(g,room,obj,detailed);
-        if(detailed&&obj.kind==="shower")wetFinish(g,obj,room,model,options.detail,localLamp);
+        if(detailed&&obj.kind==="toilet"&&options.bath!=="wine")
+          wcDisplay(g,obj,room,model,options.detail,localLamp);
+        if(detailed&&obj.kind==="shower")wetFinish(g,obj,room,model,options.detail,localLamp,options.bath);
       }
       if(detailed){
         backdrop(g,model,room,height,options.detail!==false);

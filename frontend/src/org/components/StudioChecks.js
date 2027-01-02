@@ -1,4 +1,5 @@
 import {useState} from "react";
+import StudioDoor from "./StudioDoor";
 
 const border={borderColor:"var(--org-border)"};
 const muted={color:"var(--ink-muted)"};
@@ -21,7 +22,7 @@ export function ProfileToggle({fr,active,onChange,busy}){
   </label>;
 }
 
-export default function StudioChecks({report,index,fr}){
+export default function StudioChecks({report,index,fr,...editor}){
   const [detail,show]=useState(false);
   const t=(a,b)=>fr?a:b;
   const floor=report?.floors?.[index];
@@ -62,7 +63,7 @@ export default function StudioChecks({report,index,fr}){
           "WC · Both inward hinge positions are compared. Where space is tight, consider sliding or outward opening after checking the hall.")}
       </p>}
       <details>
-        <summary className="cursor-pointer py-1 font-semibold">{t("Carnet des portes","Door schedule")} · {floor.doors.length}</summary>
+        <summary className="cursor-pointer py-1 font-semibold" data-testid="studio-schedule">{t("Carnet des portes","Door schedule")} · {floor.doors.length}</summary>
         <p className="mb-2" style={muted}>{t("Gonds vus du côté où l’on pousse. Largeurs en mm.","Hinges seen from the push side. Widths in mm.")}</p>
         <table className="w-full table-fixed text-left text-xs tabular-nums">
           <thead><tr>{[t("Porte","Door"),t("Gonds","Hinges"),t("Baie","Opening"),t("Libre","Clear")].map(x=><th key={x}>{x}</th>)}</tr></thead>
@@ -70,7 +71,22 @@ export default function StudioChecks({report,index,fr}){
             <td className="py-1">{d.tag}</td><td>{d.hinge==="left"?t("Gauche","Left"):t("Droite","Right")}</td>
             <td>{d.width_mm}</td><td>{d.clear_mm}</td></tr>)}</tbody>
         </table>
+        {editor.payload&&<StudioDoor key={index} {...editor} floor={floor} fr={fr}/>}
       </details>
+      {floor.measurements&&<details>
+        <summary className="cursor-pointer py-2 font-semibold" data-testid="studio-spans">
+          {t("Cotes et surfaces","Dimensions and areas")} · {floor.measurements.count} {t("cotes","dimensions")}
+        </summary>
+        <p>{t("X et Y suivent les cotes intérieures en mm. La surface vient du contour de la pièce.","X and Y follow the internal dimensions in mm. Areas use room outlines.")}</p>
+        <table className="w-full table-fixed text-right text-xs tabular-nums" data-testid="studio-measures">
+          <thead><tr><th className="w-2/5 text-left">{t("Pièce","Room")}</th><th>X</th><th>Y</th><th>m²</th></tr></thead>
+          <tbody>{floor.measurements.rooms.map(r=><tr key={r.cell} className="border-t" style={border}>
+            <td className="break-words py-2 pr-1 text-left">{r.cell} · {r.name}</td>
+            <td>{r.x_mm??"–"}</td><td>{r.y_mm??"–"}</td>
+            <td>{(r.area_mm2/1e6).toLocaleString(fr?"fr-FR":"en-GB",{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
+          </tr>)}</tbody>
+        </table>
+      </details>}
     </div>
   </section>;
 }

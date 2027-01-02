@@ -145,6 +145,8 @@ def require(floors):
 
 def compare_scene(report, elements, tolerance_mm=10):
     """Compare emitted centred panels with the actual wall cuts and floor tags."""
+    from bim_geometry import DOOR, WINDOW
+    from math import isfinite
     expected = {o["tag"]:o for o in report["openings"]}
     for e in elements:
         if e["kind"] not in ("door", "window"):
@@ -152,6 +154,11 @@ def compare_scene(report, elements, tolerance_mm=10):
         row = expected.pop(e.get("tag"), None)
         if not row or e["kind"] != row["kind"] or e["index"] != row["level"]:
             raise ValueError("Duplicate or unknown panel")
+        height = DOOR if row["kind"]=="door" else WINDOW
+        if not all(type(e.get(k)) in (int,float) and isfinite(e[k]) for k in ("z","height")):
+            raise ValueError("Missing or non-finite panel dimensions")
+        if abs(e["height"]-height) > tolerance_mm:
+            raise ValueError("Panel height differs: "+row["tag"])
         if (abs(e["z"]-row["z_mm"]) > tolerance_mm or e["operation"] != row["operation"]
                 or e["axis_y"] != row["axis_y"]):
             raise ValueError("Panel altitude or operation differs: "+row["tag"])

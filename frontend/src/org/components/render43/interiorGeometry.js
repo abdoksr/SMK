@@ -102,6 +102,9 @@ export function fittings(group,material) {
     turn:(key,x,y,z,xy,segments=24)=>add(key,
       new T.LatheGeometry(xy.map(([r,h])=>new T.Vector2(r,h)),segments),x,y,z),
     face(x=0,y=0,z=0,az=0){frame.makeRotationY(az).setPosition(x,y,z);},
+    // Tile faces have their own solid mortar backing. Avoid five hidden
+    // faces per brick, especially on mobile and in the exported GLB.
+    tile:(key,x,y,z,w,h,rx,ry)=>add(key,plane,x,y,z,w,h,1,rx,ry),
     box:(key,x,y,z,w,h,d,...rot)=>add(key,cube,x,y,z,w,h,d,...rot),
     soft:(key,x,y,z,w,h,d,r,...rot)=>add(key,rounded(w,h,d,r),x,y,z,1,1,1,...rot),
     sphere:(key,x,y,z,w,h,d,...rot)=>add(key,globe,x,y,z,w,h,d,...rot),

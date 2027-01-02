@@ -33,7 +33,9 @@ def validate(value):
 
 async def events(db, uid, now=None, *, finance=None, user=None):
     now = now or datetime.now(ZONE)
+    now = now.astimezone(ZONE) if now.tzinfo else now.replace(tzinfo=ZONE)
     today = now.date().isoformat()
+    instant = now.astimezone(timezone.utc)
     owned = {"owner_id": uid}
     seen = {r["_id"] async for r in db.read_alerts.find(owned, {"_id": 1})}
     result = []
@@ -51,18 +53,30 @@ async def events(db, uid, now=None, *, finance=None, user=None):
         result.append(dict(key=key, kind=kind, id=row["id"], day=day, time=time or "", title=title,
                            project_id=row.get("project_id"), pending=due and key not in seen, active=due, **extra))
 
+    def reminder(row, delegated=False):
+        if not row.get("reminder_at"):
+            return
+        try:
+            dt = local(row["reminder_at"])
+            # Comparing two datetimes with the same ZoneInfo ignores fold.
+            # Compare absolute instants, keeping Casablanca for day and time.
+            due = dt.astimezone(timezone.utc) <= instant
+        except (ValueError, TypeError, OverflowError):
+            return
+        suffix = row["assigned_at"] if delegated else ""
+        if dt.fold:
+            # Preserve established keys outside the second occurrence.
+            suffix = (suffix, dt.utcoffset().total_seconds())
+        add("reminder", row, dt.date().isoformat(), row["title"], dt.strftime("%H:%M"),
+            due, suffix=suffix, **({"delegated": True} if delegated else {}))
+
     async for row in db.tasks.find({**owned, "status": {"$nin": ["terminee", "annulee"]}}):
         urgent = row.get("priority") == "urgente"
         if urgent and not row.get("due_date"):
             add("urgent", row, today, row["title"], urgent=True)
         else:
             add("task", row, row.get("due_date"), row["title"], urgent=urgent)
-        if row.get("reminder_at"):
-            try:
-                dt = local(row["reminder_at"])
-            except (ValueError, TypeError, OverflowError):
-                continue
-            add("reminder", row, dt.date().isoformat(), row["title"], dt.strftime("%H:%M"), dt <= now)
+        reminder(row)
     for row in await task_assignments.received(db, uid):
         if row.get("status") in {"annulee", "terminee"}:
             continue
@@ -71,13 +85,7 @@ async def events(db, uid, now=None, *, finance=None, user=None):
             suffix=row["assigned_at"], delegated=True)
         add("assigned_due", row, row.get("due_date"), row["title"], suffix=row["assigned_at"],
             delegated=True, urgent=row.get("priority") == "urgente")
-        if row.get("reminder_at"):
-            try:
-                dt = local(row["reminder_at"])
-            except (TypeError, ValueError, OverflowError):
-                continue
-            add("reminder", row, dt.date().isoformat(), row["title"], dt.strftime("%H:%M"),
-                dt <= now, suffix=row["assigned_at"], delegated=True)
+        reminder(row, delegated=True)
     for row in await task_assignments.missions(db, uid):
         stamp = local(row["assigned_at"])
         add("mission", row, stamp.date().isoformat(), row["name"], stamp.strftime("%H:%M"),

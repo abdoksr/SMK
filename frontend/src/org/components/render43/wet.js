@@ -37,8 +37,87 @@ function handTowel(g){
   g.soft("cloth",tx,1.008,.089,.126,.069,.061,.023);
 }
 
+function tileWall(g,room,mid,span,h,detail,key){
+  const wall=[room.id,...key].join("/");
+  if(!finishedWalls.has(g))finishedWalls.set(g,new Set());
+  if(finishedWalls.get(g).has(wall))return;
+  finishedWalls.get(g).add(wall);
+  const cols=Math.max(1,Math.round(span/(detail?.065:.102))),rows=detail?Math.ceil(h/.199):10;
+  g.box("mortar",mid,h/2,.006,span,h,.012);
+  for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+    const dx=mid+span*((i+.5)/cols-.5),dy=(j+.5)*h/rows;
+    const seed=Math.sin(23.41*i+7.82*j)*7349.03;
+    const tone=Math.floor((seed-Math.floor(seed))*5);
+    g.tile("glaze"+tone,dx,dy,.0205,span/cols-.0022,h/rows-.0022,
+      .014*Math.sin(61*i+13*j),.032*Math.sin(seed));
+  }
+}
+
+// Match the offline shower return. Stop at a real opening and leave the
+// opposite vanity wall to its own uninterrupted field of tile.
+function showerReturn(g,a,room,model,detail,bath,nz,h){
+  const rear=nz>0?room.f:room.b;
+  for(const side of [-1,1]){
+    const x=side<0?room.l:room.r;
+    if(Math.abs(x-(side<0?a.l:a.r))>.03)continue;
+    if(room.items.some(o=>o.kind==="basin"&&Math.min(Math.abs(o.l-x),Math.abs(o.r-x))<.03))continue;
+    let reach=Math.min(room.d,bath==="wine"?Math.max(1.35,a.d):3.8);
+    for(const p of model.parts){
+      if(p.index!==room.index||!["door","window"].includes(p.kind)||Math.abs((p.x+p.u)/2000-x)>.22)continue;
+      const ends=[-p.v/1000,-p.y/1000].map(z=>(z-rear)*nz);
+      if(Math.max(...ends)>0)reach=Math.min(reach,Math.min(...ends)-.035);
+    }
+    if(reach<=.10)continue;
+    g.face(x,room.alt,rear+nz*reach/2,-side*Math.PI/2);
+    if(bath==="wine")g.box("vein",0,h/2,.012,reach,h,.022);
+    else tileWall(g,room,0,reach,h,detail,["return",side,rear,reach]);
+  }
+}
+
+// The arched display in the Cycles reflection needs real support. Keep the
+// full-width jamb margin and reject openings above a continuous low sill.
+export function wcDisplay(g,a,room,model,detail,illuminate){
+  const radius=Math.min(.312,a.W*.477),high=Math.min(model.H/1000-.5,2.343),base=1.181;
+  if(radius<.184||high-base<.977||a.D<.24)return;
+  const nx=Math.sin(a.angle),nz=Math.cos(a.angle),along=Math.abs(nz)>.5;
+  const x=a.x-nx*a.D/2,z=a.z-nz*a.D/2;
+  const wall=along?-z:x,centre=along?x:-z;
+  let solid=false;
+  for(const p of model.parts){
+    if(p.index!==room.index)continue;
+    const [near,far,lo,hi]=(along?[p.y,p.v,p.x,p.u]:[p.x,p.u,p.y,p.v]).map(mm=>mm/1000);
+    if(Math.max(near-wall,wall-far)>.212)continue;
+    if(["door","window"].includes(p.kind)&&lo<centre+radius+.032&&hi>centre-radius-.032)return;
+    if(["wall","partition"].includes(p.kind)&&p.z/1000<=room.alt+base&&p.w/1000>=room.alt+high&&
+        Math.min(Math.abs(near-wall),Math.abs(far-wall))<.003&&lo<centre-radius&&hi>centre+radius)solid=true;
+  }
+  if(!solid)return;
+  g.face(x,room.alt,z,a.angle);
+  const crown=high-radius,lower=base+.042,upper=lower+.397;
+  for(const [key,r,offset] of [["wood",radius,.054],["metal",radius-.019,.057],["stucco",radius-.026,.059]]){
+    g.surface(key,detail?32:16,1,(u,v)=>{
+      const phi=(1-u)*Math.PI;
+      return [r*Math.cos(phi),base+v*(crown-base+r*Math.sin(phi)),offset];
+    });
+  }
+  for(const shelf of [lower,upper]){
+    g.box("wood",0,shelf,.106,2*radius,.029,.152);
+    g.box("metal",0,shelf+.003,.18,2*radius-.012,.006,.009);
+  }
+  if(detail){
+    g.box("bulb",0,upper-.017,.132,radius*1.72,.003,.022);
+    illuminate?.(x+nx*.168,room.alt+upper-.052,z+nz*.168,.061);
+    for(let i=0;i<2;i++){
+      const k=i===0?.87:.55;
+      g.turn("leaf",(i*.49-.44)*radius,upper+.014,.118,[[0,0],[.038,.002],[.059,.066],
+        [.054,.101],[.026,.133],[.015,.167],[.019,.171],[.018,.174],[.014,.171]].map(v=>v.map(t=>t*k)));
+      for(let j=0;j<3;j++)g.soft("cloth",(.53-i*1.06)*radius,lower+.041+.052*j,.111,radius*.817,.052,.121,.021);
+    }
+  }
+}
+
 // Coordinates in metres relative to the position of each fixture.
-export function wetFinish(g,a,room,model,detail,illuminate) {
+export function wetFinish(g,a,room,model,detail,illuminate,bath) {
   const basin=a.kind==="basin";
   let angle=a.angle;
   if(!basin && Math.min(a.f-room.f,room.b-a.b)<.04)angle=a.f-room.f<.04?0:Math.PI;
@@ -60,20 +139,7 @@ export function wetFinish(g,a,room,model,detail,illuminate) {
   if(span<w-.01)return;
   const mid=(Math.min(hi-span/2,Math.max(lo+span/2,u))-u)*(horizontal?nz:-nx);
   g.face(x,room.alt,z,angle);
-  const n=detail?Math.round(span/.065):Math.round(span/.102), rows=detail?Math.ceil(h/.199):10;
-  const wall=[room.id,horizontal,Math.round((horizontal?z:x)*1000),lo,hi].join("/");
-  if(!finishedWalls.has(g))finishedWalls.set(g,new Set());
-  if(!finishedWalls.get(g).has(wall)){
-    finishedWalls.get(g).add(wall);
-    g.box("mortar",mid,h/2,.006,span,h,.012);
-    for(let i=0;i<n;i++)for(let j=0;j<rows;j++){
-      const dx=mid+span*((i+.5)/n-.5),dy=(j+.5)*h/rows;
-      const seed=Math.sin(23.41*i+7.82*j)*7349.03;
-      const tone=Math.floor((seed-Math.floor(seed))*5);
-      g.box("glaze"+tone,dx,dy,.015,span/n-.0022,h/rows-.0022,.011,
-        .014*Math.sin(61*i+13*j),.032*Math.sin(seed));
-    }
-  }
+  tileWall(g,room,mid,span,h,detail,[horizontal,Math.round((horizontal?z:x)*1000),lo,hi]);
   if(!basin){
     g.cone("metal",0,2.185,.21,.013,.013,.401,Math.PI/2);
     g.cone("metal",0,2.155,.41,.013,.013,.068);
@@ -100,8 +166,7 @@ export function wetFinish(g,a,room,model,detail,illuminate) {
     g.box("bulb",sx,1.445,.128,sw-.028,.008,.012);
     illuminate?.(x+sx*nz+.197*nx,room.alt+1.36,z-sx*nx+.197*nz,.15);
     if(sw>.28)for(let j=-1;j<=1;j++)dispenser(g,sx+j*sw*.208,1.144,.086,(1.13+j*.16)*Math.min(1,sw/.43));
-    const edge=Math.abs(a.r-room.r)<.03?1:Math.abs(a.l-room.l)<.03?-1:0;
-    if(edge&&horizontal)g.box("vein",edge*nz*(w/2-.012),h/2,d/2,.02,h,d);
+    if(horizontal)showerReturn(g,a,room,model,detail,bath,nz,h);
     return;
   }
   g.box("wood",0,.46,d/2,w-.012,.45,d-.018);
@@ -169,6 +234,50 @@ export function thresholdView(room,floor,free){
       target:[across?(eyeX+room.x)/2:room.x,room.alt+1.29,across?room.z:(eyeZ+room.z)/2],
       fov:71,shift:-.12,rank:7};
   }
+}
+
+// A second view, distinct from a person's view through the door. Cut on
+// the inside face of the entrance wall. Keep the optical axis normal to it
+// so both rendered scenes retain the same verticals and the same cut.
+export function bathSection(room,threshold){
+  const basin=room.items.find(a=>a.kind==="basin");
+  const tray=room.items.find(a=>a.kind==="shower");
+  if(!basin||!tray||room.corner)return;
+  const [x,y,z]=threshold.eye;
+  const across=Math.abs(z-room.f-.06)<.001||Math.abs(z-room.b+.06)<.001;
+  if(!across||Math.abs(x-room.x)>room.w/2-.05)return;
+  const face=z<room.z?room.f:room.b,sign=z<room.z?1:-1;
+  // Only for a shower opposite the entrance and a lateral vanity.
+  if((tray.z-room.z)*sign<=0||Math.min(basin.l-room.l,room.r-basin.r)>.041)return;
+  const axis=(x+room.x)*.5;
+  const slope=Math.tan(38*Math.PI/180),shift=-.105,edge=.94;
+  const height=y-room.alt;
+  let setback=.425;
+  function fit(left,right,depth,bottom,top){
+    const lateral=Math.max(Math.abs(left-axis),Math.abs(right-axis));
+    const distance=Math.max(lateral/(1.6*edge*slope),
+      (height-bottom)/((edge-shift)*slope),(top-height)/((edge+shift)*slope));
+    setback=Math.max(setback,distance-depth);
+  }
+  for(const a of room.items){
+    const d=(a.z-face)*sign;
+    if(a.kind==="toilet")fit(a.l,a.r,d-a.d/2,0,.865);
+    if(a.kind==="shower")fit(a.l,a.r,d-a.d/2,.045,2.08);
+  }
+  // Conservative extents for the mirror frame, brass leaves and vanity.
+  const centre=(basin.z-face)*sign;
+  fit(basin.l,basin.r,centre-basin.d/2,.225,1.09);
+  fit(basin.l,basin.r,centre-.364,1.11,2.085);
+  if(Math.min(basin.z-room.f,room.b-basin.z)>=.688)
+    fit(basin.l,basin.r,centre-.676,1.398,1.88);
+  setback=Math.ceil(setback*100)/100;
+  if(!Number.isFinite(setback)||setback>1.3)return;
+  return {id:room.id+"-cutaway",room:room.id,
+    fr:"Salle d’eau · coupe perspective "+(room.index?"R+"+room.index:"RDC"),
+    en:"Bath · cutaway "+(room.index?"L"+room.index:"Ground"),
+    eye:[axis,y,face-sign*setback],target:[axis,y,room.z],
+    cutDoor:{index:room.index,x:x*1000,wall:-face*1000},
+    cutNear:setback+.002,fov:71,shift,rank:8};
 }
 
 // Full-width walk-in only. Match the two fixed panes and 900 mm central

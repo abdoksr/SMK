@@ -31,8 +31,8 @@ export default function LevelExchange({fr,run,busy,approved,endpoint,body,floors
   return <details className="min-w-0 space-y-3 rounded-xl border p-3 text-sm" style={{borderColor:"var(--org-border)"}}>
     <summary className="cursor-pointer font-semibold" style={{color:"var(--org-accent)"}} data-testid="levels-exchange">
       <Files size={16} className="mr-2 inline"/>{tr("Échange Archicad et AutoCAD","Archicad and AutoCAD exchange")}</summary>
-    <p>{tr("Chaque niveau est fourni en DXF meublé et coté. Le dossier contient aussi la maquette IFC4, les planches PDF, les surfaces CSV et les altitudes.",
-      "Each floor comes with furnished and dimensioned DXFs. Includes the IFC4 study, PDF sheets, CSV room areas and elevations.")}</p>
+    <p>{tr("Chaque niveau est fourni en DXF meublé et coté. Les DXF du dossier Presentation sont aussi comparés lors du retour. Le dossier contient la maquette IFC4, les planches PDF, les surfaces CSV et les altitudes.",
+      "Each floor comes with furnished and dimensioned DXFs. Returned Presentation DXFs are also compared. Includes the IFC4 study, PDF sheets, CSV room areas and elevations.")}</p>
     <div className="flex flex-wrap gap-2 text-xs tabular-nums">
       {floors.map((p,i)=><span key={i} className="rounded border px-2 py-1" style={{borderColor:"var(--org-border)"}}>
         {"0"+(i+1)+"-"+(i?"R"+i:"RDC")+".dxf"} · {p.level.elevation_mm} mm</span>)}
@@ -50,7 +50,7 @@ export default function LevelExchange({fr,run,busy,approved,endpoint,body,floors
       <GhostBtn testId="levels-return-check" disabled={!valid||disabled} onClick={check}>{tr("Envoyer et comparer","Send and compare")}</GhostBtn>
       {report&&<div data-testid="levels-return-report" role="status" className="space-y-1 rounded-lg p-3 text-xs" style={{background:"var(--bg)"}}>
         <b>{report.ok?tr("Calques 2D comparés concordants","Selected 2D layers match"):tr("Reprise à vérifier","Review required")}</b>
-        {report.levels.map(row=><p key={row.file} className="break-words">{row.file} · {row.ok?tr("Concordant","Matched"):row.issues.join(" · ")}</p>)}
+        {report.levels.map(row=><p key={row.file} className="break-words">{row.file}{row.presentation?" + "+tr("meublé","furnished"):""} · {row.ok?tr("Concordant","Matched"):row.issues.join(" · ")}</p>)}
         <p>{tr("Le ZIP d’origine peut servir de témoin. Une concordance ne prouve ni le passage dans un autre logiciel ni la qualité de l’IFC ou de l’impression.",
           "The original archive can serve as a control. Matching layers do not prove external software use, IFC correctness or print quality.")}</p>
       </div>}

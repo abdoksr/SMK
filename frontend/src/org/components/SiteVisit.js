@@ -119,7 +119,7 @@ function Form({ initial, id, path, close, changed, fr, readOnly }) {
       a.download = `SMK-PV-${id.slice(0, 8)}-v${form.revision}.pdf`;
       a.href = url; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (e) {
-      warn(e.response?.status === 409 ? tr("La visite a changé. Rouvrez-la avant de télécharger le PDF.", "This visit changed. Reopen before downloading.") :
+      warn(e.response?.status === 409 ? tr("Visite modifiée. Rouvrez la fiche et enregistrez le brouillon actualisé avant le PDF.", "Visit changed. Reopen and save the updated draft before exporting.") :
         tr("Export impossible", "Export failed"));
     }
     finally { lock(false); }

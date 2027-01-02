@@ -136,3 +136,14 @@ test("seuls les PV enregistrés du projet sont comptés et ouverts en lecture se
   expect(byId("site-pdf").disabled).toBe(false);
   expect(api.get).not.toHaveBeenCalledWith("/site-templates");
 });
+
+test("le dossier chantier demande la révision affichée et ne télécharge rien en cas de conflit", async () => {
+  await render(<Documents embeddedProjectId="villa" />);
+  await click("folder-site");
+  api.get.mockRejectedValueOnce({ response: { status: 409 } });
+  const button = byId("file-visit-saved").querySelector('button[aria-label$=".pdf"]');
+  await act(async () => button.click());
+  expect(api.get).toHaveBeenLastCalledWith("/meetings/saved/site/pdf", { responseType: "blob", params: { revision: 1 } });
+  expect(button.disabled).toBe(false);
+  expect(api.put).not.toHaveBeenCalled();
+});

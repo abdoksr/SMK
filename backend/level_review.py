@@ -8,16 +8,18 @@ from architecture_engine import digest
 _GATE = BoundedSemaphore(1)
 
 
-def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, studio=False, moves=(), site=None):
+def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, studio=False, moves=(), site=None, hinges=None):
     from levels import generate
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
     try:
+        if hinges and not studio:
+            raise ValueError("Hinges require Studio")
         if studio:
             if compact or optimize:
                 raise ValueError("Select exactly one layout")
             import studio86
-            result = studio86.generate(text, lang, moves=moves)
+            result = studio86.generate(text, lang, moves=moves, hinges=hinges)
         elif optimize or moves:
             import level_edits
             result = level_edits.generate(text, lang, compact=compact, optimize=optimize, moves=moves)
@@ -42,6 +44,8 @@ def review(scope, text, lang, *, token=None, confirmed=False, compact=False, opt
     fields = ["levels-2.12", scope, text, lang, compact, floors]
     if studio:
         fields.append("studio-95")
+        if hinges:
+            fields.append(["hinges-100",sorted(hinges.items())])
     if site:
         fields.extend(["site-47", site])
     if optimize or moves:
@@ -71,6 +75,11 @@ def validate_stack(floors):
     if not aligned(floors):
         raise ValueError("Inconsistent landings or drawing")
     require(floors)
+    if any(p["level"].get("studio")==95 for p in floors):
+        if not all(p["level"].get("studio")==95 for p in floors):
+            raise ValueError("Mixed Studio versions")
+        from studio96 import require as check_dimensions
+        check_dimensions(floors)
 
 def compare_modes(text, lang):
     """Numbers only, approval and all drawing routes still go through review()."""

@@ -123,7 +123,7 @@ function windowBay(draw,{a,b,z,w,inset:q,left,right},options,T){
   }
 }
 
-function door(draw,{a,b,z,w,inset:q,outer,left,right},options,sconce){
+function door(draw,{a,b,z,w,inset:q,outer,left,right,index,along,mid},options,sconce){
   draw("wood",a+32,b-32,z,w-28,q-23,q+23);
   draw("rim",a,a+37,z,w,q-40,q+40);
   draw("rim",b-37,b,z,w,q-40,q+40);
@@ -138,6 +138,11 @@ function door(draw,{a,b,z,w,inset:q,outer,left,right},options,sconce){
     return;
   }
   if(!outer){
+    // The casing and lever project past the cut wall. Only suppress that
+    // opening’s applied trim, keeping the authored leaf and every other bay.
+    const cut=options.cutDoor;
+    if(cut&&along&&cut.index===index&&Math.abs(cut.wall-mid)<110&&
+      cut.x>a&&cut.x<b)return;
     // Minimal inner timber casing and a return lever on both sides.
     for(const k of [-1,1]){
       const edge=k<0?-72:39;

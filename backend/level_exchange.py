@@ -70,15 +70,22 @@ def _make(floors,lang):
     with ZipFile(buf,"w",compression=ZIP_DEFLATED,compresslevel=5) as z:
         z.writestr("Maquette.ifc",model)
         z.writestr("Surfaces.csv",_csv(floors,fr))
-        z.writestr("Planches.pdf",plan_sheets.dossier(floors,lang))
         if all(p["level"].get("studio")==95 for p in floors):
             from studio86 import assess
             from studio92 import review_pdf
+            from studio102 import register_pdf
             from building_exchange import _merge
             meta["studio"]=assess(floors,lang)
             z.writestr("Revue.pdf",review_pdf(meta["studio"],meta["revision"],lang))
-            for style,filename in (("technique","Technique.pdf"),("presentation","Client.pdf")):
-                z.writestr(filename,_merge([plan_sheets.export(f,lang,style,"pdf") for f in floors]))
+            z.writestr("Cotes.pdf",register_pdf(floors,meta["studio"],meta["revision"],lang))
+            pages=[]
+            for style,filename in (("presentation","Client.pdf"),("technique","Technique.pdf")):
+                batch=[plan_sheets.export(f,lang,style,"pdf") for f in floors]
+                z.writestr(filename,_merge(batch))
+                pages.extend(batch)
+            z.writestr("Planches.pdf",_merge(pages))
+        else:
+            z.writestr("Planches.pdf",plan_sheets.dossier(floors,lang))
         from roof_sheet import roof_pdf
         z.writestr("Toiture.pdf",roof_pdf(floors,lang))
         z.writestr("Coordination.pdf",site_review.coordination_pdf(floors,lang))
@@ -119,6 +126,8 @@ def _make(floors,lang):
                "Print at 100% on A3. Separately check openings, voids and storeys in IFC4.\n"
                "Re-export UTF-8 DXFs with original SMK layers, XDATA and filenames. Zip only the returned DXFs. "
                "Only selected 2D layers including dimension endpoints are compared. Layout, structure and returned IFC are outside this check.")
+        notes+=("\nLes copies DXF de Presentation/ sont facultatives. Si fournies, leurs calques sont aussi comparés, séparément." if fr else
+                "\nDXFs in Presentation/ are optional. If supplied, their layers are checked separately.")
         notes+=("\nLes gaines du diagnostic sont des propositions sans percement de dalle validé.\nRepères par niveau dans le manifeste, les données étendues SMK des DXF et le champ Tag de l’IFC. "
                 "P désigne une porte, F une fenêtre. Les accès décrivent des liaisons et ne certifient pas les dégagements." if fr else
                 "\nShaft positions are proposals only. No slab piercing is approved.\nStorey tags are in the manifest, DXF SMK XDATA and IFC Tag fields. "
@@ -126,8 +135,8 @@ def _make(floors,lang):
         notes+=("\nUsages.pdf détaille les baies par étage. Les écrans et les branches en plafond sont des études hors IFC et métrés." if fr else
                 "\nUsages.pdf lists openings by storey. Screen and ceiling duct options are excluded from IFC and quantities.")
         if "studio" in meta:
-            notes+=("\nStudio SMK · Client.pdf pour les vues meublées, Technique.pdf pour les plans cotés et Revue.pdf pour les neuf contrôles." if fr else
-                    "\nSMK Studio · Client.pdf for furnished views, Technique.pdf for dimensions, Revue.pdf for the nine design checks.")
+            notes+=("\nStudio SMK · Cotes.pdf pour le repérage par pièce, Client.pdf pour les vues meublées, Technique.pdf pour les plans cotés et Revue.pdf pour les neuf contrôles." if fr else
+                    "\nSMK Studio · Cotes.pdf for room spans, Client.pdf for furnished views, Technique.pdf for dimensions, Revue.pdf for the nine design checks.")
         if interiors:
             notes+=("\nInterieurs.pdf présente les pièces d’eau en plan et en élévations partielles. Les finitions sont des variantes hors IFC." if fr else
                     "\nInterieurs.pdf shows bathroom plans and partial elevations. Alternative finishes are excluded from IFC.")
@@ -143,7 +152,7 @@ def _check(floors,lang,raw):
     names=_paths(floors)
     fr=lang=="fr"
     try:
-        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf","profils.pdf","revue.pdf","technique.pdf","client.pdf"})
+        files=_read(raw,names,studio=True,include_presentation=True,extra_names={"surfaces.csv","cotes.pdf","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf","profils.pdf","revue.pdf","technique.pdf","client.pdf"})
     except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
         raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
                             "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc
@@ -154,7 +163,12 @@ def _check(floors,lang,raw):
         else:
             expected=signature(studio_cad.dxf(p,lang,"technique"),visible=True)
             issues=compare(expected,files[name],fr,visible=True)
-        rows.append(dict(file=name,label=p["level"]["label"],ok=not issues,issues=issues))
+        copy="Presentation/"+name
+        if copy in files:
+            furnished=signature(studio_cad.dxf(p,lang,"presentation"),visible=True)
+            issues.extend(copy+" · "+item for item in compare(furnished,files[copy],fr,visible=True))
+        rows.append(dict(file=name,label=p["level"]["label"],ok=not issues,issues=issues,
+                         presentation=copy in files))
     return dict(ok=all(r["ok"] for r in rows),levels=rows,revision=digest(floors))
 
 

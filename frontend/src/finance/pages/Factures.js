@@ -57,7 +57,7 @@ export default function Factures() {
     <CrudManager key={invoice || "all"} title="Factures" subtitle="Statut et retards calculés automatiquement — FA-AAAA-001" endpoint="/factures"
       canDelete={() => false} canModify={row => !row.devis_id && !row.phase_id && !row.montant_encaisse}
       checkForm={form => form.date_echeance && form.date_echeance < form.date_emission ? "L’échéance précède la date d’émission." : ""}
-      testid="factures" filterRow={row => scope.matches(row) && (!invoice || row.id === invoice)}
+      identifyCreate testid="factures" filterRow={row => scope.matches(row) && (!invoice || row.id === invoice)}
       disableCreate={scope.unavailable || !!invoice} columns={columns} fields={fields}
       initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, type_facture: "Facture unique", tva_pct: 20 }} />
   </div>;

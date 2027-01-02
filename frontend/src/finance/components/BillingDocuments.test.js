@@ -212,3 +212,29 @@ test("coordonnées facultatives, saisie conservée si l’enregistrement échoue
   await click("studio-issuer-save");
   expect(api.put).toHaveBeenLastCalledWith("/studio-emetteur", { adresse: "", ice: "" });
 });
+
+test.each([
+  ["devis", <Devis />, "date"],
+  ["factures", <Factures />, "date_emission"],
+])("%s manuel conserve son identifiant après une réponse perdue", async (key, ui, date) => {
+  const requestId = "3804d63d-b850-4c06-bc4c-f1176ab1ba85";
+  const randomUUID = jest.fn(() => requestId);
+  Object.defineProperty(window, "crypto", { configurable: true, value: { randomUUID } });
+  fixture["/projects"][0].client_id = "c";
+  fixture["/honoraires/p"] = [];
+  fixture["/clients"] = [{ id: "c", raison_sociale: "Client fictif" }];
+  useSearchParams.mockReturnValue([new URLSearchParams("project=p")]);
+  api.post.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ data: {} });
+  await mount(ui);
+  await click(key+"-add-btn");
+  await setInput(key+"-field-"+date, "2026-03-19");
+  await setInput(key+"-field-montant_ht", "101.13");
+  await click(key+"-submit-btn");
+  await settle();
+  await click(key+"-submit-btn");
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(randomUUID).toHaveBeenCalledTimes(1);
+  expect(api.post.mock.calls.map(([url, payload]) => [url, payload.request_id])).toEqual([
+    ["/"+key, requestId], ["/"+key, requestId],
+  ]);
+});

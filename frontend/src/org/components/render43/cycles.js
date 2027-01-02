@@ -24,7 +24,7 @@ export function specification(model,view,style){
   const storey=model.floors[level],z=level*model.H;
   const camera=new PerspectiveCamera();
   pose(camera,model,view,cfg);
-  const parts=model.parts.filter(p=>p.index===level||p.index===level+1&&p.kind==="slab")
+  const parts=model.parts.filter(p=>p.index===level||(p.index===level+1&&p.kind==="slab"))
     .filter(p=>["wall","slab","partition","door","window","stair","roof"].includes(p.kind))
     .map(p=>[p.kind==="roof"?"slab":p.kind,...[p.x,p.y,p.z-z,p.u,p.v,p.w-z].map(v=>v/1000)]);
   // Keep the actual walls of an adjoining L-shaped washroom in parts.
@@ -38,6 +38,7 @@ export function specification(model,view,style){
   const result={format:"SMK-CYCLES-44",focus,parts,rooms,width:model.W/1000,depth:model.D/1000,
     height:(model.H-200)/1000,elevation:z/1000,eye,ray:xyz(camera.getWorldDirection(new Vector3())),
     fov:camera.fov,shift:camera.projectionMatrix.elements[9],sun:xyz(sunPosition(cfg.time,cfg.azimuth)),style:cfg};
+  if(view.cutNear)Object.assign(result,{cutNear:camera.near,pan:camera.projectionMatrix.elements[8]});
   if(!rooms.some(r=>r.id===focus)||JSON.stringify(result).includes("null"))throw Error("geometry");
   return result;
 }

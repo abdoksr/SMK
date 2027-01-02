@@ -179,9 +179,11 @@ async def preview(db, project, user, upload, secret):
     if not report["ready"]:
         return report
     expires = int(time.time()) + 900
-    claims = dict(aud=AUDIENCE, exp=expires, snapshot=fingerprint, version=report["version"],
+    # Public correlation only. This random identifier cannot confirm a contract.
+    receipt = secrets.token_hex(16)
+    claims = dict(aud=AUDIENCE, exp=expires, receipt=receipt, snapshot=fingerprint, version=report["version"],
                   tags=report["used"], docx=digest(word), pdf=digest(document), source=digest(upload))
-    return dict(report, expires=expires, ticket=jwt.encode(claims, signing_key(secret), algorithm="HS256"),
+    return dict(report, expires=expires, receipt=receipt, ticket=jwt.encode(claims, signing_key(secret), algorithm="HS256"),
                 docx=base64.b64encode(word).decode("ascii"), pdf=base64.b64encode(document).decode("ascii"))
 
 
@@ -213,10 +215,10 @@ async def confirm(db, project, user, raw, secret):
     ):
         raise HTTPException(409, "Fichiers ou version différents de l’aperçu.")
     return await persist(db, project, user, upload, body.version, claims["snapshot"],
-                         claims["tags"], word, document)
+                         claims["tags"], word, document, receipt=claims.get("receipt"))
 
 
-async def persist(db, project, user, upload, version, fingerprint, tags, word, document):
+async def persist(db, project, user, upload, version, fingerprint, tags, word, document, *, receipt=None):
     """Serialize writers across projects sharing a template, including legacy callers.
 
     Lease is held only during database operations. A crashed worker cannot leave a
@@ -241,6 +243,8 @@ async def persist(db, project, user, upload, version, fingerprint, tags, word, d
         values = fields(current)
         record = dict(**query, version=version, values={k: values[k] for k in tags},
                       events=[], created=datetime.now(timezone.utc).isoformat())
+        if receipt:
+            record["receipt"] = receipt
         try:
             await db.contracts.insert_one(dict(record, _id=f"{user['id']}:{project['id']}:{version}",
                                                docx=word, pdf=document), session=session)

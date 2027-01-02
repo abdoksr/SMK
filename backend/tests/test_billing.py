@@ -203,3 +203,44 @@ class Billing(unittest.IsolatedAsyncioTestCase):
                 if ref.startswith("factures"):
                     self.assertIn("100,00 DH", text)
         await self.api("GET", "factures/" + str(ObjectId()) + "/pdf", status=404)
+
+    async def verify_direct_retry(self, path, original):
+        payload = dict(original, request_id=str(uuid4()))
+        await self.api("POST", path, payload, 403, self.viewer)
+        # Simulate the missing acknowledgement and five independent workers.
+        with patch.object(billing, "write", billing._write):
+            results = await asyncio.gather(*(self.api("POST", path, payload) for _ in range(5)))
+        first = results[0]
+        self.assertEqual(len({row["numero"] for row in results}), 1)
+        self.assertEqual(len({row["id"] for row in results}), 1)
+        self.assertEqual(await self.db[path].count_documents({}), 1)
+        self.assertEqual(await self.api("POST", path, payload), first)
+        await self.api("POST", path, dict(payload, montant_ht=500), 409)
+        await self.api("POST", path, dict(payload, request_id="not-a-uuid"), 422)
+        self.assertEqual(await self.db[path].count_documents({}), 1)
+        # Normal correction is still available, but an old request cannot undo it.
+        await self.api("PUT", path + "/" + first["id"], dict(original, objet="Nouvel objet"))
+        await self.api("POST", path, payload, 409)
+        self.assertEqual((await self.api("GET", path))[0]["objet"], "Nouvel objet")
+        self.assertTrue((await self.api("POST", path, dict(original, request_id=str(uuid4()))))["numero"].endswith("002"))
+        self.assertTrue((await self.api("POST", path, original))["numero"].endswith("003"))
+        await self.api("GET", path + "/" + first["id"] + "/pdf")
+
+    async def test_direct_invoice_retry(self):
+        await self.verify_direct_retry("factures", self.invoice)
+
+    async def test_direct_quote_retry(self):
+        await self.verify_direct_retry("devis", self.quote)
+
+    async def test_direct_form_key_is_scoped_to_author_and_document_kind(self):
+        uid = (await self.db.users.insert_one({"role": "admin"})).inserted_id
+        token = await studio_security.issue(self.db, str(uid), "finance", os.environ["JWT_SECRET"])
+        key = str(uuid4())
+        payload = dict(self.invoice, request_id=key)
+        a = await self.api("POST", "factures", payload)
+        b = await self.api("POST", "factures", payload, headers={"Authorization": "Bearer " + token})
+        c = await self.api("POST", "devis", dict(self.quote, request_id=key))
+        self.assertEqual(len({a["id"], b["id"], c["id"]}), 3)
+        self.assertEqual(await self.api("POST", "factures", payload), a)
+        for row in (a, b, c):
+            self.assertNotIn("request_id", row)

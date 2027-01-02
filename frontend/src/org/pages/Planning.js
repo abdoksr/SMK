@@ -24,7 +24,7 @@ export default function Planning() {
     onError: () => toast.error(fr ? "Rappel indisponible" : "Reminder unavailable"),
   });
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { data: tasks = [], isLoading, isError: tasksFailed, refetch: retryTasks } = useQuery({
     queryKey: taskKey,
     gcTime: 0, retry: false,
     queryFn: async ({ signal }) => (await api.get("/tasks", { signal })).data,
@@ -35,11 +35,9 @@ export default function Planning() {
     if (event.kind === "invoice") return window.location.assign(destination(event));
     if (["task", "reminder", "urgent"].includes(event.kind)) {
       const task = tasks.find(t => t.id === event.id);
-      return canEdit && task ? setEdit(task) : navigate("/tasks");
+      return canEdit && !tasksFailed && task ? setEdit(task) : navigate("/tasks");
     }
-    if (event.kind === "delivery") return navigate("/projects/" + event.id);
-    if (event.kind === "contact") return navigate("/contacts");
-    navigate(event.kind === "meeting" ? "/meetings" : "/visits");
+    navigate(destination(event));
   }
 
   const changeDate = useMutation({
@@ -55,7 +53,7 @@ export default function Planning() {
     onSettled: () => qc.invalidateQueries(),
   });
 
-  const dated = tasks.filter((tk) => tk.due_date && !["annulee"].includes(tk.status));
+  const dated = tasksFailed ? [] : tasks.filter((tk) => tk.due_date && !["annulee"].includes(tk.status));
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -64,17 +62,23 @@ export default function Planning() {
       <div className="mb-4 space-y-2 text-sm" style={{ color: "var(--ink)" }}>
         <p>{fr ? "Rappels dans SMK · heure du Maroc" : "In-app reminders · Morocco time"}</p>
         {isError && <p role="alert">{fr ? "Rappels indisponibles" : "Reminders unavailable"}</p>}
+        {tasksFailed && <p role="alert">
+          {fr ? "Détail des tâches indisponible. " : "Task details unavailable. "}
+          <button type="button" className="underline" data-testid="retry-planning-tasks" onClick={() => retryTasks()}>
+            {fr ? "Recharger les tâches" : "Reload tasks"}
+          </button>
+        </p>}
         {alerts.map(e => <div key={e.key} className="flex justify-between gap-2 border-b py-2">
-          <button className="text-left" onClick={() => openEvent(e)}>{e.day} · {e.label}</button>
+          <button className="min-w-0 break-words text-left" onClick={() => openEvent(e)}>{e.day} · {e.label}</button>
           {canEdit && <button className="shrink-0 underline" disabled={read.isPending} onClick={() => read.mutate(e.key)}>{fr ? "Marquer lu" : "Mark read"}</button>}
         </div>)}
       </div>
       {isLoading ? (
         <p style={{ color: "var(--ink-muted)" }}>{t("loading")}</p>
       ) : (
-        <MonthCalendar events={events.filter(e => e.kind !== "task")} onEvent={openEvent} tasks={dated}
-          onTaskClick={canEdit ? setEdit : undefined}
-          onChangeDate={canEdit ? (id, due_date) => changeDate.mutate({ id, due_date }) : undefined} />
+        <MonthCalendar events={tasksFailed ? events : events.filter(e => e.kind !== "task")} onEvent={openEvent} tasks={dated}
+          onTaskClick={canEdit && !tasksFailed ? setEdit : undefined}
+          onChangeDate={canEdit && !tasksFailed ? (id, due_date) => changeDate.mutate({ id, due_date }) : undefined} />
       )}
     </div>
   );

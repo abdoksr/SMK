@@ -108,6 +108,25 @@ class ContractsV24(unittest.TestCase):
         self.assertNotIn("fictional-owner", reply.text)
         self.assertEqual(reply.json()["versions"][1]["events"][0]["state"], "signed")
 
+    @patch.object(contracts, "pdf", return_value=b"%PDF fake test")
+    def test_receipt_distinguishes_previews_and_is_owner_scoped(self, _convert):
+        raw = template("{{client}}")
+        first, second = self.inspect(raw), self.inspect(raw)
+        self.assertEqual(first["version"], second["version"])
+        self.assertEqual(self.c.get(self.path).json()["versions"], [])
+        self.save(accept(first, raw))
+        self.save(accept(second, raw), 409)
+        result = self.c.get(self.path)
+        saved, = result.json()["versions"]
+        self.assertTrue(first.get("receipt"))
+        self.assertNotEqual(first["receipt"], second["receipt"])
+        self.assertEqual(saved["receipt"], first["receipt"])
+        self.assertNotIn(first["ticket"], result.text)
+        self.assertNotIn(first["docx"], result.text)
+        self.assertIn("no-store", result.headers.get("cache-control", ""))
+        self.user["email"] = "other@example.org"
+        self.assertEqual(self.c.get(self.path).status_code, 403)
+
     def test_stale_project_changed_template_and_access(self):
         raw = template("{{client}}")
         body = accept(self.inspect(raw), raw)

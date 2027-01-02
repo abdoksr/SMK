@@ -124,6 +124,9 @@ async def snapshot(db, visit):
     if not report:
         report = dict(revision=0, final=False, participants="", phase="", summary="", next_date="",
                       checks={key: Check().model_dump() for _, key, _, _ in POINTS}, points=POINTS, follow={})
+    # Refresh the view without changing the saved snapshot in memory. Keep
+    # large photo payloads shared, copy only the editable follow-up entries.
+    report = dict(report, follow={k: dict(v) for k, v in report["follow"].items()})
     # Another report may have closed a reserve while this draft was in progress.
     # Retain its observations and evidence without reopening it on later visits.
     active = await previous(db, visit)

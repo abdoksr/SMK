@@ -134,7 +134,7 @@ def package(stack, lang="fr", *, studio=False, views=False):
     return target.getvalue()
 
 
-def _read(raw, names, *, studio=False, extra_names=()):
+def _read(raw, names, *, studio=False, extra_names=(), include_presentation=False):
     """Do not extract paths, process nested archives or open user PDF/IFC content."""
     extras = {"facade-coupe.pdf", "facade-coupe.dxf", "coupe.pdf", "coupe.dxf", "planches.pdf", "maquette.ifc", "manifeste.json", "controle.txt"}
     extras.update(extra_names)
@@ -154,11 +154,14 @@ def _read(raw, names, *, studio=False, extra_names=()):
                 continue
             base = path.rsplit("/", 1)[-1].casefold()
             if studio and path.casefold()=="presentation/"+base and base in allowed:
-                # Optional copies have a separate view, never a substitute for the technical level.
+                # Optional copies never stand in for the technical level.
+                if not include_presentation:
+                    continue
+                key = "Presentation/"+allowed[base]
+            elif base in extras:
                 continue
-            if base in extras:
-                continue
-            key = allowed.get(base)
+            else:
+                key = allowed.get(base)
             if (not key or key in returned or item.file_size > _MAX_FILE or
                     item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
                 raise ValueError("Unexpected member")

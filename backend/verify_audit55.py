@@ -256,6 +256,17 @@ def run_case(item):
                         require(len(doc)==len(plans),"split sheets")
                         for single,plan in zip(doc,plans):
                             read_pdf(single,plan,lang,style)
+                with fitz.open(stream=z.read("Cotes.pdf"),filetype="pdf") as doc:
+                    require(len(doc)==len(plans),"dimension register pages")
+                    row.update(register_pages=len(doc), checked_dimensions=0)
+                    for page,entry in zip(doc,meta["studio"]["floors"],strict=True):
+                        measures=entry["measurements"]
+                        require(not measures["faults"] and measures["count"]==measures["expected"],"measurements")
+                        require(all(page.rect.contains(fitz.Rect(w[:4])) for w in page.get_text("words")), "register margins")
+                        require(entry["label"] in page.get_text() and all(
+                            str(r["x_mm"]) in page.get_text() and str(r["y_mm"]) in page.get_text()
+                            for r in measures["rooms"]), "missing register values")
+                        row["checked_dimensions"]+=measures["count"]
                 with fitz.open(stream=z.read("Revue.pdf"),filetype="pdf") as doc:
                     require(len(doc)==1 and len(meta["studio"]["checks"])==9,"studio checks")
                     require(all(doc[0].rect.contains(fitz.Rect(word[:4])) for word in doc[0].get_text("words")), "review margins")
@@ -329,6 +340,9 @@ def main():
     for group in ("regression","reserved"):
         rows = [r for r in results if r["group"]==group]
         summary[group] = dict(total=len(rows),passed=sum(r["ok"] for r in rows))
+        if args.studio:
+            for field in ("register_pages","checked_dimensions"):
+                summary[group][field]=sum(r[field] for r in rows if r["ok"])
         for key in ("profile_pages","facade_panels","interior_pages","elevations","measured_gaps","branches","screens","tagged","opening_rows","usages","levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
             summary[group][key] = sum(r[key] for r in rows if r["ok"])
     ok = all(r["ok"] for r in results) and all(refusals.values())

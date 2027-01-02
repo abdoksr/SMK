@@ -23,20 +23,27 @@ export function useGeneratedDocuments(projectId, direction) {
   return { site: visits, contracts: direction ? contracts : undefined };
 }
 
-function FileLink({ path, filename, children }) {
+function FileLink({ path, filename, revision, children }) {
   const [busy, setBusy] = useState(false);
   const { lang } = useLang();
   async function download() {
     setBusy(true);
     try {
-      const result = await api.get(path, { responseType: "blob" });
+      const options = { responseType: "blob" };
+      if (revision != null) options.params = { revision };
+      const result = await api.get(path, options);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(result.data);
       a.download = filename;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    } catch {
-      toast.error(lang === "fr" ? "Téléchargement impossible. Réessayez." : "Download failed. Please retry.");
+    } catch (error) {
+      if (revision != null && error.response?.status === 409) {
+        toast.error(lang === "fr" ? "Visite modifiée. Rouvrez la visite et enregistrez le brouillon actualisé." :
+          "Visit changed. Reopen the visit and save the updated draft.");
+      } else {
+        toast.error(lang === "fr" ? "Téléchargement impossible. Réessayez." : "Download failed. Please retry.");
+      }
     } finally {
       setBusy(false);
     }
@@ -83,7 +90,7 @@ export function GeneratedDocuments({ projectId, folder, query }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <GhostBtn testId={`read-visit-${visit.id}`} onClick={() => setOpened(visit.id)}>{fr ? "Consulter" : "View"}</GhostBtn>
-          <FileLink path={`/meetings/${visit.id}/site/pdf`}
+          <FileLink path={`/meetings/${visit.id}/site/pdf`} revision={visit.site.revision}
             filename={`SMK-PV-${visit.id.slice(0, 8)}-v${visit.site.revision}.pdf`}>PDF · FR</FileLink>
         </div>
       </div>)}

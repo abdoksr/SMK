@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>SMK · Carnet de contrôle P105</title>
+  <link rel="stylesheet" href="carnet.css">
+  <script defer src="carnet.js"></script>
+</head>
+<body>
+  <header><span><b>SMK</b> Studio Madaji Khaoula</span><small>Étude fictive · P105</small></header>
+  <main>
+    <div class="head"><h1>Maison R+2</h1><p>10,60 × 8,80 m &nbsp; / &nbsp; Entrée nord</p></div>
+    <nav aria-label="Choisir la vue">
+      <button aria-pressed="true">Pivot</button><button>RDC</button><button>R+1</button><button>R+2</button><button>Vue 3D</button>
+    </nav>
+    <article>
+      <section>
+        <div id="frame"><img id="photo" alt="Gonds à droite, vue sur la vasque" src="droite.webp"></div>
+        <div id="switch" role="group" aria-label="Variante à afficher">
+          <button id="a" aria-pressed="true">Gonds à droite</button><button id="b" aria-pressed="false">Gonds à gauche</button>
+        </div>
+        <div class="hint"><span id="caption">Variante retenue pour le dossier</span><a id="open" href="droite.webp" target="_blank" rel="noopener">Agrandir</a></div>
+      </section>
+      <aside>
+        <div aria-live="polite">
+          <small id="number">R+1 / PORTE N1-P06</small>
+          <h2 id="title">La vasque reste visible</h2>
+          <p id="note">Le pivot à droite dégage la vue depuis le couloir.</p>
+          <dl id="values"></dl>
+        </div>
+        <h3>Planches A3 · PDF</h3>
+        <div class="files">
+          <a href="Cotes.pdf">Cotes et surfaces</a><a href="Revue.pdf">Revue du projet</a>
+          <a href="Client.pdf">Plans meublés</a><a href="Technique.pdf">Plans cotés</a>
+          <a href="Interieurs.pdf">Salles d’eau</a>
+        </div>
+      </aside>
+    </article>
+    <footer>Étude comparative sur un programme fictif. La géométrie des plans et les choix techniques restent à valider avant exécution.</footer>
+  </main>
+</body>
+</html>

@@ -63,7 +63,7 @@ export default function Devis() {
       <CrudManager title="Devis" subtitle="Numérotation automatique DEV-AAAA-001" endpoint="/devis"
         canModify={row => !row.facture_id} canDelete={row => !row.facture_id}
         checkForm={form => form.date_reponse && form.date_reponse < form.date ? "La réponse précède le devis." : ""}
-        testid="devis" filterRow={scope.matches} disableCreate={scope.unavailable} columns={columns} fields={fields}
+        identifyCreate testid="devis" filterRow={scope.matches} disableCreate={scope.unavailable} columns={columns} fields={fields}
         initialValues={{ project_id: scope.current?.id, client_id: scope.current?.client_id, statut: "En attente", tva_pct: 20 }} />
     </div>
   );

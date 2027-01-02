@@ -113,7 +113,7 @@ def _fit(fs, rules, lang):
     return plans
 
 
-def generate(text, lang="fr", *, moves=()):
+def generate(text, lang="fr", *, moves=(), hinges=None):
     result = e.generate(text, lang, optimize=True)
     if not result["feasible"]:
         return result
@@ -133,9 +133,16 @@ def generate(text, lang="fr", *, moves=()):
         fs = _fit(initial, rules, lang)
         if site_review.services(fs)["unresolved"] > reserve:
             fs = deepcopy(initial)
-    if moves:
+    if moves or hinges:
         try:
-            fs = e._direct(fs, moves, rules, lang)
+            if moves:
+                fs = e._direct(fs, moves, rules, lang)
+            if hinges:
+                import fittings90
+                fs = deepcopy(fs)
+                fittings90.choose_hinges(fs, hinges, lang)
+                _check(fs, rules, lang, [i for i in range(len(fs)) if any(
+                    tag.startswith(f"N{i}-") for tag in hinges)])
             audit_openings.require(fs)
         except e._EXCEPTIONS as exc:
             if not isinstance(exc, Invalid):
@@ -167,6 +174,10 @@ def generate(text, lang="fr", *, moves=()):
     if w < TARGET:
         checks.append(tr("Le couloir reste sous 1,20 m. Revoir les surfaces ou l’enveloppe avant de valider.",
                          "Hall below 1.20 m. Revisit room areas or footprint before approval."))
+    if hinges:
+        for tag, hand in sorted(hinges.items()):
+            checks.append(tr(f"{tag} · gonds à {'gauche' if hand=='left' else 'droite'} côté poussant. Vérifier le confort.",
+                             f"{tag} · {hand} hinge from push side. Check ease of use."))
     if moves:
         checks.append(tr(f"{len(moves)} déplacement(s) appliqué(s) après les préférences.",
                          f"{len(moves)} manual shift(s) applied after preferences."))
@@ -187,13 +198,14 @@ def assess(fs, lang="fr"):
     tr=lambda f,b: f if lang=="fr" else b
     m=e.metrics(fs)
     links=audit_openings.review(fs)
+    from studio96 import inspect
     rows=[]
     for p in fs:
         windows={o["a"] for o in p["openings"] if o["kind"]=="window"}
         kitchens=[c for c in p["cells"] if c["role"]=="kitchen"]
         missing=[c["number"] for c in p["cells"] if c["role"] in
                  ("living","bedroom","office") and c["number"] not in windows]
-        rows.append(dict(label=p["level"]["label"],hall_mm=p["level"]["landing_depth_mm"],
+        rows.append(dict(measurements=inspect(p),label=p["level"]["label"],hall_mm=p["level"]["landing_depth_mm"],
                          wet=wet88.assess(p),no_window=missing,
                          kitchen=[dict(name=c["name"],open=any(o["kind"]=="open" and
                                   c["number"] in (o["a"],o["b"]) for o in p["openings"])) for c in kitchens],
@@ -208,13 +220,7 @@ def assess(fs, lang="fr"):
     depth=sum(not v["preferred"] for v in storage)
     jamb=sum(d["width_mm"]!=900 for d in bedrooms)
     dims=sum(len(p["dimensions"]) for p in fs)
-    # Check the two envelope dimensions and each opening independently.
-    errors=0
-    for p in fs:
-        spans=[round(p["width"]*1000), round(p["depth"]*1000)]
-        spans.extend(o["clear"] for o in p["openings"] if o["kind"]!="open")
-        errors+=sum(i>=len(p["dimensions"]) or p["dimensions"][i][2]-p["dimensions"][i][1]!=length
-                    for i,length in enumerate(spans))
+    errors=sum(len(row["measurements"]["faults"]) for row in rows)
     conflicts=m["swing_conflicts"]
     unresolved=site_review.services(fs)["unresolved"]
     w=m["landing_mm"]
@@ -224,8 +230,8 @@ def assess(fs, lang="fr"):
         checks.append(dict(code=code,title=tr(fr,en),detail=value,
                            status="attention" if issue else "review" if review else "checked"))
     record("swing","Portes","Doors",
-           tr(f"{len(doors)} portes · {conflicts} conflit(s) · {jamb} baie(s) de chambre hors cible",
-              f"{len(doors)} doors · {conflicts} clashes · {jamb} bedroom openings off target"),
+           tr(f"{len(doors)} portes · {conflicts} conflit(s) · {warnings} pivot(s) à revoir · {jamb} baie(s) hors cible",
+              f"{len(doors)} doors · {conflicts} clashes · {warnings} hinges to review · {jamb} bedroom openings off target"),
            conflicts or jamb or warnings or len(doors)!=sum(links["doors"]))
     record("bath","Sanitaires","Fixtures",
            tr(f"{len(wet)-water}/{len(wet)} pièces dans les cibles · {unresolved} extraction(s) à résoudre",
@@ -248,6 +254,6 @@ def assess(fs, lang="fr"):
     record("style","Dessin","Presentation",tr("Relire les plans cotés et meublés à l’échelle",
            "Check dimensions and furnished sheets at scale"),review=True)
     record("dims","Cotations","Dimensions",
-           tr(f"{dims} cotes · {errors} écart(s) sur l’enveloppe et les ouvertures",
-              f"{dims} dimensions · {errors} envelope and opening mismatches"),errors)
+           tr(f"{dims} cotes · {errors} écart(s) · enveloppe, baies, pièces et escalier",
+              f"{dims} dimensions · {errors} discrepancies · shell, openings, rooms and stair"),errors)
     return dict(version=95,floors=rows,checks=checks,attention=sum(v["status"]=="attention" for v in checks))

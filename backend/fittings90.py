@@ -213,3 +213,35 @@ def assess(plan):
                           **current[2],alternatives=sum(t[0][0]==0 for t in (current,flip)),
                           preferred=not current[0][0] and current[0] <= flip[0]))
     return dict(doors=doors,beds=beds,wardrobes=wardrobes)
+
+
+def choose_hinges(floors, requested, lang):
+    """Apply explicit push-side hinges on a working copy after all wall moves.
+
+    A blocked swing, missing tag or stale choice invalidates the entire variant.
+    No coordinates or arcs come from the client.
+    """
+    from levels_brief import Invalid
+    pending = dict(requested)
+    for p in floors:
+        cells = {c["number"]:c for c in p["cells"]}
+        for op,tag,current,flip in _doors(p,cells,_walls(p)):
+            if tag not in pending:
+                continue
+            hand=pending.pop(tag)
+            if hand not in ("left","right"):
+                raise ValueError("Invalid hinge")
+            selected=current if current[2]["hinge"]==hand else flip
+            if selected[0][0] or selected[2]["hinge"]!=hand:
+                raise Invalid("STUDIO_PIVOT",tag,
+                    "Le débattement demandé heurte un obstacle ou sort de la pièce.",
+                    "The requested swing hits an obstacle or leaves the room.",
+                    "Conserver le pivot proposé ou repositionner la baie.",
+                    "Keep the proposed hinge or move the opening.")
+            if selected is flip:
+                _switch(p["geometry"],op["swing"],flip[1])
+                op["swing"]=flip[1]
+    if pending:
+        raise Invalid("STUDIO_PIVOT","Plan",
+            "Le repère de porte ne correspond plus au plan.","Door tag no longer matches.",
+            "Reprendre le carnet des portes.","Check the door schedule.")

@@ -24,16 +24,23 @@ export function viewpoints(model){
 }
 
 export function pose(camera,m,view,o,delta=0){
+  camera.near=view.cutNear||.045;
   if(view.study)return modelPose(camera,m,view,o,delta);
   camera.aspect=1.6;
-  let shift=0;
+  let shift=0,pan=0;
   if(view.eye){
     camera.position.fromArray(view.eye);
     shift=view.shift||0;
     const dir=new T.Vector3().fromArray(view.target).sub(camera.position);
     const a=rad*(o.turn+delta), tilt=Math.atan2(dir.y,Math.hypot(dir.x,dir.z))+rad*o.tilt;
-    dir.applyAxisAngle(new T.Vector3(0,1,0),a);
-    dir.y=Math.hypot(dir.x,dir.z)*Math.tan(clamp(tilt,-1.23,1.23));
+    if(view.cutNear){
+      // A section pans on the sensor, never through an adjacent wall.
+      pan=clamp(-a,-.63,.63);
+      shift+=clamp(tilt,-.49,.49);
+    }else{
+      dir.applyAxisAngle(new T.Vector3(0,1,0),a);
+      dir.y=Math.hypot(dir.x,dir.z)*Math.tan(clamp(tilt,-1.23,1.23));
+    }
     camera.lookAt(dir.add(camera.position));
     camera.fov=clamp((view.fov+5)/o.zoom,25,90);
   }else{
@@ -54,6 +61,7 @@ export function pose(camera,m,view,o,delta=0){
   }
   camera.updateProjectionMatrix();
   // Shift the sensor instead of pitching a street camera. Vertical edges stay parallel.
+  camera.projectionMatrix.elements[8]=pan;
   camera.projectionMatrix.elements[9]=shift;
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
@@ -125,7 +133,8 @@ export function createStudio(canvas,model){
     visible=scene;
     const o={...state,room:view.eye?(view.room||view.id):null,interior:!!view.eye,night:state.time==="night"||state.time==="dusk"};
     set("garden",[o.garden,o.pool,o.night,o.detail,o.interior],g=>buildGarden(g,model,o));
-    set("house",[o.facade,o.wood,o.trim,o.detail,o.night,o.interior],g=>buildShell(g,model,o));
+    set("house",[o.facade,o.wood,o.trim,o.detail,o.night,o.interior,view.cutDoor],
+      g=>buildShell(g,model,{...o,cutDoor:view.cutDoor}));
     set("inside",[o.room,o.bath,o.floor,o.furnished,o.textile,o.wood,o.time,o.detail],g=>buildInterior(g,model,o));
     set("light",[o.time,o.azimuth,o.interior,o.garden],g=>{
       scene.environment?.dispose();
