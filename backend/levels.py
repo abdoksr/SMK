@@ -127,7 +127,7 @@ def _capacity(size, height, floors, lang):
                            "Enlarge the envelope or reduce this floor’s programme.").issue(lang)
 
 
-def _solve(env, size, height, floors, rules, lang, compact=False):
+def _solve(env, size, height, floors, rules, lang, compact=False, prefer_hall=False):
     capacity = _capacity(size, height, floors, lang)
     if capacity:
         return [], [capacity], 0
@@ -136,7 +136,7 @@ def _solve(env, size, height, floors, rules, lang, compact=False):
                  (("entry", "south"), ("living", "north")) for r in rules)
     details = []
     attempts = 0
-    for spec in candidates(floors, size, height, compact=compact):
+    for spec in candidates(floors, size, height, compact=compact, prefer_hall=prefer_hall):
         plans = []
         for index, choices in enumerate(spec[-1]):
             for choice in choices:
@@ -180,12 +180,12 @@ def _solve(env, size, height, floors, rules, lang, compact=False):
     return [], details, attempts
 
 
-def generate(text, lang="fr", *, compact=False):
+def generate(text, lang="fr", *, compact=False, prefer_hall=False):
     """No side effects. Return no partial drawing, even if just the top floor fails."""
     result = dict(feasible=False, issues=[], floors=[], checks=[], attempts=0)
     try:
         env, size, height, floors, rules = read(text, lang)
-        plans, issues, attempts = _solve(env, size, height, floors, rules, lang, compact)
+        plans, issues, attempts = _solve(env, size, height, floors, rules, lang, compact, prefer_hall)
     except Invalid as error:
         result["issues"] = [error.issue(lang)]
         return result

@@ -1,4 +1,4 @@
-"""SMK / P85. Interior study, local Blender 4.3 Cycles, metres, Z up.
+"""SMK / P95. Interior study, local Blender 4.3 Cycles, metres, Z up.
 Run in a fresh background process. Input is numeric scene data from SMK.
 """
 import bpy
@@ -84,6 +84,7 @@ sky.inputs[1].default_value = intensity
 cam = bpy.data.cameras.new('SMK • 16/10')
 cam.sensor_fit = 'HORIZONTAL'
 cam.lens = cam.sensor_width/(3.2*tan(radians(S['fov'])/2))
+cam.shift_y = S.get('shift',0)/3.2
 cam.clip_start = .045
 eye = scene.camera = bpy.data.objects.new('SMK • cadrage',cam)
 scene.collection.objects.link(eye)
@@ -523,7 +524,7 @@ def place(walls,item):
     l,b,r,t=walls
     kind,x,y,u,v=item
     w,d=u-x,v-y
-    horizontal=(w<d if kind=='bed' else w>=d)
+    horizontal=(w<d if kind in ('bed','toilet') else w>=d)
     if horizontal:
         yaw,edge=(pi,b) if y-b<=t-v else (0,t)
     else:
@@ -1240,7 +1241,7 @@ def reflected_joinery(item,room):
     radius=min(.312,w*.477)
     zmin=1.181
     zmax=min(H-.3,2.343)
-    if radius<.229 or zmax-zmin<.977 or d<.24:return
+    if radius<.184 or zmax-zmin<.977 or d<.24:return
     # Require uninterrupted physical support. Door and window limits apply
     # even when a wall runs continuously beneath the sill of a window.
     support=False
@@ -1349,8 +1350,25 @@ def wet_room():
         x,y,w,d,yaw,_=place(R['bounds'],item)
         if kind=='toilet':
             at(x,y,0,yaw)
-            box(ceilmat,0,0,.27,w*.78,d*.94,.338,.138)
-            box(ceilmat,0,0,.447,w*.79,d*.91,.035,.017)
+            # Width is across the bowl. Position the cistern against the
+            # same short end of the rectangle as on the bathroom sheet.
+            porcelain=mat('Porcelaine',(.824,.81,.76),.185)
+            tank=min(.162,d*.255)
+            box(porcelain,0,(d-tank)/2,.553,w,tank,.566,.033).name='WC • Réservoir'
+            box(porcelain,0,(d-tank)/2,.839,w,tank,.027,.012)
+            lathe(accent,0,(d-tank)/2,[(.853,0),(.853,.031),(.86,.031),(.86,0)])
+            def oval(profile):
+                obj=lathe(porcelain,0,0,profile,64)
+                for vertex in obj.data.vertices:
+                    vertex.co.x*=w*.44
+                    vertex.co.y=vertex.co.y*(d-tank)*.492-tank/2
+                return obj
+            oval([(.01,.0),(.01,.64),(.031,.65),(.133,.65),(.199,.71),
+                  (.274,.926),(.311,.98),(.352,1.),(.399,1.),(.408,.98),
+                  (.41,.75),(.402,.73),(.32,.68),(.232,.25),(.229,0)]).name='WC • Cuvette'
+            oval([(.416,.0),(.416,.89),(.422,.992),(.432,.999),
+                  (.449,.993),(.455,.95),(.458,0.)])
+            box(porcelain,0,(d-2*tank)/2-.028,.271,w*.64,.112,.23,.041)
             if green:reflected_joinery(item,R)
             continue
         if kind not in ('basin','shower'):
@@ -1391,6 +1409,26 @@ def wet_room():
                   .139,(1,.835,.631),(.133,.65,-1),.64)
             box(slab,0,-d/2,.029,w-.01,d-.009,.044,.004)
             box(dark,0,-.076,.051,w*.57,.04,.004)
+            if along and w>=1.79999 and item[1]-l<.001 and r-item[3]<.001:
+                # Model two side screens only when both returns exist.
+                # Match the 900 mm central opening of the A3 plan.
+                pane=(w-.9)/2
+                seal=mat('Chant de verre',(.067,.234,.183),.089,.241,veil=.61)
+                for side in (-1,1):
+                    edge=side*(.45+pane/2)
+                    box(glass,edge,-d+.012,1.0565,pane,.01,2.007,.001).name='Douche • Paroi'
+                    box(accent,side*(w/2-.013),-d+.012,1.0565,.026,.027,2.007,.002)
+                    box(accent,edge,-d+.012,.056,pane,.022,.014,.002)
+                    box(seal,side*.453,-d+.012,1.0565,.006,.014,2.007,.001)
+                    box(seal,edge,-d+.012,2.06,pane,.012,.005,.001)
+                    box(accent,edge,-d+.012,2.069,pane,.018,.012,.002)
+                    box(accent,side*.457,-d+.012,1.065,.014,.017,2.016,.002)
+                # Recessed wash and vertical highlights on the shower fittings.
+                light('Douche','AREA',(0,-.52,H-.105),17.8,w*.64,(1,.929,.813),(0,.44,-1),.072)
+                light('Reflet oblique','AREA',(.13,-.824,1.485),
+                      4.12,.071,(1,.891,.784),(-.19,1,-.075),1.26)
+                light('Éclat','AREA',(-.49,-.692,1.467),
+                      5.28,.173,(1,.919,.864),(.38,.71,-.309),.926)
             # Real fittings and reveals at the room scale. Socket and short
             # temperature lever use the same plumbing centre as the plan.
             if not green:
@@ -1480,6 +1518,11 @@ def wet_room():
             for side in (1,-1):
                 X,Y,_=frame @ Vector((side*w/2,-d/2,0))
                 if min(abs(l-X),abs(r-X),abs(t-Y),abs(b-Y))>=.031:
+                    continue
+                # The vanity already owns its tiled wall. Do not duplicate
+                # glazing there when the shower spans the whole rear wall.
+                if any(o[0]=='basin' and (min(abs(o[1]-X),abs(o[3]-X)) if along
+                          else min(abs(o[2]-Y),abs(o[4]-Y)))<.03 for o in R['items']):
                     continue
                 available=t-b if along else r-l
                 reach=min(3.8,available) if green else min(max(d,1.35),available)

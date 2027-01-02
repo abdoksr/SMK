@@ -220,10 +220,15 @@ def read_profiles(pdf, plans, records, row):
 def run_case(item):
     import fitz
     start = perf_counter()
-    group, name, lang, text = item
+    group, name, lang, text, *flags = item
+    studio=bool(flags and flags[0])
     row = dict(group=group, case=name, lang=lang, ok=False)
     try:
-        result = level_edits.generate(text,lang,optimize=True)
+        if studio:
+            import studio86
+            result = studio86.generate(text,lang)
+        else:
+            result = level_edits.generate(text,lang,optimize=True)
         require(result["feasible"], "no proposal")
         plans = json.loads(json.dumps(result["floors"], allow_nan=False))
         measures = geometry(plans, text)
@@ -243,6 +248,17 @@ def run_case(item):
         with ZipFile(BytesIO(raw)) as z:
             require(z.testzip() is None, "corrupt ZIP")
             meta = json.loads(z.read("Manifeste.json"))
+            if studio:
+                require(meta["studio"]==result["studio"], "studio report")
+                require(level_exchange.exchange(plans,lang,raw)["ok"], "studio roundtrip")
+                for filename,style in (("Client.pdf","presentation"),("Technique.pdf","technique")):
+                    with fitz.open(stream=z.read(filename),filetype="pdf") as doc:
+                        require(len(doc)==len(plans),"split sheets")
+                        for single,plan in zip(doc,plans):
+                            read_pdf(single,plan,lang,style)
+                with fitz.open(stream=z.read("Revue.pdf"),filetype="pdf") as doc:
+                    require(len(doc)==1 and len(meta["studio"]["checks"])==9,"studio checks")
+                    require(all(doc[0].rect.contains(fitz.Rect(word[:4])) for word in doc[0].get_text("words")), "review margins")
             access = meta["access"]
             require(access["ok"] and access["reachable"] == sum(len(p["cells"])-1 for p in plans), "access")
             read_ifc(z.read("Maquette.ifc"), plans, access["openings"])
@@ -291,15 +307,22 @@ def run_case(item):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, choices=range(1,5), default=1)
+    parser.add_argument("--studio", action="store_true")
     args = parser.parse_args()
     start = perf_counter()
     probes = list(cases())
     require(len(probes) == len(set(t for _,_,_,t in probes)) == 26, "duplicate brief")
+    if args.studio:
+        probes=[(*q,True) for q in probes]
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(run_case, probes))
     refusals = {}
     for name, text in controls():
-        result = level_edits.generate(text, optimize=True)
+        if args.studio:
+            import studio86
+            result=studio86.generate(text)
+        else:
+            result = level_edits.generate(text, optimize=True)
         refusals[name] = bool(not result["feasible"] and not result["floors"] and
                               any(i["severity"]=="critical" for i in result["issues"]))
     summary = {}
@@ -309,7 +332,7 @@ def main():
         for key in ("profile_pages","facade_panels","interior_pages","elevations","measured_gaps","branches","screens","tagged","opening_rows","usages","levels","doors","windows","reachable","dxf","plan_pages","roof_pages","coordination_pages","ifc","rejected_plot","unresolved","wet_rooms","swing_conflicts","shafts"):
             summary[group][key] = sum(r[key] for r in rows if r["ok"])
     ok = all(r["ok"] for r in results) and all(refusals.values())
-    print(json.dumps(dict(ok=ok, synthetic=True, seconds=round(perf_counter()-start,1),
+    print(json.dumps(dict(ok=ok, synthetic=True, studio=args.studio, seconds=round(perf_counter()-start,1),
                           summary=summary, refusals=refusals, results=results),ensure_ascii=False,indent=2))
     raise SystemExit(0 if ok else 1)
 

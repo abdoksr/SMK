@@ -3,6 +3,7 @@ import { Download } from "lucide-react";
 import api from "@/org/lib/api";
 import { Issues } from "./ArchitectureStudy";
 import BuildingView from "./BuildingView";
+import StudioChecks, {ProfileToggle} from "./StudioChecks";
 import {LayoutOptions, LevelEditor} from "./LevelEditor";
 import LevelExchange from "./LevelExchange";
 import {CoordinationReview, SiteReview, siteFields, sitePayload} from "./SiteReview";
@@ -113,6 +114,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const [stored,note]=useState(false);
   const [compact,preferCompact]=useState(false);
   const [choices,compare]=useState(null);
+  const [studio,preferStudio]=useState(false);
   const [balanced,balance]=useState(false);
   const [moves,revise]=useState([]);
   const [report,review] = useState(null);
@@ -132,7 +134,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     if (!snapshot) return;
     permitDirty.current=false;
     const {key,study,plan}=snapshot;
-    compare(null); balance(!!study.optimize); revise(study.moves||[]); preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
+    compare(null); preferStudio(!!study.studio); balance(!!study.optimize); revise(study.moves||[]); preferCompact(!!study.compact); restored(key); note(false); review(null); accept(false); warn(""); select(0);
     change(study.section||{});changeSite(siteFields(study.site)); display(plan);
   },[snapshot]);
   const floor = result?.floors?.[index];
@@ -142,9 +144,9 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
   const ready = approvedReport(report) && [2,3].includes(report.floors?.length) && report.floors.every(validFloor);
   const programme = {text:text.trim(),lang};
   const criteria=useMemo(()=>sitePayload(site),[site]);
-  const payload = {...programme,...criteria,...(compact?{compact:true}:{}),...(balanced?{optimize:true}:{}),
+  const payload = {...programme,...criteria,...(studio?{studio:true}:{}),...(compact?{compact:true}:{}),...(balanced?{optimize:true}:{}),
     ...(moves.length?{moves}:{})};
-  const mode=compact?"compact":balanced?"balanced":"standard";
+  const mode=studio?"studio":compact?"compact":balanced?"balanced":"standard";
   const confirmed = {...payload, confirmed:true, token:report?.token};
   const stairs = floor?.level?.stairs;
   function clear() {
@@ -177,7 +179,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
     if ((moves.length||(floor&&!key&&!stored))&&!window.confirm(tr(
       "Changer de variante efface le tracé en cours et ses déplacements non enregistrés. Continuer ?",
       "Changing the option clears the current drawing and any unsaved shifts. Continue?")))return;
-    clear(); revise([]); balance(modeName==="balanced"); preferCompact(modeName==="compact");
+    clear(); revise([]); preferStudio(modeName==="studio");balance(modeName==="balanced"); preferCompact(modeName==="compact");
   }
   function apply(next,checked){
     if(busy||!approvedReport(checked))return;
@@ -234,6 +236,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         {tr("Exemple R+","Example R+")}{n}
       </GhostBtn>)}
     </div>
+    <ProfileToggle fr={fr} active={studio} onChange={choose} busy={busy}/>
     <label className="flex min-w-0 items-start gap-2 text-sm">
       <input className="mt-1" type="checkbox" data-testid="levels-compact" disabled={busy}
         checked={compact} onChange={e=>choose(e.target.checked?"compact":"standard")}/>
@@ -306,6 +309,7 @@ export default function LevelStudy({path,lang,run,busy,onDisplay,text,write,snap
         </GhostBtn>)}
       </div>
       {result.metrics&&<div className="space-y-2" key={"atelier-"+(key||result.token)} data-testid="levels-atelier">
+        {result.studio&&<StudioChecks report={result.studio} index={index} fr={fr}/>}
         <CoordinationReview key={"check-"+index} {...{fr,index,result}} canExport={approved&&!busy}/>
         <LevelEditor key={index} {...{index,result,moves,payload,path,fr,run,busy,apply}}/>
         {result.scene&&<LevelViews site={criteria?.site} floors={result.floors} scene={result.scene} fr={fr} canExport={approved&&!busy}/>}

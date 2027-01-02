@@ -145,3 +145,57 @@ export function wetFinish(g,a,room,model,detail,illuminate) {
   }
   return true;
 }
+
+// Door-centre eye just inside the authored room. A generic vanity shot
+// cannot tell a reviewer what is visible from the corridor.
+export function thresholdView(room,floor,free){
+  for(const door of floor.openings||[]){
+    if(door.kind!=="door"||![door.a,door.b].includes(room.cell.number)||door.box?.length!==4)continue;
+    const [l,b,r,t]=door.box.map(mm=>mm/1000);
+    const x=(l+r)/2,z=-(b+t)/2;
+    const across=r-l>t-b;
+    if(across?Math.min(Math.abs(room.b+b),Math.abs(room.f+t))>.005&&
+        Math.min(Math.abs(room.b+t),Math.abs(room.f+b))>.005:
+        Math.min(Math.abs(room.l-r),Math.abs(room.r-l))>.005)continue;
+    const eyeX=across?x:(x<room.x?room.l+.06:room.r-.06);
+    const eyeZ=across?(z<room.z?room.f+.06:room.b-.06):z;
+    if(!free(eyeX,eyeZ))continue;
+    const level=room.index?"R+"+room.index:"RDC";
+    // Keep the eye on the opening centreline. Look slightly towards the
+    // middle of the far wall, retaining both sides of the room in view.
+    return {id:room.id+"-threshold",room:room.id,fr:"Salle d’eau · seuil "+level,
+      en:"Bath · doorway "+(room.index?"L"+room.index:"Ground"),
+      eye:[eyeX,room.alt+1.29,eyeZ],
+      target:[across?(eyeX+room.x)/2:room.x,room.alt+1.29,across?room.z:(eyeZ+room.z)/2],
+      fov:71,shift:-.12,rank:7};
+  }
+}
+
+// Full-width walk-in only. Match the two fixed panes and 900 mm central
+// opening in the bathroom drawing. The cut model keeps the glass below its cap.
+export function showerScreens(g,a,room,cut){
+  if(room.corner||a.w<1.79999||a.l-room.l>.001||room.r-a.r>.001||
+      Math.min(a.f-room.f,room.b-a.b)>.001)return;
+  const w=(a.w-.9)/2,h=cut?1.235:2.06,front=a.d/2-.012;
+  for(const side of [-1,1]){
+    const x=side*(.45+w/2);
+    g.box("screen",x,(h+.053)/2,front,w,h-.053,.01);
+    g.box("metal",side*(a.w/2-.013),(h+.053)/2,front,.026,h-.053,.027);
+    g.box("metal",x,.056,front,w,.014,.022);
+    g.box("metal",side*.457,(h+.053)/2,front,.014,h-.053,.017);
+    g.box("metal",x,h,front,w,.012,.018);
+  }
+}
+
+// The cistern is on the narrow, wall-facing end. Maintain the exact
+// footprint even when the WC switches from the east to the west wall.
+export function porcelain(g,a){
+  const {W:w,D:d}=a;
+  const tank=Math.min(.162,d*.255),lip=(d-tank)*.492;
+  g.soft("milk",0,.553,-d/2+tank/2,w,.566,tank,.033);
+  g.soft("ivory",0,.839,-d/2+tank/2,w,.027,tank,.012);
+  g.cone("metal",0,.856,-d/2+tank/2,.031,.031,.01);
+  g.soft("milk",0,.184,-d*.058,w*.55,.36,d*.62,.082);
+  g.soft("milk",0,.313,tank/2,w*.88,.212,lip*2,.104);
+  g.soft("ivory",0,.435,tank/2,w*.87,.034,lip*1.98,.016);
+}

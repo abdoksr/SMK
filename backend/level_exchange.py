@@ -71,6 +71,14 @@ def _make(floors,lang):
         z.writestr("Maquette.ifc",model)
         z.writestr("Surfaces.csv",_csv(floors,fr))
         z.writestr("Planches.pdf",plan_sheets.dossier(floors,lang))
+        if all(p["level"].get("studio")==95 for p in floors):
+            from studio86 import assess
+            from studio92 import review_pdf
+            from building_exchange import _merge
+            meta["studio"]=assess(floors,lang)
+            z.writestr("Revue.pdf",review_pdf(meta["studio"],meta["revision"],lang))
+            for style,filename in (("technique","Technique.pdf"),("presentation","Client.pdf")):
+                z.writestr(filename,_merge([plan_sheets.export(f,lang,style,"pdf") for f in floors]))
         from roof_sheet import roof_pdf
         z.writestr("Toiture.pdf",roof_pdf(floors,lang))
         z.writestr("Coordination.pdf",site_review.coordination_pdf(floors,lang))
@@ -117,6 +125,9 @@ def _make(floors,lang):
                 "P denotes a door, F a window. Logical connections do not certify clearance.")
         notes+=("\nUsages.pdf détaille les baies par étage. Les écrans et les branches en plafond sont des études hors IFC et métrés." if fr else
                 "\nUsages.pdf lists openings by storey. Screen and ceiling duct options are excluded from IFC and quantities.")
+        if "studio" in meta:
+            notes+=("\nStudio SMK · Client.pdf pour les vues meublées, Technique.pdf pour les plans cotés et Revue.pdf pour les neuf contrôles." if fr else
+                    "\nSMK Studio · Client.pdf for furnished views, Technique.pdf for dimensions, Revue.pdf for the nine design checks.")
         if interiors:
             notes+=("\nInterieurs.pdf présente les pièces d’eau en plan et en élévations partielles. Les finitions sont des variantes hors IFC." if fr else
                     "\nInterieurs.pdf shows bathroom plans and partial elevations. Alternative finishes are excluded from IFC.")
@@ -132,7 +143,7 @@ def _check(floors,lang,raw):
     names=_paths(floors)
     fr=lang=="fr"
     try:
-        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf","profils.pdf"})
+        files=_read(raw,names,studio=True,extra_names={"surfaces.csv","toiture.pdf","coordination.pdf","usages.pdf","interieurs.pdf","profils.pdf","revue.pdf","technique.pdf","client.pdf"})
     except (ValueError, EOFError, CompressionError, BadZipFile, UnicodeError, NotImplementedError) as exc:
         raise HTTPException(422,"ZIP illisible. Gardez les DXF d’origine, un par étage." if fr else
                             "Invalid ZIP. Keep one DXF per floor, original filenames.") from exc

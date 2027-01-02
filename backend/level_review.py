@@ -8,12 +8,17 @@ from architecture_engine import digest
 _GATE = BoundedSemaphore(1)
 
 
-def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, moves=(), site=None):
+def review(scope, text, lang, *, token=None, confirmed=False, compact=False, optimize=False, studio=False, moves=(), site=None):
     from levels import generate
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
     try:
-        if optimize or moves:
+        if studio:
+            if compact or optimize:
+                raise ValueError("Select exactly one layout")
+            import studio86
+            result = studio86.generate(text, lang, moves=moves)
+        elif optimize or moves:
             import level_edits
             result = level_edits.generate(text, lang, compact=compact, optimize=optimize, moves=moves)
         else:
@@ -35,6 +40,8 @@ def review(scope, text, lang, *, token=None, confirmed=False, compact=False, opt
                     f"Extraction à résoudre pour {unserved} pièce(s). Étude technique en attente." if lang=="fr"
                     else f"Exhaust path unresolved in {unserved} room(s). Technical study pending.")
     fields = ["levels-2.12", scope, text, lang, compact, floors]
+    if studio:
+        fields.append("studio-95")
     if site:
         fields.extend(["site-47", site])
     if optimize or moves:
@@ -71,6 +78,8 @@ def compare_modes(text, lang):
     if not _GATE.acquire(timeout=12):
         raise HTTPException(503, "Calcul occupé." if lang == "fr" else "Solver busy.")
     try:
-        return options(text, lang)
+        import studio86
+        from level_edits import metrics
+        return dict(options(text, lang), studio=metrics(studio86.generate(text, lang)["floors"]))
     finally:
         _GATE.release()

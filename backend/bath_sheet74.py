@@ -79,7 +79,7 @@ def mounting(room, item, openings):
         return None
     left, right = (mid-lo, hi-mid) if cardinal in "NW" else (hi-mid, mid-lo)
     # Keep the crop centred on the fixture where the backing permits it.
-    span = min(1660, hi-lo)
+    span = min(max(1660, width), hi-lo)
     offset = min(max(span/2, span-right), left)
     return dict(face=cardinal, width=round(width), depth=round(depth),
                 span=span, offset=offset, free=free, axis=axis, kind=item["kind"])
@@ -131,7 +131,9 @@ def details(floors, access):
                 if o["kind"] in ("shower", "basin") and room.covers(Polygon(o["polygon"])):
                     faces[o["kind"]] = mounting(room, o, ops)
             tags = {tuple(o["box"]): o["tag"] for o in access["openings"] if o["level"] == idx}
-            yield dict(level=level, cell=cell, items=items, faces=faces, openings=ops,
+            screens = any(o["kind"] == "shower" and studio_symbols.shower_screens(room, Polygon(o["polygon"]))
+                          for o in items)
+            yield dict(level=level, cell=cell, items=items, faces=faces, openings=ops, screens=screens,
                        tags=tags, bounds=room.bounds, gap=measured_gap(room, fixtures, ops),
                        height=level["stairs"]["floor_height_mm"]-SLAB)
 
@@ -175,7 +177,12 @@ class _Sheet(Sheet):
                 self.path([(x-.9, z-.9), (x+.9, z+.9)], INK, .28)
             self.tx((a+e)/2, z+2.6, str(round(right-left)), 10, BOLD, INK, "center")
             self.tx((a+e)/2, z-2.7, self.tr("Entre emprises", "Between fixtures"), 8.6, REG, TEAL, "center")
-        self.dim(ox, ox+w/k, oy-11, oy, w)
+        # On the mirrored study the rear shower axis occupies the centre
+        # of the south edge. Move the width dimension to the opposite side.
+        if data["screens"] and (data["faces"].get("shower") or {}).get("face") == "S":
+            self.dim(ox, ox+w/k, oy+d/k+10, oy+d/k, w)
+        else:
+            self.dim(ox, ox+w/k, oy-11, oy, w)
         self.dim(oy, oy+d/k, ox-10, ox, d, True)
         for o in data["items"]:
             kind = o["kind"]
@@ -239,7 +246,7 @@ class _Sheet(Sheet):
         self.path([(x0, y(h)), (x1, y(h))], INK, .25)
         self.path([(x0-.7, y0), (x1+.7, y0)], INK, .55)
         self.dim(y0, y(h), x0-6, x0, h, True)
-        self.dim(x(-w/2), x(w/2), y0-7, y0, w)
+        self.dim(x(-w/2), x(w/2), y0-(15 if not vanity and data["screens"] else 7), y0, w)
         levels = [(0, self.tr("Sol", "Floor"))]
         if vanity:
             block(0, 235, w-12, 450, "#9E6946", INK)
@@ -299,6 +306,15 @@ class _Sheet(Sheet):
             for j in (-1,0,1):
                 block(u+sw*.208*j, 1144, 58, 110+j*15, "#3A2020", GOLD)
                 block(u+sw*.208*j, 1167, 56, 49, "#E7D7AD")
+            if data["screens"]:
+                # Two fixed panes looking towards the rear wall, 2.06 m high.
+                for a,b in ((-w/2,-450),(450,w/2)):
+                    trace([(a,53),(a,2060),(b,2060),(b,53),(a,53)], "#B7DACD", .34)
+                    trace([(a+25,53),(b-25,53)], GOLD, .39)
+                    mid = (a+b)/2
+                    for z in (694, 775):
+                        trace([(mid-77,z),(mid+77,z+200)], "#B7DACD", .25)
+                self.dim(x(-450), x(450), y0-7, y0, 900)
             levels.extend([(1040, self.tr("Vanne","Valve")), (1462, self.tr("Étag.","Shelf")),
                            (2122, self.tr("Tête","Head"))])
         for z, label in levels:
@@ -319,6 +335,10 @@ class _Sheet(Sheet):
         l, b, r, t = data["bounds"]
         k = next(k for k in (25, 30, 40, 50, 75, 100, 200) if r-l <= 100*k and t-b <= 144*k)
         e = next(k for k in (20, 25, 30, 40, 50, 75, 100) if data["height"] <= 144*k)
+        # A full-width tray can be wider than the old cropped 1/20
+        # panel. Fit the entire rear wall, including dimension callouts.
+        span = (data["faces"].get("shower") or {}).get("span", 0)
+        shower_scale = next(k for k in (20, 25, 30, 40, 50, 75, 100) if k >= e and span <= 86*k)
         tx(14, 280, "SMK   /   STUDIO MADAJI KHAOULA", 9.2, BOLD, TEAL)
         tx(14, 265, tr("Pièce d’eau", "Bathroom")+f"   /   {level['label']}    ·    {cell['number']:02d}", 24, TITLE)
         tx(406, 280, f"I   /   {i:02d}    ·    A3    ·    {revision}", 10, BOLD, INK, "right")
@@ -327,20 +347,21 @@ class _Sheet(Sheet):
         self.path([(14, 254),(406, 254)], RULE)
         for x, name, scale, color in [(14, tr("Plan intérieur", "Interior plan"), k, TEAL),
                                       (150, "A   /   "+tr("Vasque", "Vanity"), e, JADE),
-                                      (285, "B   /   "+tr("Douche", "Shower"), e, WINE)]:
+                                      (285, "B   /   "+tr("Douche", "Shower"), shower_scale, WINE)]:
             tx(x, 242, name, 15, TITLE, color)
             tx(x+121, 242, f"1/{scale}", 10, BOLD, color, "right")
             self.path([(x, 235), (x+121, 235)], color, .38)
         self.plan(data, k)
         self.front(data, "basin", 210.5, e)
-        self.front(data, "shower", 345.5, e)
+        self.front(data, "shower", 345.5, shower_scale)
         for x, color, line1, line2 in [
                 (14, TEAL, tr("Cotes intérieures brutes", "Unfinished internal dimensions"),
                  tr("Repères A et B dans le sens du regard.", "Arrows A and B show the viewing direction.")),
                 (150, JADE, tr("A   /   Émail forêt et laiton", "A   /   Forest glaze and brass"),
                  tr("Vasque en pierre et plateau en brèche verte.", "Stone bowl and green breccia worktop.")),
                 (285, WINE, tr("B   /   Émail grenat et bronze", "B   /   Garnet glaze and bronze"),
-                 tr("Tablette murale rapportée, sans niche creusée.", "Surface-mounted shelf, no cut into the wall."))]:
+                 tr("Deux vitrages fixes et passage central de 900 mm.", "Two fixed panes with a 900 mm central opening.")
+                 if data["screens"] else tr("Tablette murale rapportée, sans niche creusée.", "Surface-mounted shelf, no cut into the wall."))]:
             self.box(x, 29, 2, 12, color)
             tx(x+5, 38.5, line1, 10.1, BOLD, color)
             tx(x+5, 31.3, line2, 9.7)

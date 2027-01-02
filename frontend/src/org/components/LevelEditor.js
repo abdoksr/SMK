@@ -9,14 +9,14 @@ const border={borderColor:"var(--org-border)"};
 const muted={color:"var(--ink-muted)"};
 const accent={color:"var(--org-accent)"};
 const number=(n,fr,digits=2)=>Number.isFinite(n)?n.toFixed(digits).replace(".",fr?",":"."):"—";
-const labels=fr=>fr?{standard:"Standard",balanced:"Équilibré",compact:"Compact"}:
-  {standard:"Standard",balanced:"Balanced",compact:"Compact"};
+const labels=fr=>fr?{standard:"Standard",balanced:"Équilibré",compact:"Compact",studio:"Studio SMK"}:
+  {standard:"Standard",balanced:"Balanced",compact:"Compact",studio:"SMK Studio"};
 
 export function LayoutOptions({fr,choices,selected,choose,busy}) {
   const tr=(a,b)=>fr?a:b;
   return <section className="space-y-2" data-testid="levels-comparison">
-    <div className="grid gap-2 sm:grid-cols-3">
-      {Object.entries(labels(fr)).map(([mode,title])=>{
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      {Object.entries(labels(fr)).filter(([key])=>key in choices).map(([mode,title])=>{
         const m=choices[mode], diff=m&&choices.standard?m.rooms_m2-choices.standard.rooms_m2:null;
         const chosen=mode===selected;
         return <button key={mode} type="button" disabled={!m||busy} data-testid={"levels-use-"+mode}

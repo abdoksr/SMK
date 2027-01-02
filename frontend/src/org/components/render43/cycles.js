@@ -27,14 +27,17 @@ export function specification(model,view,style){
   const parts=model.parts.filter(p=>p.index===level||p.index===level+1&&p.kind==="slab")
     .filter(p=>["wall","slab","partition","door","window","stair","roof"].includes(p.kind))
     .map(p=>[p.kind==="roof"?"slab":p.kind,...[p.x,p.y,p.z-z,p.u,p.v,p.w-z].map(v=>v/1000)]);
-  const rooms=storey.cells.filter(c=>c.number===focus||storey.objects.some(o=>o.cell===c.number&&supported.has(o.kind)))
+  // Keep the actual walls of an adjoining L-shaped washroom in parts.
+  // Its non-rectangular floor cannot be an interior fit-out rectangle.
+  const rooms=storey.cells.filter(c=>c.number===focus||(!(c.role==="bath"&&c.polygon?.length===6)&&
+      storey.objects.some(o=>o.cell===c.number&&supported.has(o.kind))))
     .map(c=>({id:+c.number,bounds:rect(c.polygon),items:storey.objects
       .filter(o=>o.cell===c.number&&supported.has(o.kind)).map(o=>[o.kind,...rect(o.polygon)])}));
   const eye=xyz(camera.position);
   eye[2]-=z/1000;
   const result={format:"SMK-CYCLES-44",focus,parts,rooms,width:model.W/1000,depth:model.D/1000,
     height:(model.H-200)/1000,elevation:z/1000,eye,ray:xyz(camera.getWorldDirection(new Vector3())),
-    fov:camera.fov,sun:xyz(sunPosition(cfg.time,cfg.azimuth)),style:cfg};
+    fov:camera.fov,shift:camera.projectionMatrix.elements[9],sun:xyz(sunPosition(cfg.time,cfg.azimuth)),style:cfg};
   if(!rooms.some(r=>r.id===focus)||JSON.stringify(result).includes("null"))throw Error("geometry");
   return result;
 }
@@ -51,7 +54,7 @@ export async function cyclesArchive(model,view,style,fr,signal){
   }));
   const cmd="blender --background --factory-startup --python-exit-code 1 --python studio.py";
   const guide=fr?
-    `SMK   /   Intérieurs P85
+    `SMK   /   Intérieurs P95
 
 Décompressez le dossier sur un ordinateur équipé de Blender 4.3. Ouvrez un terminal dans ce dossier et exécutez
 ${cmd}
@@ -63,7 +66,7 @@ Le calcul local crée SMK.blend et SMK.png. Pour une épreuve rapide, ajoutez «
 
 La maquette reprend l’étage et la caméra de l'étude. Habillage, rideaux, objets et paysage sont indicatifs. Vérifiez chaque dégagement avant présentation. Le fichier contient le plan. Conservez-le en privé. N’exécutez que les scripts de votre propre export SMK.
 `:
-    `SMK   /   Interiors P85
+    `SMK   /   Interiors P95
 
 Extract to a PC with Blender 4.3. Open a terminal there and run
 ${cmd}

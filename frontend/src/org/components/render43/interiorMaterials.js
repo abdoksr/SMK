@@ -138,6 +138,7 @@ export function interiorMaterials(o) {
   const wood=o.wood==="walnut"?0x865739:0xc38a61;
   const wine=o.bath==="wine";
   const swatches={
+    screen:[0xa2d7d0,.118],
     landscape:[0xffffff,.86,"landscape"],metal:[wine?0x282321:0xc19656,.25,null,.7],mortar:[wine?0x9d816d:0x827561,.8],
     vein:[0xffffff,.225,wine?"calacatta":"breccia"],
     wood:[wood,.49,"grain"],oak:[0xffe6c6,.49,"oak"],marble:[0xffffff,.34,"marble"],
@@ -170,6 +171,11 @@ export function interiorMaterials(o) {
         }
         if(["voile","alabaster","stucco","bulb","oxblood","leaf","rust","cloth","wood"].includes(key))mats[key].side=T.DoubleSide;
         if(key==="metal"||key==="mirror")mats[key].side=T.DoubleSide;
+        if(key==="screen"){
+          mats[key].transparent=true;
+          mats[key].opacity=.15;
+          mats[key].depthWrite=false;
+        }
         if(key==="sheer"){
           mats[key].transparent=true;
           mats[key].opacity=.41;

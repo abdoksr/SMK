@@ -95,7 +95,7 @@ function furnish(floors) {
   // Indicative extrusions of verified object footprints for the viewer.
   // Never write these into the IFC model, dimensioned views or quantities.
   const heights={sofa:440,table:400,desk:740,chair:440,dining_table:752,dining_chair:440,storage:1950,
-    counter:880,bed:450,shower:85,toilet:460,basin:830};
+    counter:880,wardrobe:2230,bed:450,shower:85,toilet:460,basin:830};
   const items=[];
   for (const [index,f] of floors.entries()) {
     const z=f.level.elevation_mm;
@@ -115,7 +115,7 @@ function furnish(floors) {
       // Choose the bed head closest to its room boundary.
       const room=rectangle(f.cells?.find(c=>c.number===obj.cell)?.polygon) ||
         {x:0,y:0,u:f.width*1000,v:f.depth*1000};
-      const along=obj.kind==="bed"?u-x<v-y:u-x>=v-y;
+      const along=["bed","toilet"].includes(obj.kind)?u-x<v-y:u-x>=v-y;
       const nearest=along?y-room.y<=room.v-v:x-room.x<=room.u-u;
       const width=along?u-x:v-y, depth=along?v-y:u-x;
       function detail(a,b,l,d,height,material) {

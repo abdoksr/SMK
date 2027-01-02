@@ -586,11 +586,12 @@ class StackBrief(Brief):
     site: SiteBrief | None = None
     compact: bool = Field(default=False, strict=True)
     optimize: bool = Field(default=False, strict=True)
+    studio: bool = Field(default=False, strict=True)
     moves: list[StackMove] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def check_options(self):
-        if self.compact and self.optimize:
+        if sum((self.compact, self.optimize, self.studio)) > 1:
             raise ValueError("Select one distribution")
         if (len({(m.index,m.id) for m in self.moves}) != len(self.moves)
                 or any(not m.offset_mm or (m.id == "hall" and m.index) for m in self.moves)):
@@ -612,7 +613,7 @@ async def stack(pid, user, body):
     kw = dict(token=body.token, confirmed=body.confirmed) if isinstance(body, StackChoice) else {}
     try:
         return await run_in_threadpool(level_review.review, scope, body.text, body.lang,
-                                       compact=body.compact, optimize=body.optimize,
+                                       compact=body.compact, optimize=body.optimize, studio=body.studio,
                                        moves=[m.model_dump() for m in body.moves],
                                        site=body.site.model_dump(exclude_none=True) if body.site else None, **kw)
     except ValueError as exc:
@@ -791,6 +792,9 @@ def display_stack(result, lang):
     from level_edits import handles, metrics
     import audit_openings
     import site_review
+    if floors[0]["level"].get("studio") == 95 and "studio" not in result:
+        import studio86
+        result = dict(result, studio=studio86.assess(floors, lang))
     return dict(result, scene=building, metrics=metrics(floors),
                 access=audit_openings.review(floors), services=site_review.services(floors),
                 floors=[_with_sheets(f, lang, comfort=review(f, lang),
@@ -840,6 +844,8 @@ async def save_stack(pid: str, body: StackSave, user=Depends(director)):
         study["compact"] = True
     if body.optimize:
         study["optimize"] = True
+    if body.studio:
+        study["studio"] = True
     if body.moves:
         study["moves"] = [m.model_dump() for m in body.moves]
     return await store_study(scope, study, json.loads(json.dumps(plan, allow_nan=False)))

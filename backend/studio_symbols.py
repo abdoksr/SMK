@@ -96,7 +96,7 @@ class _Symbol:
     def oval(self,x,y,rx,ry=None,fill=WHITE,color=INK):
         self.line(_arc(x,y,rx,ry or rx,0,2*pi,24),color,.15,fill)
 
-    def wet(self, kind):
+    def wet(self, kind, screens=False):
         w,d=self.w,self.d
         if kind=="toilet":
             self.oval(w*.5,d*.574,w*.463,d*.426)
@@ -109,6 +109,22 @@ class _Symbol:
             self.oval(.50*w,.54*d,min(w,d)*.05)
             self.line([(.5*w,.108*d),(.5*w,.362*d)],INK,.24)
             self.oval(.50*w,.108*d,min(w,d)*.048)
+        elif w >= 1200 and d >= 900:
+            # Rear channel, centre axis and optional 900 mm opening.
+            self.box(0,0,w,d,fill=WATER)
+            self.box(.215*w,56,.785*w,96,7,FINE,INK,.15)
+            self.line([(.244*w,76),(.756*w,76)],WHITE,.1)
+            for x, end in ((32,.215*w),(w-32,.785*w)):
+                self.line([(x,d-38),(end,96)],FINE,.11)
+            self.oval(w/2,250,116,fill=WHITE)
+            self.line([(w/2,0),(w/2,135)],INK,.23)
+            self.oval(w/2,250,25,fill=WATER)
+            if screens:
+                pane = (w-900)/2
+                for a, b in ((0,pane),(w-pane,w)):
+                    self.box(a,d-22,b,d-2,0,"#85B7AD","#175450",.22)
+                    self.line([(a,d-38),(a,d)],INK,.26)
+                    self.line([(b,d-38),(b,d)],INK,.26)
         else:
             self.box(0,0,w,d)
             self.box(.052*w,.052*d,.948*w,.948*d,12,WATER,FINE,.12)
@@ -265,6 +281,15 @@ def enrich(plan):
     return furnish(plan, symbol_for)
 
 
+def shower_screens(room, tray):
+    """Match the walk-in screen positions shared with the 3D model."""
+    if room is None:
+        return False
+    x,y,r,t = tray.bounds
+    a,b,u,v = room.bounds
+    return r-x >= 1800 and t-y >= 900 and x == a and r == u and (y == b or t == v)
+
+
 def draw(plan, path, text):
     """Emit measured object details. The caller draws stair guards and rails."""
     floors={c["number"]:Polygon(c["polygon"]) for c in plan["cells"]}
@@ -286,7 +311,7 @@ def draw(plan, path, text):
         pen=_Symbol(shape.bounds,back,layer,path,text)
         w,d=pen.w,pen.d
         if kind in WET:
-            pen.wet(kind)
+            pen.wet(kind, kind=="shower" and shower_screens(floors.get(obj["cell"]),shape))
         elif kind=="sofa":
             pen.sofa(obj.get("style")=="sedari")
         elif kind=="bed":

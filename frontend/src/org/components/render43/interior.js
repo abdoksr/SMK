@@ -1,5 +1,5 @@
 import {diningDetail} from "./dining";
-import {wetFinish} from "./wet";
+import {wetFinish,thresholdView,showerScreens,porcelain} from "./wet";
 import {alcove,branches,ceiling,dressing,duvet,pendant,readingChair,suite,throwOverArm} from "./signature";
 import {PointLight} from "three";
 import {fittings} from "./interiorGeometry";
@@ -18,14 +18,39 @@ function bounds(polygon) {
 function item(obj,room) {
   const a=bounds(obj.polygon);
   if(!a)return null;
-  const horizontal=obj.kind==="bed"?a.w<a.d:a.w>=a.d;
+  const horizontal=["bed","toilet"].includes(obj.kind)?a.w<a.d:a.w>=a.d;
   const angle=horizontal?(a.f-room.f<=room.b-a.b?0:pi):(a.l-room.l<=room.r-a.r?pi/2:-pi/2);
   return {...a,kind:obj.kind,angle,W:horizontal?a.w:a.d,D:horizontal?a.d:a.w};
 }
+// A separate WC can leave a six-sided room around it. Keep the fixtures
+// on their own wall segments in the open model. Do not frame, finish or
+// generate an interior camera from a rectangular approximation of that room.
+function wetReturn(floor,cell,index,alt){
+  if(cell.role!=="bath"||cell.polygon?.length!==6)return [];
+  const outline=cell.polygon.map(([x,y])=>[x*mm,-y*mm]);
+  const items=[];
+  for(const obj of floor.objects||[]){
+    if(obj.cell!==cell.number||!["basin","shower","toilet"].includes(obj.kind))continue;
+    const a=bounds(obj.polygon);
+    if(!a)continue;
+    const along=obj.kind==="toilet"?a.w<a.d:a.w>=a.d;
+    for(let i=0;i<outline.length;i++){
+      const [x,z]=outline[i],[u,v]=outline[(i+1)%outline.length];
+      if(along?(z!==v||Math.min(x,u)>a.l||Math.max(x,u)<a.r):
+          (x!==u||Math.min(z,v)>a.f||Math.max(z,v)<a.b))continue;
+      if(along?(z!==a.f&&z!==a.b):(x!==a.l&&x!==a.r))continue;
+      const angle=along?(z===a.f?0:pi):(x===a.l?pi/2:-pi/2);
+      items.push({...a,kind:obj.kind,angle,W:along?a.w:a.d,D:along?a.d:a.w});
+      break;
+    }
+  }
+  return [{id:"room-"+index+"-"+cell.number,index,alt,cell,items,corner:true}];
+}
+
 function rooms(model) {
   return model.floors.flatMap((floor,index)=>(floor.cells||[]).flatMap(cell=>{
     const room=bounds(cell.polygon);
-    if(!room)return [];
+    if(!room)return wetReturn(floor,cell,index,index*model.H*mm);
     const items=(floor.objects||[]).filter(o=>o.cell===cell.number).map(o=>item(o,room)).filter(Boolean);
     const subject=items.filter(o=>Object.hasOwn(ranking,o.kind)).sort((a,b)=>ranking[a.kind]-ranking[b.kind])[0];
     return [{...room,id:"room-"+index+"-"+cell.number,index,cell,items,subject,alt:index*model.H*mm}];
@@ -57,6 +82,8 @@ export function interiorViews(model){
     if(a.kind==="basin"){
       const test=(x,z)=>x>room.l+.05&&x<room.r-.05&&z>room.f+.05&&z<room.b-.05&&
         !room.items.some(o=>x>o.l-.05&&x<o.r+.05&&z>o.f-.05&&z<o.b+.05);
+      const threshold=thresholdView(room,model.floors[index],test);
+      if(threshold)list.push(threshold);
       const level=index?"R+"+index:"RDC";
       const wallX=a.x-sin*a.D/2,wallZ=a.z-cos*a.D/2;
       for(const depth of [1.35,1.23,1.1,.98]){
@@ -198,7 +225,7 @@ function softGoods(g,a,room,detail){
   }
 }
 
-function furniture(g,room,a,detail){
+function furniture(g,room,a,detail,cut=false){
   const {box,soft,cone,sphere,floor}=g;
   const {W:w,D:d,kind}=a;
   if(kind==="sofa"||kind==="bed"){
@@ -273,8 +300,12 @@ function furniture(g,room,a,detail){
     }
     case "wardrobe":
     case "storage":{
-      const h=kind==="wardrobe"?2.23:1.75,n=Math.max(2,Math.round(w/.44));
+      const h=cut?1.235:kind==="wardrobe"?2.23:1.75,n=Math.max(2,Math.round(w/.44));
       box("dark",0,h/2,0,w-.02,h,d-.054);
+      if(cut){
+        box("wood",0,h-.006,0,w,.022,d);
+        for(let j=1;j<n;j++)box("dark",(j/n-.5)*w,h+.006,0,.009,.002,d);
+      }
       for(let j=0;j<n;j++){
         const x=(j+.5-n/2)*w/n;
         box("wood",x,h/2,d/2-.018,w/n-.007,h-.018,.036);
@@ -300,11 +331,19 @@ function furniture(g,room,a,detail){
       }
       break;
     }
-    case "shower":box("marble",0,.047,0,w,.08,d);box("metal",0,.09,0,.078,.01,.078);break;
-    case "toilet":sphere("milk",0,.259,0,w*.47,.209,d*.48);break;
+    case "shower":
+      box("marble",0,.029,0,w,.044,d);
+      box("metal",0,.052,-d/2+.076,w*.57,.004,.04);
+      showerScreens(g,a,room,cut);
+      break;
+    case "toilet":porcelain(g,a);break;
     case "basin":
       box("wood",0,.464,0,w,.672,d);
       soft("milk",0,.823,0,w,.119,d,.047);
+      if(cut){
+        box("metal",0,1.091,-d/2+.016,w*.94,.306,.02);
+        box("silver",0,1.091,-d/2+.028,w*.90,.286,.008);
+      }
       cone("brass",0,.968,-d*.364,.014,.014,.209);
       box("brass",0,1.065,-d*.221,.027,.023,d*.285);
       break;
@@ -443,7 +482,7 @@ export function buildInterior(group,model,options={}) {
 export function studyFurniture(g,model,index,detail){
   for(const room of rooms(model)){
     if(room.index!==index)continue;
-    for(const obj of room.items)furniture(g,room,obj,detail);
+    for(const obj of room.items)furniture(g,room,obj,detail,true);
   }
   g.face();
 }

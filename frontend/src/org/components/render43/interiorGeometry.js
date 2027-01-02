@@ -90,7 +90,7 @@ export function fittings(group,material) {
       shape.setIndex(b.indices);
       const mesh=new T.Mesh(shape,material(key));
       mesh.name="SMK / interior / "+key;
-      mesh.castShadow=!["shadow","bulb","sheer","voile","alabaster"].includes(key);
+      mesh.castShadow=!["shadow","screen","bulb","sheer","voile","alabaster"].includes(key);
       mesh.receiveShadow=key!=="shadow";
       group.add(mesh);
     }

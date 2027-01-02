@@ -45,10 +45,31 @@ export function modelPose(camera,m,view,state,delta=0){
 const tone={frame:"dark",door:"wood",window:"glass",stair:"oak",wall:"stucco",partition:"stucco",
   slab:"stone",parapet:"stucco",roof:"stone",linen:"cloth",cushion:"rust",ceramic:"milk",wood:"wood"};
 
+// The first point is the hinge, every subsequent point lies on the
+// authored latch arc. Never infer handedness from the camera or the wall.
+export function modelDoor(g,door,z){
+  const swing=door.swing;
+  if(door.kind!=="door"||door.sliding||!swing||swing.length<3)return;
+  const [x,y]=swing[0],[u,v]=swing.at(-1),h=z/1000;
+  const width=Math.hypot(u-x,v-y);
+  if(width<=10)return;
+  const turn=Math.atan2(v-y,u-x);
+  g.box("wood",(x+u)/2000,h+.603,-(y+v)/2000,width*.001,1.19,.035,0,turn);
+  g.cone("brass",x/1000,h+1.201,-y/1000,.034,.034,.022);
+  g.box("metal",(.09*x+.91*u)/1000,h+.996,-(.09*y+.91*v)/1000,.04,.04,.155,0,turn);
+  // Follow the CAD arc using short alternating strokes, below the path layer.
+  // Leave the guide off if all we have is the three control points.
+  if(swing.length<6)return;
+  for(let i=1;i<swing.length-1;i+=2){
+    const [a,b]=swing[i],[c,d]=swing[i+1];
+    g.box("swing",(a+c)/2000,h+.018,-(b+d)/2000,Math.hypot(c-a,d-b)/1000,.002,.021,0,Math.atan2(d-b,c-a));
+  }
+}
+
 export function buildModel(scene,m,view,state,small){
   const {axis,index}=view,{offset}=datum(m,view,state);
   const other=interiorMaterials(state),swatches={};
-  const paint={stone:0xc9ae96,cut:0x58372d,cap:0x956447,glass:0x97c0c4,paper:0xe9e1d1,
+  const paint={swing:0xa04424,stone:0xc9ae96,cut:0x58372d,cap:0x956447,glass:0x97c0c4,paper:0xe9e1d1,
     route:0x308b78,node:0xffbb4e,stroke:0xfff2d4};
   const g=fittings(scene,k=>{
     if(!paint[k])return other(k);
@@ -81,12 +102,7 @@ export function buildModel(scene,m,view,state,small){
   }
   if(!axis){
     // Draw the opening leaves in plan at their authored open position.
-    for(const door of m.floors[index].openings||[]){
-      if(door.kind!=="door"||!door.swing?.length||door.sliding)continue;
-      const [x,y]=door.swing[0],[u,v]=door.swing.at(-1);
-      const width=Math.hypot(u-x,v-y);
-      if(width>10)g.box("wood",(x+u)/2000,z*.001+.603,-(y+v)/2000,width*.001,1.19,.035,0,Math.atan2(v-y,u-x));
-    }
+    for(const door of m.floors[index].openings||[])modelDoor(g,door,z);
     for(const o of m.floors[index].objects||[]){
       if(o.kind!=="guardrail")continue;
       const xs=o.polygon.map(p=>p[0]),ys=o.polygon.map(p=>p[1]);

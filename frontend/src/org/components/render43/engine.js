@@ -29,6 +29,7 @@ export function pose(camera,m,view,o,delta=0){
   let shift=0;
   if(view.eye){
     camera.position.fromArray(view.eye);
+    shift=view.shift||0;
     const dir=new T.Vector3().fromArray(view.target).sub(camera.position);
     const a=rad*(o.turn+delta), tilt=Math.atan2(dir.y,Math.hypot(dir.x,dir.z))+rad*o.tilt;
     dir.applyAxisAngle(new T.Vector3(0,1,0),a);
